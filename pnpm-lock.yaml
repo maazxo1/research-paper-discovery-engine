@@ -83,6 +83,36 @@ importers:
         specifier: ^7.1.2
         version: 7.1.2
 
+  tools/spike-ai:
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: ^5.20261217.1
+        version: 5.20261217.1
+      typescript:
+        specifier: ^7.1.2
+        version: 7.1.2
+
+  tools/spike-assets:
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: ^5.20261217.1
+        version: 5.20261217.1
+      typescript:
+        specifier: ^7.1.2
+        version: 7.1.2
+      wrangler:
+        specifier: ^4.176.1
+        version: 4.176.1(@types/node@26.6.12)(vitest@5.1.2(@types/node@26.6.12)(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2)(tsx@4.23.16)))
+
+  tools/spike-do:
+    devDependencies:
+      '@cloudflare/workers-types':
+        specifier: ^5.20261217.1
+        version: 5.20261217.1
+      typescript:
+        specifier: ^7.1.2
+        version: 7.1.2
+
 packages:
 
   '@biomejs/biome@2.6.11':

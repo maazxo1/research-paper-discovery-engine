@@ -1,0 +1,13 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  // Throwaway Worker for Phase-0 spike 07. Delete after the spike.
+  "name": "rpde-spike-do",
+  "main": "src/index.ts",
+  "account_id": "6dbde261bf198406eb5d47cc1701cfdb",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "durable_objects": { "bindings": [{ "name": "RUNS", "class_name": "RunDO" }] },
+  // Workers Free supports only SQLite-backed Durable Objects.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RunDO"] }]
+}

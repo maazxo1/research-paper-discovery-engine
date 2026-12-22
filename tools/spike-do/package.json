@@ -1,0 +1,14 @@
+{
+  "name": "@rpde/spike-do",
+  "private": true,
+  "type": "module",
+  "description": "Phase-0 spike 07: Durable Object alarms + WebSocket hibernation on Workers Free (throwaway Worker).",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "typescript": "^7.1.2"
+  }
+}

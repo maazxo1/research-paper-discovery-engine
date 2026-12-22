@@ -34,6 +34,7 @@ These standards are **normative** for all code in the repository. CI enforces mo
 | Rule | Why |
 |---|---|
 | No request-scoped data in module-level mutable variables. Module scope only for immutable caches (manifest, centroids, LTR model) keyed by `index_version`. | Isolates are reused across requests |
+| Durable Object state lives in DO SQLite (`ctx.storage.sql`), never in instance fields. Instance fields may only hold caches that can be rebuilt. | Objects are evicted and re-created between alarms and WebSocket events (spike 07) |
 | Every non-awaited async task goes through `ctx.waitUntil()`. Floating promises are a lint error. | Work is otherwise cancelled |
 | Bindings are typed via the generated `Env`. No `process.env`. | Type safety |
 | Subrequest counter per request. Hard cap at 200 (well below the limits). | Prevents runaway fan-out |

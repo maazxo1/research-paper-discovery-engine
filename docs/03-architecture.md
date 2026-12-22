@@ -31,12 +31,12 @@
 |---|---|---|
 | Worker requests | 100,000/day | ≤ 60k searches + ≤ 10k other (auth, library, deep) + headroom |
 | Worker CPU | 10 ms/invocation (I/O wait excluded) | Search path target ≤ 8 ms p99 ([06](06-search-ranking.md) §9) |
-| Subrequests | 50 external, ~1,000 to Cloudflare services | ≤ 60 asset reads + ≤ 3 AI + 1 D1 + 1 DO per search |
+| Subrequests | **50 per invocation, and asset reads count** (spike 02) | ≤ 30 asset reads + ≤ 3 AI + 1 D1 + 1 DO per search (ADR-025, proposed) |
 | Static assets | 20,000 files/version, 25 MiB/file, requests free and unlimited | ~19k files, ~1.9 GB index + SPA ([04](04-storage-and-index-format.md) §2) |
 | D1 | 5 GB total, **5M rows read/day**, **100k rows written/day** | Writes: delta ≤ 20k/day (3 rows/paper measured), users/libraries ≤ 5k/day. Reads: ≤ 60 rows/search average via packed vectors, a match guard and edge caching (ADR-022). |
 | Durable Objects (SQLite) | 5 GB, 5M reads / 100k writes per day | Budget counters, Deep Search state, event aggregation |
 | KV | small daily write quota | Feature flags only (≤ 10 writes/day) |
-| Workers AI | 10,000 Neurons/day | Embeddings ~550 · rerank ~3,000 · Deep/Ask ~5,500 · reserve ~950 ([06](06-search-ranking.md) §10) |
+| Workers AI | 10,000 Neurons/day | Embeddings ~1,300 · rerank ~2,800 · Deep/Ask ~5,500 · reserve ~400 ([06](06-search-ranking.md) §10, measured in spike 04) |
 | GitHub Actions | free on public repos | Weekly compaction, CI, daily canary |
 | Developer PC | RTX 4060 (8 GB), 16 GB RAM | One-time bulk embedding, LLM judging, model training (ADR-023) |
 | Hugging Face Datasets | free hosting | Durable corpus Parquet + vectors (see licensing note in [05](05-data-pipeline.md) §9) |
@@ -175,7 +175,7 @@ stateDiagram-v2
 Each state runs in a short DO invocation triggered by an alarm. LLM calls are I/O, so they don't count toward CPU. Progress streams over a hibernatable WebSocket. A run reserves its neuron estimate up front, and if the budget is exhausted the run ends with the best results so far. With **BYOK** (user-supplied LLM key, kept only in the browser and sent per request), runs bypass the shared budget.
 
 ### 7.5 Daily freshness (cron, inside the Worker)
-`Cron 02:00 UTC` → harvest arXiv OAI-PMH (cs.\*, stat.ML) + OpenAlex delta + Retraction Watch diff → normalise and dedup against `idmap` → insert `delta_papers` (+ FTS5) → embed via Workers AI (~450 neurons) → store binary + int8 vectors as BLOBs. The work is chunked across several cron invocations to respect CPU limits, with progress tracked in the `ingest_state` table.
+`Cron 02:00 UTC` → harvest arXiv OAI-PMH (cs.\*, stat.ML) + OpenAlex delta + Retraction Watch diff → normalise and dedup against `idmap` → insert `delta_papers` (+ FTS5) → embed via Workers AI (~850 neurons) → store binary + int8 vectors as BLOBs. The work is chunked across several cron invocations to respect CPU limits, with progress tracked in the `ingest_state` table.
 
 ### 7.6 Weekly compaction (GitHub Actions)
 Export the delta from D1 → merge into the corpus on HF → recompute graph metrics, similar papers and LTR features → build index `vN+1` → validate → eval gate → `wrangler deploy` → delete compacted delta rows. Details in [05](05-data-pipeline.md) §7.
@@ -217,7 +217,7 @@ Structured JSON logs with `request_id`, `index_version`, per-stage timing, `work
 | Dimension | v1 | Ceiling on Free | Scale-up path |
 |---|---|---|---|
 | Papers | ~1M | ~1.1–1.2M (file-count bound) | Merge structures into fewer files (doc blocks embed CSR/sim), 1024-doc blocks → ~2M. Beyond that, see [14](14-appendix-scale-up-variant.md). |
-| Searches/day | — | ~60k (request cap), ~1.2k reranked (neurons) | Rerank only when the QPP predicts benefit ([06](06-search-ranking.md) §7) |
+| Searches/day | — | ~60k (request cap), ~1k reranked (neurons) | Rerank only when the QPP predicts benefit ([06](06-search-ranking.md) §7) |
 | Deep runs/day | — | ~7 (gpt-oss-20b) to ~30 (3B model) shared | BYOK unlimited |
 | New papers/day | ~1.5k | ~5k (D1 write budget) | Twice-weekly compaction |
 

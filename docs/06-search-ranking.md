@@ -21,7 +21,7 @@ flowchart LR
 | Mode | Stages | Server CPU target | Neurons/search |
 |---|---|---|---|
 | `quick` | parse → lexical + dense + delta → RRF → LTR | ≤ 6 ms | ~0.02 |
-| `standard` (default) | + citation expansion + adaptive cross-encoder | ≤ 8 ms | ~2–3 when reranked |
+| `standard` (default) | + citation expansion + adaptive cross-encoder | ≤ 8 ms | ~2.8 when reranked |
 | `deep` / `ask` | DeepSearchDO state machine (§8) | per-step ≤ 8 ms | ~600–800 per run (shared budget) or BYOK |
 
 ## 2. Query understanding
@@ -114,7 +114,8 @@ LightGBM `lambdarank`, **120 trees, max depth 6, 31 leaves**. These sizes are ch
 The model is flattened into typed arrays (`Int16Array feature`, `Float32Array threshold`, `Int32Array left/right`, `Float32Array leaf`), stored in `model/ltr.bin` and loaded once per isolate. Cost: 150 docs × 120 trees × ~6 levels ≈ 108k node visits, about 0.5 ms. A parity test against Python LightGBM requires |Δ| < 1e-6.
 
 ## 6. Cross-encoder, blend, diversification
-- `@cf/baai/bge-reranker-base` on the **top 20–30** (title + first 1,200 chars of the abstract). Cost ≈ 283 neurons/M tokens, about 2–3 neurons per search.
+- `@cf/baai/bge-reranker-base` on the **top 20–30** (title + first 1,200 chars of the abstract). Cost ≈ 283 neurons/M tokens; **measured 2.8 neurons for top-25** ([spike 04](spikes/spike-04-workers-ai.md)).
+- **Latency guard:** measured p50 334 ms, max 704 ms. The call runs with a **250 ms timeout** (`AbortSignal.timeout`); on timeout the LTR order is returned with `degraded:["rerank"]`, so the 600 ms p95 target (NFR-2) holds. The query embedding (~155 ms p50) starts in parallel with the first lexical asset wave.
 - `final = α·z(ce) + (1−α)·z(ltr)`, with α tuned on dev (start at 0.5).
 - **MMR** over int8 vectors (λ = 0.85) on the top 20. Cluster members (duplicates) are collapsed.
 
@@ -158,13 +159,13 @@ A **work-unit governor** (postings decoded + vectors scanned + tree nodes visite
 ## 10. Neuron budget (10,000/day, enforced by BudgetDO)
 | Bucket | Cap/day | Rate basis (verify) | Buys |
 |---|---|---|---|
-| `embed_delta` | 600 | bge-m3 ≈ 1,091 / M tokens | ~2k new papers |
-| `embed_query` | 150 | same | ~6M query tokens |
-| `rerank` | 2,800 | bge-reranker ≈ 283 / M tokens | ~1,000–1,400 reranked searches |
+| `embed_delta` | 900 | bge-m3 1,075 / M tokens, 518 tokens/paper ≈ 0.56/paper (measured) | ~1.6k new papers |
+| `embed_query` | 400 | 0.018/query (measured) | ~22k uncached queries; beyond that dense is skipped (`degraded:["dense"]`) |
+| `rerank` | 2,800 | 2.8/rerank, top-25 (measured) | ~1,000 reranked searches |
 | `deep` | 5,500 | llama-3.2-3b ≈ 4.6k / M in; gpt-oss-20b ≈ 18k / M in, 27k / M out | ~20–30 runs (3B) or ~6–8 (20B) |
-| `reserve` | 950 | — | retries, spikes |
+| `reserve` | 400 | — | retries, spikes |
 
-Each bucket supports reserve → reconcile with actual token counts. Unused `reserve` can be borrowed by `rerank` after 18:00 UTC.
+Rates measured in [spike 04](spikes/spike-04-workers-ai.md); every Workers AI response reports its exact `neurons`, which BudgetDO uses to reconcile. Query embeddings are cached (Cache API, keyed by normalised query + model) so repeated queries cost 0. Each bucket supports reserve → reconcile. Unused `reserve` can be borrowed by `rerank` after 18:00 UTC.
 
 ## 11. Recommendations, feeds, alerts
 - **Similar papers:** from the graph-block SIM section (static, served to the browser).

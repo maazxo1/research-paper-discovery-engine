@@ -37,6 +37,8 @@
 | 021 | Doc store: per-record compression instead of whole-block gzip | Accepted |
 | 022 | Delta segment: D1 read budget (packed vectors, match guard, edge cache) and FTS column fix | Accepted |
 | 023 | One-time GPU work on the developer PC instead of Kaggle | Accepted |
+| 024 | Two-step OpenAlex bootstrap: select on S3 light columns, fetch records via the API | Accepted |
+| 025 | Index read path within 50 subrequests and the CPU cost of bytes (memory-resident hot set, hashed packs, browser-side display reads) | **Proposed** |
 
 ---
 
@@ -132,10 +134,24 @@
 
 ## ADR-023: One-time GPU work on the developer PC instead of Kaggle
 - **Status:** Accepted · 2026-12-22 · amends ADR-017
-- **Context:** Workers Free cannot run an embedding model (10 ms CPU), and embedding the ~1M-paper bootstrap corpus through Workers AI would take ~300k neurons, about 30 days of the entire 10k/day free allowance. ADR-017 planned Kaggle's free GPU for this, which needs another account. The developer PC has an RTX 4060 (8 GB VRAM).
+- **Context:** Workers Free cannot run an embedding model (10 ms CPU), and embedding the ~1M-paper bootstrap corpus through Workers AI would take ~560k neurons (measured, spike 04), about 56 days of the entire 10k/day free allowance. ADR-017 planned Kaggle's free GPU for this, which needs another account. The developer PC has an RTX 4060 (8 GB VRAM).
 - **Decision:** Bulk embedding (once), LLM relevance judging and optional fine-tuning run on the developer PC as resumable `rpde_pipeline` CLI jobs. Everything users touch stays on Cloudflare. The parity gate is unchanged: local vs Workers AI embeddings must reach mean cosine ≥ 0.99.
-- **Alternatives:** Kaggle notebooks (extra account, session limits), drip-embedding via Workers AI (~5–6 weeks, starves search of neurons; kept as the fallback if parity fails).
-- **Consequences:** No Kaggle account. 7–8B judge models run 4-bit quantised to fit 8 GB. Re-embedding (model change) is a local job of ~1–2 h.
+- **Alternatives:** Kaggle notebooks (extra account, session limits), drip-embedding via Workers AI (~560k neurons measured in spike 04: ~56 days of the entire free quota, months in practice; kept as the fallback if parity fails).
+- **Consequences:** No Kaggle account. 7–8B judge models run 4-bit quantised to fit 8 GB. Re-embedding (model change) is a local job of ~3.3 h (measured in spike 05: 84 papers/s, parity min cosine 0.9997).
+
+## ADR-024: Two-step OpenAlex bootstrap
+- **Status:** Accepted · 2026-12-22
+- **Context:** [Spike 06](spikes/spike-06-openalex.md) measured the works snapshot: 744 GB in 1,898 Parquet files. Light columns (id, year, type, topic, citations) total ~11 GB and scan at ~572k rows/s. The heavy columns we need (abstracts, authorships, references) total ~390 GB, and selected papers are spread over every row group, so column pruning cannot avoid most of it. The OpenAlex API is metered: $0.10/day without a key, $1/day with a free key (no payment method; over-limit requests are refused).
+- **Decision:** Step A selects ~1M ids from the S3 snapshot reading only light columns. Step B fetches full records of the selected papers through the API (200 per request, ~8k requests), with a free OpenAlex key so it fits in one day.
+- **Alternatives:** full S3 read of heavy columns (~390 GB download, ~9–17 h on a home connection), API-only selection (no global statistics for the stratified cut), no key (works, ~8 days).
+- **Consequences:** one more free account (OpenAlex) is recommended but optional. The S3 path in the old SQL (`data/works/`) was wrong; the current layout is `data/parquet/works/`.
+
+## ADR-025: Index read path redesign
+- **Status:** Proposed · 2026-12-22 (needs agreement before Phase 1)
+- **Context:** [Spike 02](spikes/spike-02-static-assets.md): asset reads count toward the 50-subrequest cap, `Range` is ignored, receiving data costs ~1.5–2 ms CPU per MB, and the v1 layout reads ~12 MB per search (Cloudflare-measured CPU p50 24 ms vs the 10 ms limit). Uncached waves cost ~300–600 ms each.
+- **Proposal:** ≤ 1.5 MB and ≤ 30 reads per search in ≤ 2 waves: hot structures in isolate memory (loaded lazily), hash-partitioned 64 KB postings packs with their own term directory, long lists capped at a 128 KB impact-ordered prefix, cluster files split into binary codes and int8 vectors with nprobe 8–10, and display data (doc store, graph, columns) read by the browser directly. NFR-2 applies to warm caches, with cold latency reported separately.
+- **Alternatives:** fully client-side retrieval (no Worker CPU limit, but ~5 MB downloads per cold search on the user's device), fewer and larger files (more bytes per read, worse CPU), D1 for postings (rows-read budget: 5M/day).
+- **Consequences:** [04](04-storage-and-index-format.md) §2 and §7–§9 get a format v2 in Phase 1; spike 02's harness re-runs on real files as a Phase 1 exit criterion.
 
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).

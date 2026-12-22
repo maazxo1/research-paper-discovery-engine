@@ -24,7 +24,7 @@ flowchart TB
   subgraph Daily["Daily (Worker cron)"]
     D1x[arXiv OAI-PMH + OpenAlex delta\n+ Retraction Watch] --> D2[normalise + dedup via idmap]
     D2 --> D3[(D1 delta_papers + FTS5)]
-    D3 --> D4[Workers AI embed ~450 neurons]
+    D3 --> D4[Workers AI embed ~850 neurons]
   end
   S4 --> W2
   S6 --> W2
@@ -35,35 +35,30 @@ flowchart TB
 
 | Source | Use | Access (free) | Licence / terms |
 |---|---|---|---|
-| **OpenAlex snapshot** | Backbone: works, references, topics, authors, venues | Public S3 bucket, no sign-in. Read Parquet in place with DuckDB `httpfs`. | CC0. **No plaintext abstracts** (inverted index only). See §9. |
-| **OpenAlex API** | Daily deltas (`from_updated_date`) | API key, free daily budget | CC0 |
+| **OpenAlex snapshot** | Corpus selection on light columns (§2 step A) | Public S3 bucket, no sign-in. Read Parquet in place with DuckDB `httpfs` (744 GB total; ~11 GB read). | CC0. **No plaintext abstracts** (inverted index only). See §9. |
+| **OpenAlex API** | Full records of selected papers (§2 step B), daily deltas (`from_updated_date`) | Free key: $1/day of usage (~10k list requests); no key: $0.10/day | CC0 |
 | **arXiv OAI-PMH** (`export.arxiv.org`) | New CS preprints daily, abstracts | Free, rate-limited (honour `Retry-After`) | Metadata CC0 |
 | **arXiv metadata (OAI-PMH bulk harvest)** | Bootstrap abstracts for arXiv papers | Free, no account; resumable harvest (~1 day at the polite rate) | CC0 metadata |
 | **Crossref Retraction Watch** | Retraction flags | Daily CSV (GitLab) / REST | Open, attribution requested |
 | **Semantic Scholar datasets** (optional) | Citation contexts and intents | Free API key | Attribution, licence check per dataset |
 
 ## 2. Corpus selection (bootstrap)
-Target: **~1M CS papers**, sized with an OpenAlex `group_by` count first.
+Target: **~1M CS papers**. Measured in [spike 06](spikes/spike-06-openalex.md): the works snapshot is **744 GB** (1,898 Parquet files, ~465M works). Abstracts (216 GB), authorships (111 GB) and references (35 GB) dominate, and the selected papers are spread over every file, so reading heavy columns from S3 would download most of ~390 GB. Selection therefore runs in two steps (ADR-024).
 
+**Step A: select on light columns (S3 Parquet, ~11 GB, ~15 min).** Only small columns are read, via Parquet column pruning (measured 572k rows/s).
 ```sql
--- pipeline/sql/select_corpus.sql   (DuckDB; reads only required columns via Parquet pushdown)
-INSTALL httpfs; LOAD httpfs; SET s3_region='us-east-1';
-CREATE TABLE corpus_raw AS
-SELECT id, doi, title, publication_year, publication_date, type, language,
-       ids.arxiv AS arxiv_raw, primary_topic, topics, authorships,
-       primary_location.source.id AS venue_id, primary_location.source.display_name AS venue_name,
-       open_access, abstract_inverted_index, referenced_works, cited_by_count, counts_by_year,
-       is_retracted, updated_date
-FROM read_parquet('s3://openalex/data/works/**/*.parquet', union_by_name = true)
-WHERE primary_topic.field.id = 'https://openalex.org/fields/17'      -- Computer Science (verify id)
+-- pipeline/sql/select_corpus.sql   (DuckDB httpfs; anonymous HTTPS, no account)
+CREATE TABLE candidates AS
+SELECT id, publication_year, type, language, cited_by_count, is_retracted,
+       primary_topic.field.id AS field, primary_topic.subfield.id AS subfield
+FROM read_parquet('https://openalex.s3.amazonaws.com/data/parquet/works/**/*.parquet', union_by_name = true)
+WHERE primary_topic.field.id = 'https://openalex.org/fields/17'      -- Computer Science
   AND publication_year >= 2000
-  AND type IN ('article','preprint','proceedings-article')
-  AND title IS NOT NULL
-  AND (abstract_inverted_index IS NOT NULL OR cited_by_count >= 5);
+  AND type IN ('article','preprint','proceedings-article');
 ```
-**Ranking cut to ~1M:** keep all papers from the last 3 years plus all arXiv papers, then fill by `cited_by_count` descending within (year, subfield) strata. This prevents old, highly cited papers from crowding out recent ones. The cut rule is recorded in the dataset card.
+**Ranking cut to ~1M:** keep all papers from the last 3 years plus all arXiv papers, then fill by `cited_by_count` descending within (year, subfield) strata. This prevents old, highly cited papers from crowding out recent ones. The cut rule is recorded in the dataset card. Output: `selected_ids.parquet`.
 
-> Run on the developer PC. Scanning only the needed columns keeps transfer and memory bounded. Measure it in Phase 0, and if it is too slow, pre-filter by `updated_date` partitions or use the OpenAlex API with `cursor` paging.
+**Step B: fetch full records (OpenAlex API, free key).** Page the API with the same filter plus `has_abstract:true`, 200 works per request with `select=` limited to the needed fields (~14 KB/work), and keep only selected ids. The filter `primary_topic.field.id:17, has_abstract:true, publication_year:2015-2026, cited_by_count:>4` matched 1.59M works (≈ 8k requests). With a free key ($1/day ≈ 10k list requests) this finishes in **one day**; without a key ($0.10/day ≈ 1k requests) it takes ~8 days. Over-limit requests are refused, never billed. The job is resumable: results are written per page and pages are partitioned by `publication_year`, so an expired cursor only restarts one partition.
 
 ## 3. Normalisation
 - **Abstracts:** use the arXiv abstract when an arXiv ID exists (CC0). Otherwise reconstruct from the OpenAlex inverted index ([01](01-research-report.md) §4). Strip HTML/JATS, collapse whitespace, and drop boilerplate (publisher copyright, "This article has been retracted").
@@ -83,11 +78,11 @@ WHERE primary_topic.field.id = 'https://openalex.org/fields/17'      -- Computer
 | Step | Detail |
 |---|---|
 | Model | Bake-off winner among models that exist **both** on Workers AI **and** as open weights: `bge-m3` (default), `qwen3-embedding-0.6b`, `embeddinggemma-300m` ([08](08-evaluation-plan.md) §5) |
-| Input | `"{title}. {abstract}"`, truncated to 512 tokens. Query side: the model's query instruction, if any. |
-| Bulk run | Once, on the developer PC's RTX 4060 (`uv run rpde embed`, sentence-transformers, fp16, batch size 64, ≤ 8 GB VRAM), checkpointing every 50k rows so it can resume. Estimated 1–2 h for 1M papers; measured in spike 5. |
-| **Parity check (gate)** | 1,000 random papers embedded on both the local GPU and Workers AI. Require **mean cosine ≥ 0.99 and min ≥ 0.97**. If it fails: fix tokenisation/pooling/normalisation, else fall back to drip-embedding on Workers AI (≈ 27 days of the free quota for 1M papers, run by cron). |
+| Input | `"{title}. {abstract}"`, `max_seq_length` **1024** (not 512: Workers AI reads past 512, and a 512 cut drops worst-case parity to 0.98; spike 05). Query side: the model's query instruction, if any. |
+| Bulk run | Once, on the developer PC's RTX 4060 (`uv run rpde embed`, sentence-transformers, fp16, CLS pooling, L2-normalised, **batch size 16** to stay inside 8 GB VRAM), checkpointing every 50k rows so it can resume. **Measured: 84 papers/s, ~3.3 h for 1M** (spike 05). |
+| **Parity check (gate)** | 1,000 random papers embedded on both the local GPU and Workers AI. Require **mean cosine ≥ 0.99 and min ≥ 0.97**. If it fails: fix tokenisation/pooling/normalisation, else fall back to drip-embedding on Workers AI (≈ 560k neurons for 1M papers: ~56 days of the entire free quota, so months alongside search; run by cron). |
 | Storage | `vectors.parquet` (doc key, fp16[1024]) on HF |
-| Daily | New papers embedded via Workers AI in the cron (~1.5k/day ≈ 450 neurons) |
+| Daily | New papers embedded via Workers AI in the cron (~1.5k/day ≈ 850 neurons at 0.56/paper, measured in spike 04) |
 
 ## 6. Graph and derived features (Python, SciPy)
 | Feature | Method |

@@ -50,7 +50,7 @@
 | Static-asset limits (total size, file count) stricter than expected | M | H | Phase-0 spike. Merge structures into fewer files. Shrink to ~700k papers. |
 | Local GPU ↔ Workers AI embedding mismatch | M | M | Parity gate. Fall back to drip-embedding via cron. |
 | Neuron costs higher than estimated | M | M | Adaptive rerank, cheaper models, BYOK for Deep/Ask |
-| OpenAlex snapshot scan too slow or heavy on free compute | M | M | Column-pruned scan with partition filters. API cursor paging over several days. arXiv-only fallback corpus. |
+| OpenAlex snapshot scan too slow or heavy on free compute | L | M | Measured (spike 06): light-column scan ~15 min; full records via the API in 1 day with a free key (ADR-024). arXiv-only fallback corpus. |
 | Licensing of reconstructed abstracts | L | M | Policy in [05](05-data-pipeline.md) §9. `PUBLIC_ABSTRACTS=arxiv_only` flag. |
 | LLM-judge bias in eval | M | H | Two judges + human κ audit. Judges used only for system comparison. |
 | Scope creep | H | H | MVP cut line. Phases gated by exit criteria. |
