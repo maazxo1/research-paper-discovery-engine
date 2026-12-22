@@ -1,0 +1,19 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "rpde",
+  "main": "src/index.ts",
+  "account_id": "6dbde261bf198406eb5d47cc1701cfdb",
+  "workers_dev": true,
+  "preview_urls": false,
+  "compatibility_date": "2026-12-01",
+  "observability": { "enabled": true, "head_sampling_rate": 0.2 },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "rpde-db",
+      "database_id": "37a2e353-bb72-433b-a43c-357810699031",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": { "ENVIRONMENT": "development" }
+}

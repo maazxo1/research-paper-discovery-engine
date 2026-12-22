@@ -1,0 +1,9 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+  - "tools/*"
+
+# pnpm 11 blocks dependency install scripts by default; allow only known build tools.
+allowBuilds:
+  esbuild: true
+  workerd: true

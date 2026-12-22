@@ -1,0 +1,94 @@
+# 08 — Evaluation Plan
+
+Two kinds of claims need evidence:
+- **Retrieval quality:** does each ranking stage earn its place?
+- **Storage-engine quality:** do our index structures (pruning, quantisation, IVF, compression) meet their space/time/accuracy trade-offs inside the free-tier budgets?
+
+## 1. Research questions
+| RQ | Question |
+|---|---|
+| RQ1 | How much does hybrid retrieval (BM25F + dense, RRF) improve over each alone on scientific literature search? |
+| RQ2 | Does GBDT LTR with graph/impact features beat RRF, and which feature groups matter? |
+| RQ3 | Does the cross-encoder add quality worth its neurons? Does adaptive (QPP) reranking keep most of the gain at a fraction of the cost? |
+| RQ4 | What do **impact quantisation** and **static index pruning** cost in quality, and what do they save in space and CPU? |
+| RQ5 | What recall does **IVF + binary codes + int8 rescoring** achieve vs exact search, as a function of `nprobe` and CPU? |
+| RQ6 | Do citation expansion and Deep Search improve recall on complex questions? With what judge reliability? |
+| RQ7 | Can the full system meet its latency SLOs within Workers Free limits (10 ms CPU, 100k requests, 10k neurons)? |
+
+## 2. Test collections
+| Set | Construction | Size | Use |
+|---|---|---|---|
+| **LitSearch** (EMNLP 2024) | Expert-checked literature-search questions with gold papers (ML/NLP) | 597 | **Primary external benchmark, test only.** Map gold IDs → our keys and report coverage. Missing gold papers are added to the corpus, disclosed. |
+| **CitCtx-RPDE** | Citation sentence → cited paper. Split by citing paper. | 2k test / 50k train | Corpus-native eval + LTR training |
+| **Judged pool** | Pooled top-30 from all systems for 200 queries (70 keyword, 70 NL, 30 navigational, 30 author) | ~6k pairs | Graded nDCG |
+| **Navigational set** | DOI / arXiv / title-paste queries with a known target | 300 | MRR, success@1 |
+| **Similarity set** | Held-out citation prediction pairs | 5k | `similar` blend (MAP, nDCG) |
+| **Dedup set** | Hand-labelled candidate pairs | 300 | Entity-resolution precision/recall |
+| **ANN dev queries** | 1,000 queries with exact float top-100 ground truth | 1k | Recall@k for IVF configurations |
+
+**Relevance judgements:** UMBRELA protocol (0–3) with **two** open-weight LLMs (4-bit 7–8B) run on the **local GPU** (no Workers AI neurons). We report inter-LLM agreement and **human audit κ on 300 pairs**. LLM judgements are used for *system comparison* (rank correlation), not as sole evidence for absolute scores.
+
+**Leakage rules:** LTR trains on CitCtx-train + judged-pool train split (query-level). LitSearch is never used for training or tuning. Hyper-parameters are tuned on dev splits only.
+
+## 3. Metrics
+| Aspect | Metrics |
+|---|---|
+| Ranking | nDCG@10, Recall@20, Recall@100 (first stage), MRR / success@1 (navigational), MAP |
+| Significance | Paired randomisation test (10k permutations) between adjacent rows. 95% bootstrap CIs. Holm correction across the table. |
+| Index | Bytes per structure, bits/posting, compression ratio vs raw, build time, file count |
+| ANN | Recall@10/100 vs exact, vectors scanned, CPU µs/query |
+| Serving | Server-Timing p50/p95/p99 per stage, `cpuTime` p50/p99 (production logs), work units, subrequests/search |
+| Budget | Neurons/search by bucket, requests/day headroom, D1 rows written/day |
+| Deep/Ask | Recall@50 vs standard, judge precision vs human, citation-support rate, unsupported-sentence rate, neurons/run |
+
+## 4. Retrieval ablation table
+| # | System | LitSearch R@20 | LitSearch nDCG@10 | CitCtx nDCG@10 | Pool nDCG@10 | CPU p99 | Neurons/q |
+|---|---|---|---|---|---|---|---|
+| A | BM25F exact (float impacts, no pruning; offline reference) | | | | | — | 0 |
+| A1 | BM25F u8 impacts | | | | | | 0 |
+| A2 | A1 + static pruning (df > 20k → top 20k) | | | | | | 0 |
+| A3 | A2 + score-at-a-time early termination (production lexical) | | | | | | 0 |
+| B | Dense exact float (offline reference) | | | | | — | |
+| B1 | Dense IVF + binary + int8 (production dense) | | | | | | |
+| C | RRF(A3, B1) | | | | | | |
+| D | C + LTR (text features) | | | | | | |
+| E | C + LTR (+ graph/impact features) | | | | | | |
+| F | E + citation expansion | | | | | | |
+| G | F + cross-encoder always | | | | | | |
+| H | F + adaptive cross-encoder (production standard) | | | | | | |
+| I | Deep Search (3B LLM) | | | | | | |
+| J | Deep Search (gpt-oss-20b) | | | | | | |
+| K | I + listwise LLM rerank | | | | | | |
+
+A→A3 answers RQ4 (cost of our lexical engineering choices). B→B1 answers RQ5. G vs H gives quality per neuron (RQ3). Feature-group importance (gain + drop-group retraining) answers RQ2.
+
+## 5. Embedder bake-off (Phase 1)
+Candidates available both on Workers AI and as open weights: `bge-m3`, `qwen3-embedding-0.6b`, `embeddinggemma-300m`. Protocol: a 100k-paper sub-corpus containing all LitSearch gold papers, dense exact retrieval. Report R@20 / nDCG@10, neurons per 1k queries, dimension (index size), and local-GPU embedding throughput. **Selection: quality first, then index size, then neurons.** The decision is recorded as ADR-009.
+
+## 6. Storage-engine experiments
+| Experiment | Variables | Output |
+|---|---|---|
+| Postings compression | varint vs BP128, segment sizes | bits/posting, decode ns/posting (Node + workerd) |
+| Impact quantisation | 6/8/10-bit | nDCG delta vs float, size |
+| Static pruning | prune df threshold {5k, 20k, 50k, ∞}, keep {5k, 20k} | nDCG vs size vs work units |
+| Early termination | work-unit budget {50k … 400k} | nDCG vs CPU curve |
+| IVF | K {1k, 4k, 16k}, nprobe {4 … 32}, code bits {256, 512, 1024}, rescoring dim {128, 256} | Recall@100 vs CPU vs bytes (Pareto plot) |
+| Doc-ID ordering | random vs topic-clustered | postings size, block fetches per query |
+| Block size | 256/512/1024 docs | fetch count vs bytes per paper page |
+
+## 7. Serving and load tests
+- **Local:** `tools/bench` runs the search handler in workerd (`wrangler dev`) over 1,000 replayed queries and records work units and CPU time.
+- **Production (gentle):** k6 at ≤ 5 RPS for 10 minutes (~3k requests, 3% of the daily cap) from 2 regions. Cold vs warm isolates. Report latency CDFs per stage, `cpuTime` from logs and subrequest counts.
+- **Budget simulation:** replay a synthetic day (40k searches, 20 deep runs, 1.5k new papers) against the BudgetDO logic in tests, and assert that no bucket overruns and the degradation order is correct.
+
+## 8. Online metrics (post-launch, from EventDO aggregates)
+CTR@k, MRR of first click, abandonment, save-to-library rate, Deep completion rate. **Team-draft interleaving** to compare ranker versions when traffic allows. Position-bias propensities come from 2% randomised adjacent swaps.
+
+## 9. Continuous evaluation
+| Gate | When | Blocks merge/deploy if |
+|---|---|---|
+| Fast eval (150 queries, local index sample) | every PR touching `packages/ranking`, `tokenizer`, `index-format`, `query-parser` | nDCG@10 drops > 1.0 pt or work units rise > 15% |
+| Full eval (all sets) | weekly compaction | nDCG@10 drops > 1.5 pts vs production, or ANN recall < 0.93 |
+| Canary (20 queries, production) | daily GitHub Action | success@1 on navigational < 95% or p95 > SLO |
+
+Results are stored as JSON in the repo under `eval/results/{date}/` and summarised in the README.

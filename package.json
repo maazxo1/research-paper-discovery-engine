@@ -1,0 +1,23 @@
+{
+  "name": "rpde",
+  "private": true,
+  "description": "Research Paper Discovery Engine: zero-cost academic search on Cloudflare's edge",
+  "type": "module",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "bench:cpu": "pnpm --filter @rpde/bench run spike:cpu"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11",
+    "turbo": "^2.11.17",
+    "typescript": "^7.1.2"
+  },
+  "packageManager": "pnpm@11.10.0"
+}

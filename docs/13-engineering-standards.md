@@ -1,0 +1,141 @@
+# 13 — Engineering Standards
+
+These standards are **normative** for all code in the repository. CI enforces most of them, and reviewers enforce the rest using the checklist in §11.
+
+## 1. Principles
+1. **Correctness, then measurability, then speed.** Every optimisation lands with a benchmark or eval result.
+2. **One source of truth.** Shared contracts (Zod schemas, the feature spec, the tokenizer, binary format constants) live in one package and are imported everywhere.
+3. **Make illegal states unrepresentable.** Use branded types for IDs (`DocId`, `PaperKey`), discriminated unions for results, and exhaustive `switch` statements.
+4. **Budgets are code.** CPU work units, neuron buckets and file counts are constants with tests, not tribal knowledge.
+5. **Small, reversible changes.** Trunk-based development, feature flags and atomic deploys.
+
+## 2. Repository and tooling
+| Concern | Standard |
+|---|---|
+| Package manager | pnpm (pinned via `packageManager`), workspaces, Turborepo task graph |
+| Node | 22 LTS (`.nvmrc`). TypeScript 5.x |
+| Lint + format (TS/JS/JSON) | **Biome** (`biome.json`, no overrides without justification) |
+| Python | **uv** (lockfile committed), Python 3.12, **ruff** (lint + format), **mypy --strict** on `pipeline/` |
+| Pre-commit | `lefthook`: biome check, ruff, type-check on changed packages |
+| Editor | `.editorconfig`, recommended VS Code extensions list |
+| Generated files | `wrangler types` → `worker-configuration.d.ts` (committed, CI checks it's up to date). OpenAPI JSON generated, not hand-written. |
+
+## 3. TypeScript standards
+- `tsconfig` base: `"strict": true, "noUncheckedIndexedAccess": true, "exactOptionalPropertyTypes": true, "noImplicitOverride": true, "verbatimModuleSyntax": true, "isolatedModules": true`.
+- **No `any`** (Biome `noExplicitAny` error). Use `unknown` + Zod at boundaries.
+- **Validate at every trust boundary:** HTTP input (Zod), D1 rows (row schemas), manifest JSON, external API payloads (OpenAlex, arXiv, LLM JSON output).
+- **Branded IDs:** `type DocId = number & { __brand: 'DocId' }`. Conversions only through constructors that validate ranges.
+- **Errors:** domain code returns `Result<T, E>` (discriminated union) for expected failures. Exceptions are for bugs only. The HTTP layer maps errors to RFC 9457 problems in **one** place (`apps/worker/src/http/problem.ts`).
+- **Naming:** `camelCase` values, `PascalCase` types/classes, `SCREAMING_SNAKE` constants, file names `kebab-case.ts`. One public concept per module. `index.ts` re-exports only.
+- **Imports:** packages expose explicit `exports` maps. No deep imports across packages. No circular dependencies (checked by `madge` in CI).
+- **Docs:** TSDoc on every exported symbol of `packages/*`, including units and complexity for hot-path functions.
+
+## 4. Cloudflare Workers rules
+| Rule | Why |
+|---|---|
+| No request-scoped data in module-level mutable variables. Module scope only for immutable caches (manifest, centroids, LTR model) keyed by `index_version`. | Isolates are reused across requests |
+| Every non-awaited async task goes through `ctx.waitUntil()`. Floating promises are a lint error. | Work is otherwise cancelled |
+| Bindings are typed via the generated `Env`. No `process.env`. | Type safety |
+| Subrequest counter per request. Hard cap at 200 (well below the limits). | Prevents runaway fan-out |
+| **Hot paths:** typed arrays, no per-item object allocation, no `JSON.parse` on index data, no regex in inner loops, `Math.clz32`/popcount helpers from `@rpde/codecs` | 10 ms CPU budget |
+| Work-unit governor (`packages/ranking/governor.ts`) wraps all candidate loops | Deterministic CPU bound, testable |
+| Timeouts on every I/O (`AbortSignal.timeout`): AI 1.5 s, D1 300 ms, assets 500 ms | Tail latency, degradation |
+| Durable Objects: one responsibility each. Use `blockConcurrencyWhile` only for schema init. Storage access through typed repository classes. | Correctness, testability |
+| Secrets only via `env`. Never log secrets, tokens, BYOK keys or full emails. Logging redaction helper is mandatory. | Security |
+
+## 5. Binary format and performance-critical code
+- All readers and writers live in `@rpde/index-format`. Writers are Node-only (`/writer` entry), and readers are isomorphic (Worker + browser).
+- Every format has: (1) a spec section in [04](04-storage-and-index-format.md), (2) a **golden file** in `packages/index-format/test/golden/`, (3) round-trip property tests (`decode(encode(x)) == x`), (4) a fuzz test (random bytes must produce a typed error, never a hang or crash).
+- Format changes: bump `format_version`, keep the N−1 reader, add an ADR, regenerate the golden files in a separate commit.
+- **Benchmarks** (`tools/bench`, mitata): decode ns/posting, Hamming ns/vector, GBDT µs/doc, run in CI on a fixed fixture with **work-unit assertions** (deterministic) and wall-clock trend reporting (non-blocking).
+
+## 6. Python standards (`pipeline/`)
+- Package layout `pipeline/src/rpde_pipeline/…`. CLI via `typer`. Each stage is a subcommand with explicit inputs/outputs (paths or HF revisions).
+- **Pure, deterministic stages:** seeded RNG, pinned snapshot/HF revision, outputs written atomically (temp file, then rename).
+- DuckDB SQL lives in `.sql` files, not f-strings. Parameters are bound, never interpolated.
+- Data contracts: Pandera/Polars schemas validate every input/output Parquet.
+- Bulk jobs are CLI commands of the `rpde_pipeline` package (`uv run rpde …`), resumable from checkpoints. Notebooks, if any, only call the package.
+
+## 7. SQL and data standards
+- D1 migrations are numbered, forward-only and reviewed. Every table has a primary key. Foreign keys are declared, and `PRAGMA foreign_keys=ON` is checked in tests.
+- Queries use prepared statements (`.bind()`) only. Hot queries are listed in `docs/queries.md` with `EXPLAIN QUERY PLAN` output, which is re-verified when indexes change.
+- Timestamps are ISO-8601 UTC text. IDs are UUIDv7 for user objects.
+- Use `WITHOUT ROWID` for pure key tables. `CHECK` constraints for enums and lengths.
+
+## 8. Security standards (OWASP ASVS Level 1 baseline)
+| Area | Standard |
+|---|---|
+| Auth | GitHub OAuth with `state` + PKCE. Session tokens are 256-bit random, stored as SHA-256 hashes. Cookie `HttpOnly; Secure; SameSite=Lax; Path=/`. 30-day sliding expiry. |
+| CSRF | SameSite cookie + `Origin` check on all mutating routes |
+| Input | Zod with length/range bounds. The query parser is the only path to FTS5. |
+| Output | React escaping. Snippet highlighting is built from offsets, never by injecting HTML from data. |
+| Headers | CSP (`default-src 'self'; script-src 'self' challenges.cloudflare.com; frame-src challenges.cloudflare.com; object-src 'none'; base-uri 'none'`), `X-Content-Type-Options`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` minimal |
+| Abuse | BudgetDO rate limits, Turnstile on Deep/Ask, request body size ≤ 32 KB |
+| LLM safety | Retrieved text is wrapped as delimited data. Fixed JSON output schemas are validated. No tool execution. Answers only cite retrieved keys (enforced). |
+| Secrets | Wrangler secrets + GitHub environment secrets. Rotation runbook ([09](09-deployment-ops.md) §7). |
+| Supply chain | Lockfiles, Dependabot, CodeQL, `pnpm audit` in CI (high severity fails), minimal dependencies in `packages/*` |
+| Privacy | No raw query logs tied to users. Events are aggregated. `DELETE /v1/me` + export. Privacy page. |
+
+## 9. Testing strategy
+| Layer | Tooling | What | Target |
+|---|---|---|---|
+| Unit | Vitest | codecs, tokenizer, parser, ranking math, budget logic | ≥ 90% lines in `packages/*` |
+| Property / fuzz | fast-check | parser never throws, codec round-trips, format readers reject garbage | required for every codec/format |
+| Golden | Vitest snapshots of binary files and ranking outputs | format stability, ranking determinism | required |
+| Parity | Vitest + pytest cross-checks | features (Py ↔ TS), GBDT (LightGBM ↔ TS), tokenizer (builder ↔ worker), embeddings (local GPU ↔ Workers AI) | required, must pass to deploy |
+| Integration | `@cloudflare/vitest-pool-workers` (real workerd, D1, DOs; AI mocked) | routes, DO state machines, migrations, degradation paths | all routes |
+| Contract | OpenAPI diff in CI | no breaking API change without `/v2` | — |
+| E2E | Playwright (Chromium + WebKit) against `wrangler dev` + the sample index | search, paper page, graph, login (mocked OAuth), library | critical journeys |
+| Accessibility | `@axe-core/playwright` | no serious/critical violations | WCAG 2.2 AA |
+| Eval | `pipeline eval` | quality gates ([08](08-evaluation-plan.md) §9) | — |
+| Chaos | integration tests with fault-injection bindings (AI throws, D1 timeout, asset 404) | correct `degraded` flags and responses | all degradation rows of [03](03-architecture.md) §8.3 |
+
+Tests are deterministic: fixed seeds, frozen clocks (`vi.useFakeTimers`), no network (MSW for external APIs).
+
+## 10. Git workflow
+- **Trunk-based:** short-lived branches `feat/…`, `fix/…`, `perf/…`, `docs/…`, `chore/…`, merged by squash.
+- **Conventional Commits** (`feat(ranking): add adaptive rerank`), enforced by commitlint. Changelogs are generated with Changesets for versioned packages.
+- **PR template:** what/why, linked issue/ADR, test evidence, eval/bench deltas for ranking or perf changes, screenshots for UI, a checklist from §11.
+- `CODEOWNERS` for `packages/index-format`, `packages/ranking`, `migrations/`.
+- Feature flags (`FLAGS` KV, read at most once per minute per isolate) for risky behaviour changes.
+
+## 11. Code review checklist
+- [ ] Inputs validated at the boundary, and errors mapped to problem types
+- [ ] No floating promises. `waitUntil` is used for background work.
+- [ ] Hot-path code: no allocations in loops, governed by work units, benchmark attached
+- [ ] New/changed binary format: spec updated, golden file, version bump, ADR
+- [ ] Budgets: CPU, subrequests, neurons and D1 writes considered and documented
+- [ ] Tests at the right layer, including failure/degradation paths
+- [ ] Logs are structured, include no secrets/PII, and have useful fields
+- [ ] Docs updated (spec, API, ADR, README), and the OpenAPI is regenerated
+- [ ] Accessibility checked for UI changes (keyboard, labels, contrast)
+
+## 12. Frontend standards
+- React function components, TanStack Router (type-safe routes) and TanStack Query (server state). No global stores unless justified.
+- The index reader runs in a **Web Worker** for decoding, so the main thread stays free. Results are transferred as typed arrays.
+- Performance budgets: initial JS ≤ 180 KB gzip, LCP ≤ 2.5 s on Fast 3G emulation (Lighthouse CI), route-level code splitting, and the graph library loaded lazily.
+- Accessibility: WCAG 2.2 AA, full keyboard navigation (`/` focuses search, arrow keys move through results), visible focus, `aria-live` for result counts, reduced-motion support, a textual alternative to the graph view (table).
+- URL is the state: every search, filter and paper view is shareable and deep-linkable.
+
+## 13. Documentation standards
+- Docs-as-code in `docs/`, reviewed like code. Diagrams in Mermaid.
+- **ADRs** for every decision that is hard to reverse (format, storage, model, external dependency), using the template in [11](11-decision-log.md).
+- Every package has a README: purpose, API, invariants, performance notes.
+- `docs/queries.md` (D1 query plans) and `docs/budgets.md` (live budget numbers) are kept current.
+
+## 13a. Versioning
+| Artifact | Scheme |
+|---|---|
+| Packages | SemVer via Changesets |
+| HTTP API | URL major (`/v1`) |
+| Index format | `format_version` (integer) in headers + manifest |
+| Index data | `index_version` (monotonic per compaction) |
+| LTR model | `ltr-YYYY-MM-DD` + git SHA |
+| Tokenizer | SemVer. A major bump requires an index rebuild. |
+
+## 14. Definition of Done
+A change is done when it:
+1. is merged to `main` with green CI (types, lint, tests, parity, eval/bench gates where applicable),
+2. has docs/ADR/spec updates where behaviour or contracts changed,
+3. is deployed to production (or flagged off) with no SLO or budget regression on the next canary,
+4. has observability: logs/metrics exist to detect if it breaks.

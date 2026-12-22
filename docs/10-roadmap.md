@@ -1,0 +1,57 @@
+# 10 — Roadmap, Milestones and Risks
+
+## 1. MVP cut line
+**Must ship:**
+- the ~1M-paper static index (inverted + IVF + doc store + columns + CSR)
+- hybrid search with RRF + LTR + adaptive rerank
+- the delta segment
+- paper page + graph view
+- the weekly compaction pipeline
+- the evaluation tables
+- the budget/latency report
+- a green CI pipeline meeting the standards
+
+**Then, in order (time permitting):**
+1. Retraction flags
+2. Deep Search
+3. Reading paths + similar papers polish
+4. Libraries + feeds (GitHub login)
+5. Ask mode
+6. Emerging topics
+7. Knowledge-graph entities
+
+## 2. Phases
+| Phase | Duration | Deliverables | Exit criteria |
+|---|---|---|---|
+| **0. Foundations + spikes** | 1 week | Monorepo scaffold, CI skeleton, standards tooling. **Spikes:** (1) Worker CPU for postings decode + Hamming + GBDT on synthetic data, (2) static-asset limits (total size, `ASSETS` binding reads, caching), (3) D1 FTS5 on free, (4) Workers AI neuron cost of the embedder and reranker, (5) local GPU ↔ Workers AI embedding parity, (6) OpenAlex S3 Parquet scan feasibility, (7) DO alarms + WebSocket hibernation on free | All 7 spike results logged in `docs/spikes/`. Any failed assumption gets an ADR. |
+| **1. Data + formats** | 2 weeks | `@rpde/codecs`, `@rpde/tokenizer`, `@rpde/index-format` (spec + golden tests), the Python pipeline to a 50k-paper sample, the index builder producing doc store, columns and lexical index, a paper page reading static files | Sample index builds and validates. Paper page p95 ≤ 800 ms locally. Format fuzz tests green. |
+| **2. Lexical + dense search** | 2 weeks | Score-at-a-time lexical, IVF build + query, embedder bake-off (ADR-009), RRF, `/v1/search` quick mode, search UI, eval harness + LitSearch mapping | Ablation rows A–C filled. ANN recall ≥ 0.93. CPU p99 ≤ 9 ms on the sample. |
+| **3. Full corpus + graph + LTR** | 2–3 weeks | Bootstrap ~1M corpus, local-GPU embeddings, graph metrics, CSR + similar, graph view, citation expansion, CitCtx dataset, LTR training + TS evaluator + parity, adaptive cross-encoder, BudgetDO | Production deploy of v1 index. Rows D–H filled. Budget simulation green. |
+| **4. Freshness + ops** | 1–2 weeks | Daily delta cron (resumable), delta retrieval, compaction workflow end to end, canary, admin status, runbooks rehearsed (rollback drill) | One full weekly cycle completed automatically. |
+| **5. Advanced features** | 2–3 weeks | Retractions, Deep Search (DO + streaming + Turnstile + BYOK), GitHub login + libraries + feeds, Ask with citation verification | Rows I–K filled. Deep p95 ≤ 60 s. |
+| **6. Hardening + report** | 1–2 weeks | Load test, accessibility audit, security review, storage-engine experiments ([08](08-evaluation-plan.md) §6), final report + demo script | All NFRs measured. Report complete. |
+
+## 3. Course-report deliverables checklist
+- [ ] Architecture under constraints: free-tier budget table and how each limit shaped the design
+- [ ] Index format specification + size breakdown per structure
+- [ ] Inverted index: impacts, quantisation, pruning, early termination (with experiments)
+- [ ] Vector index: IVF, binary codes, rescoring, recall/CPU Pareto curve
+- [ ] Columnar store + CSR graph + client-side traversal
+- [ ] LSM-style delta + compaction, consistency and rollback
+- [ ] D1 schema, migrations, query plans
+- [ ] Retrieval ablation table with significance tests
+- [ ] Latency, CPU and budget report
+- [ ] Scale-up discussion ([14](14-appendix-scale-up-variant.md))
+
+## 4. Risk register
+| Risk | L | I | Mitigation |
+|---|---|---|---|
+| Search path exceeds 10 ms CPU | M | H | Phase-0 spike. Work-unit governor. Escape hatches: lower nprobe, client-assisted lexical, split Worker. |
+| Static-asset limits (total size, file count) stricter than expected | M | H | Phase-0 spike. Merge structures into fewer files. Shrink to ~700k papers. |
+| Local GPU ↔ Workers AI embedding mismatch | M | M | Parity gate. Fall back to drip-embedding via cron. |
+| Neuron costs higher than estimated | M | M | Adaptive rerank, cheaper models, BYOK for Deep/Ask |
+| OpenAlex snapshot scan too slow or heavy on free compute | M | M | Column-pruned scan with partition filters. API cursor paging over several days. arXiv-only fallback corpus. |
+| Licensing of reconstructed abstracts | L | M | Policy in [05](05-data-pipeline.md) §9. `PUBLIC_ABSTRACTS=arxiv_only` flag. |
+| LLM-judge bias in eval | M | H | Two judges + human κ audit. Judges used only for system comparison. |
+| Scope creep | H | H | MVP cut line. Phases gated by exit criteria. |
+| Free-tier terms change | L | H | No payment method, so it fails closed. Design documented for migration ([14](14-appendix-scale-up-variant.md)). |
