@@ -1,4 +1,5 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
+import { DELTA_ID_BASE } from "@rpde/search";
 import { beforeEach, describe, expect, it } from "vitest";
 import { BUCKETS, budget, validReservation } from "../src/budget.js";
 import {
@@ -11,7 +12,6 @@ import {
 } from "../src/embed.js";
 import { createApp } from "../src/index.js";
 import { resetDeltaCount, sourceUrl } from "../src/search/delta.js";
-import { DELTA_ID_BASE } from "../src/search/fuse.js";
 
 // ---- helpers --------------------------------------------------------------------------------
 

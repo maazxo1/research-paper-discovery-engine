@@ -3,7 +3,8 @@
 rpde version
 rpde sample corpus [--max-requests N]   LitSearch + OpenAlex → out/sample/corpus.parquet
 rpde sample embed                       bge-m3 on the local GPU → out/sample/vectors.f16.npy
-rpde sample index                       PCA, IVF, recall gate, graph features, export
+rpde sample index                       IVF, recall gate, graph features, export
+rpde eval litsearch [--skip-embed]      LitSearch ablation rows → docs/results (doc 08 §4)
 """
 
 from __future__ import annotations
@@ -25,9 +26,28 @@ def main(argv: list[str] | None = None) -> int:
     )
     stages.add_parser("embed", help="embed the corpus on the local GPU (resumable)")
     stages.add_parser("index", help="vectors, features and export for the index builder")
+    ev = sub.add_parser("eval", help="retrieval evaluation (Phase 2)")
+    ev_sets = ev.add_subparsers(dest="set", required=True)
+    lit = ev_sets.add_parser("litsearch", help="LitSearch ablation on the sample index")
+    lit.add_argument(
+        "--skip-embed", action="store_true", help="reuse eval/query-vectors.f32.npy if present"
+    )
+    lit.add_argument(
+        "--report-only",
+        action="store_true",
+        help="recompute metrics from existing runs (no TypeScript runner)",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
 
+    if args.command == "eval" and args.set == "litsearch":
+        from rpde_pipeline.eval.litsearch import litsearch as run_litsearch
+
+        path = run_litsearch(
+            skip_embed=args.skip_embed or args.report_only, skip_runner=args.report_only
+        )
+        print(f"report -> {path}")
+        return 0
     if args.command == "version":
         from importlib.metadata import version
 

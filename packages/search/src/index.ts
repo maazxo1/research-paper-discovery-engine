@@ -12,6 +12,21 @@ export {
   searchDense,
 } from "./dense.js";
 export {
+  DELTA_ID_BASE,
+  DIVERSIFY_LAMBDA,
+  DIVERSIFY_TOP,
+  diversify,
+  type Facets,
+  facets,
+  fuse,
+  POOL,
+  type PoolEntry,
+  RRF_K,
+  SORTS,
+  type Sort,
+  sortPool,
+} from "./fuse.js";
+export {
   DEFAULT_K,
   DEFAULT_WORK_BUDGET,
   type LexicalOptions,

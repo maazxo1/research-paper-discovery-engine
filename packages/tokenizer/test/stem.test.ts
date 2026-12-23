@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { analyze } from "../src/analyze.js";
 import { stem } from "../src/stem.js";
+import { identityStem, sStem } from "../src/stem-variants.js";
 
 const fixture = (name: string): string[] =>
   readFileSync(new URL(`./fixtures/snowball/${name}`, import.meta.url), "utf8")
@@ -31,5 +33,42 @@ describe("Snowball English stemmer", () => {
     expect(stem("generalization")).toBe("general");
     expect(stem("biology")).toBe("biolog");
     expect(stem("biologist")).toBe("biolog");
+  });
+});
+
+describe("ablation stemmers", () => {
+  it("S-stemmer conflates plurals only (Harman 1991)", () => {
+    const cases: [string, string][] = [
+      ["queries", "query"],
+      ["studies", "study"],
+      ["species", "specy"], // rule 1 fires: the S-stemmer is deliberately crude
+      ["indices", "indice"],
+      ["toes", "toe"],
+      ["trees", "tree"],
+      ["models", "model"],
+      ["corpus", "corpus"],
+      ["class", "class"],
+      ["retrieval", "retrieval"],
+      ["networks", "network"],
+    ];
+    for (const [w, s] of cases) expect(sStem(w), w).toBe(s);
+  });
+
+  it("the analyzer uses a custom stemmer for a-z words only", () => {
+    const t = (text: string, stemmer?: (w: string) => string) =>
+      analyze(text, stemmer ? { stemmer } : {}).map((x) => x.term);
+    expect(t("retrieving networks")).toEqual(["retriev", "network", "retriev network"]);
+    expect(t("retrieving networks", identityStem)).toEqual([
+      "retrieving",
+      "networks",
+      "retrieving networks",
+    ]);
+    expect(t("retrieving networks", sStem)).toEqual([
+      "retrieving",
+      "network",
+      "retrieving network",
+    ]);
+    // Digits and non-Latin words are never stemmed, whatever the stemmer.
+    expect(t("2024 αβγ", () => "X")).toEqual(["2024", "αβγ", "2024 αβγ"]);
   });
 });

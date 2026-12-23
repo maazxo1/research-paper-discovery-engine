@@ -1,0 +1,27 @@
+{
+  "name": "@rpde/eval-runner",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Runs the LitSearch ablation rows (doc 08 §4) with the production engines over a built index, plus exact references; metrics are computed by `rpde eval report`.",
+  "type": "module",
+  "scripts": {
+    "eval": "tsx src/main.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@rpde/index-access": "workspace:*",
+    "@rpde/index-builder": "workspace:*",
+    "@rpde/index-format": "workspace:*",
+    "@rpde/query-parser": "workspace:*",
+    "@rpde/ranking": "workspace:*",
+    "@rpde/search": "workspace:*",
+    "@rpde/tokenizer": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

@@ -2,13 +2,13 @@
  * `GET /v1/search` parameters (doc 07 §2). Repeatable params (`field`, `subfield`) are read
  * with getAll; everything is validated before any index read.
  */
+import { SORTS } from "@rpde/search";
 import { z } from "zod";
 
 const int = (min: number, max: number) => z.coerce.number().int().min(min).max(max);
 const bool = z.enum(["true", "false", "1", "0"]).transform((v) => v === "true" || v === "1");
 
-export const SORTS = ["relevance", "citations", "recent", "influential_now", "seminal"] as const;
-export type Sort = (typeof SORTS)[number];
+export type { Sort } from "@rpde/search";
 
 const Schema = z.object({
   q: z.string().trim().min(1, "q is required").max(500, "q is at most 500 characters"),

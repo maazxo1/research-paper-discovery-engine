@@ -7,7 +7,8 @@
   "exports": {
     ".": "./src/build.ts",
     "./fixture": "./test/fixture.ts",
-    "./lexical": "./src/lexical.ts"
+    "./lexical": "./src/lexical.ts",
+    "./load": "./src/load.ts"
   },
   "scripts": {
     "build-index": "tsx src/main.ts",

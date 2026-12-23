@@ -20,11 +20,16 @@ import { FEATURE_CHUNK_DOCS } from "@rpde/index-format";
 import { plan as makePlan } from "@rpde/query-parser";
 import type { RankedList } from "@rpde/ranking";
 import {
+  DELTA_ID_BASE,
   type DenseResult,
+  diversify,
+  facets,
+  fuse,
   type LexicalResult,
   packPaths,
   searchDense,
   searchLexical,
+  sortPool,
 } from "@rpde/search";
 import type { Context } from "hono";
 import type { Embedder } from "../embed.js";
@@ -32,7 +37,6 @@ import { ProblemError } from "../http/problem.js";
 import { getIndex } from "../index-state.js";
 import { type DeltaResult, searchDelta } from "./delta.js";
 import { acceptFor, buildFilter, passes } from "./filters.js";
-import { DELTA_ID_BASE, diversify, facets, fuse, sortPool } from "./fuse.js";
 import { parseSearchParams } from "./params.js";
 
 /** Wave A reads shared by lexical packs and dense clusters (doc 04 §2.1). */

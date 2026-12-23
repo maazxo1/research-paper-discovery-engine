@@ -14,7 +14,7 @@ import {
   TailFileWriter,
   writePack,
 } from "@rpde/index-format";
-import { analyze, authorTerm, venueTerms } from "@rpde/tokenizer";
+import { analyze, authorTerm, type Token, venueTerms } from "@rpde/tokenizer";
 
 export interface LexDoc {
   readonly title: string;
@@ -91,10 +91,38 @@ class Vec {
 
 const META = 0xffff; // marker in the title-tf slot: fielded term (a:/v:), tf~ = 1
 
-export function buildLexical(
+/**
+ * Passes 1–3 of the lexical build: analysis, BM25F impacts (doc 04 §7.2) and u8
+ * quantisation, as postings per term in CSR form (ascending doc order). Exported so the
+ * evaluation's exact references (doc 08 §4 rows A–A2) score with this very formula.
+ */
+export interface ImpactTable {
+  readonly nDocs: number;
+  /** Term strings by term id; ids of dropped bigrams have empty posting ranges. */
+  readonly terms: readonly string[];
+  readonly termId: ReadonlyMap<string, number>;
+  readonly df: Uint32Array;
+  /** Postings of term t are [offsets[t], offsets[t + 1]). */
+  readonly offsets: Uint32Array;
+  readonly docs: Uint32Array;
+  /** Float BM25F impact, before quantisation. */
+  readonly impact: Float32Array;
+  /** u8 impact as stored in the index. */
+  readonly quantized: Uint8Array;
+  readonly inTitle: Uint8Array;
+  readonly impactScale: number;
+  readonly avgdlTitle: number;
+  readonly avgdlAbstract: number;
+  readonly nTermsDroppedBigrams: number;
+}
+
+export type Analyzer = (text: string) => readonly Token[];
+
+export function computeImpacts(
   docs: readonly LexDoc[],
   p: LexicalParams = DEFAULT_LEXICAL,
-): LexicalOutput {
+  analyzer: Analyzer = analyze,
+): ImpactTable {
   const n = docs.length;
   // ---- pass 1: analyze, intern terms, count tf per field and df ---------------------------
   const ids = new Map<string, number>();
@@ -121,12 +149,12 @@ export function buildLexical(
     const doc = docs[d] as LexDoc;
     const tfT = new Map<number, number>();
     const tfA = new Map<number, number>();
-    for (const tok of analyze(doc.title)) {
+    for (const tok of analyzer(doc.title)) {
       const id = intern(tok.term);
       tfT.set(id, (tfT.get(id) ?? 0) + 1);
       if (tok.kind === "word" || tok.kind === "compound") lenT[d] = (lenT[d] as number) + 1;
     }
-    for (const tok of analyze(doc.abstract)) {
+    for (const tok of analyzer(doc.abstract)) {
       const id = intern(tok.term);
       tfA.set(id, (tfA.get(id) ?? 0) + 1);
       if (tok.kind === "word" || tok.kind === "compound") lenA[d] = (lenA[d] as number) + 1;
@@ -207,6 +235,7 @@ export function buildLexical(
   const fill = offsets.slice(0, nTermsAll);
   const pDoc = new Uint32Array(nKept);
   const pQ = new Uint8Array(nKept);
+  const pImpact = new Float32Array(nKept);
   const pTitle = new Uint8Array(nKept);
   for (let i = 0; i < m; i++) {
     const t = eTerm.data[i] as number;
@@ -215,9 +244,37 @@ export function buildLexical(
     fill[t] = at + 1;
     pDoc[at] = eDoc.data[i] as number;
     pQ[at] = Math.min(255, Math.max(1, Math.round((impact[i] as number) / impactScale)));
+    pImpact[at] = impact[i] as number;
     const tt = eTfT.data[i] as number;
     pTitle[at] = tt !== META && tt > 0 ? 1 : 0;
   }
+
+  return {
+    nDocs: n,
+    terms: termStr,
+    termId: ids,
+    df: df.view().slice(),
+    offsets,
+    docs: pDoc,
+    impact: pImpact,
+    quantized: pQ,
+    inTitle: pTitle,
+    impactScale,
+    avgdlTitle: avgT,
+    avgdlAbstract: avgA,
+    nTermsDroppedBigrams: droppedBigrams,
+  };
+}
+
+export function buildLexical(
+  docs: readonly LexDoc[],
+  p: LexicalParams = DEFAULT_LEXICAL,
+): LexicalOutput {
+  const tab = computeImpacts(docs, p);
+  const { offsets, docs: pDoc, quantized: pQ, inTitle: pTitle, impactScale } = tab;
+  const termStr = tab.terms;
+  const nTermsAll = termStr.length;
+  const nKept = pDoc.length;
 
   // ---- pass 4: prune, split into head/tail, hash ------------------------------------------
   interface TermOut {
@@ -231,9 +288,9 @@ export function buildLexical(
   const outTerms: TermOut[] = [];
   let pruned = 0;
   for (let t = 0; t < nTermsAll; t++) {
-    if (keep[t] === 0) continue;
     const s = offsets[t] as number;
     const e = offsets[t + 1] as number;
+    if (e === s) continue; // a bigram below bigramMinDf (kept terms have df ≥ 1)
     let postings: Posting[] = [];
     for (let k = s; k < e; k++) {
       postings.push({ doc: pDoc[k] as number, impact: pQ[k] as number, title: pTitle[k] === 1 });
@@ -246,7 +303,7 @@ export function buildLexical(
     const split = splitPostings(postings, p.headCapBytes);
     outTerms.push({
       hash: termHash(termStr[t] as string),
-      df: df.data[t] as number,
+      df: tab.df[t] as number,
       maxImpact: split.maxImpact,
       head: split.head,
       tail: split.tail,
@@ -322,11 +379,11 @@ export function buildLexical(
     tails,
     stats: {
       nTerms: outTerms.length,
-      nTermsDroppedBigrams: droppedBigrams,
+      nTermsDroppedBigrams: tab.nTermsDroppedBigrams,
       nPostings: nKept,
       nPruned: pruned,
-      avgdlTitle: avgT,
-      avgdlAbstract: avgA,
+      avgdlTitle: tab.avgdlTitle,
+      avgdlAbstract: tab.avgdlAbstract,
       impactScale,
       nPacks,
       nTailFiles: tails.length,

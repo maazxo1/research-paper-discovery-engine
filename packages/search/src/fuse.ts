@@ -6,7 +6,10 @@
 import type { HotSet } from "@rpde/index-access";
 import { clusterOf, FEATURE_CHUNK_DOCS } from "@rpde/index-format";
 import { type FusedCandidate, type RankedList, rrf } from "@rpde/ranking";
-import type { Sort } from "./params.js";
+
+/** Result orders the API offers (doc 07 §2); all but relevance re-sort the fused pool. */
+export const SORTS = ["relevance", "citations", "recent", "influential_now", "seminal"] as const;
+export type Sort = (typeof SORTS)[number];
 
 export const RRF_K = 60;
 /** Results served from the top of the fused list (doc 07 §2: pages come from this pool). */

@@ -50,7 +50,7 @@ export const MAX_TERM_LENGTH = 64;
 const STEM_CACHE_LIMIT = 200_000;
 const stemCache = new Map<string, string>();
 
-function stemTerm(word: string): string {
+function defaultStemTerm(word: string): string {
   if (!ASCII_WORD.test(word)) return word; // digits, non-Latin scripts: not English words
   let s = stemCache.get(word);
   if (s === undefined) {
@@ -129,12 +129,25 @@ function usable(term: string): boolean {
   return term.length > 0 && term.length <= MAX_TERM_LENGTH;
 }
 
+export interface AnalyzeOptions {
+  /**
+   * Replaces the Snowball stemmer for a-z words (ablations only: the index and the query
+   * side must use the same analyzer, and production always uses the default).
+   */
+  readonly stemmer?: (word: string) => string;
+}
+
 /**
  * Analyze one field of text into index/query terms with offsets. Terms repeat when words
  * repeat (callers count term frequency from this list). Deterministic and total: it never
  * throws, whatever the input.
  */
-export function analyze(text: string): Token[] {
+export function analyze(text: string, options: AnalyzeOptions = {}): Token[] {
+  const custom = options.stemmer;
+  const stemTerm =
+    custom === undefined
+      ? defaultStemTerm
+      : (w: string): string => (ASCII_WORD.test(w) ? custom(w) : w);
   const src = text.normalize("NFC");
   const matches = [...src.matchAll(RAW_WORD)];
   const shouting = isShouting(matches.map((m) => m[0]));
