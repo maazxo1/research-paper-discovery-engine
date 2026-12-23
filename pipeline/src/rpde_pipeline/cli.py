@@ -8,6 +8,7 @@ rpde full plan                          stratified ~1M cut from OpenAlex counts 
 rpde full fetch [--max-requests N]      fetch the selected strata (resumable, daily budget)
 rpde full corpus                        sample + fetched strata, deduplicated → corpus.parquet
 rpde full embed | index                 as for the sample, on the full corpus
+rpde {sample,full} citctx               citation-context queries from unarXive (LTR data)
 rpde eval litsearch [--skip-embed]      LitSearch ablation rows → docs/results (doc 08 §4)
 rpde eval bakeoff                       embedder bake-off, exact dense (doc 08 §5, ADR-009)
 """
@@ -31,6 +32,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     stages.add_parser("embed", help="embed the corpus on the local GPU (resumable)")
     stages.add_parser("index", help="vectors, features and export for the index builder")
+    stages.add_parser("citctx", help="citation-context queries (unarXive) for LTR")
     full = sub.add_parser("full", help="build the ~1M-paper corpus (Phase 3)")
     fstages = full.add_subparsers(dest="stage", required=True)
     fplan = fstages.add_parser("plan", help="stratified cut from OpenAlex group_by counts")
@@ -42,6 +44,7 @@ def main(argv: list[str] | None = None) -> int:
     fstages.add_parser("corpus", help="merge the sample and fetched strata, deduplicate")
     fstages.add_parser("embed", help="embed the full corpus on the local GPU (resumable)")
     fstages.add_parser("index", help="vectors, features and export for the index builder")
+    fstages.add_parser("citctx", help="citation-context queries (unarXive) for LTR")
     ev = sub.add_parser("eval", help="retrieval evaluation (Phase 2)")
     ev_sets = ev.add_subparsers(dest="set", required=True)
     lit = ev_sets.add_parser("litsearch", help="LitSearch ablation on the sample index")
@@ -95,6 +98,11 @@ def main(argv: list[str] | None = None) -> int:
         out = profile_dir(args.command)
         papers = read_corpus(out / "corpus.parquet")
         print(embed_texts([p.embed_text for p in papers], out))
+    elif args.command in ("sample", "full") and args.stage == "citctx":
+        from rpde_pipeline import citctx
+        from rpde_pipeline.config import profile_dir
+
+        print(citctx.build(profile_dir(args.command)))
     elif args.command in ("sample", "full") and args.stage == "index":
         return _index(args.command)
     return 0
