@@ -63,6 +63,7 @@ export {
   SUGGEST_MAX_ENTRIES,
   type Suggestion,
   SuggestKind,
+  suggestPrefix,
   writeSuggest,
 } from "./suggest.js";
 export {

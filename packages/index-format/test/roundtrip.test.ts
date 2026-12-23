@@ -426,3 +426,20 @@ describe("manifest", () => {
     expect(() => parseManifest({ ...sampleManifest(), format_version: 3 })).toThrow();
   });
 });
+
+describe("suggestPrefix", () => {
+  it("folds accents and case, keeps ASCII letters and digits", async () => {
+    const { suggestPrefix } = await import("../src/index.js");
+    expect(suggestPrefix("Attention Is All You Need")).toBe("at");
+    expect(suggestPrefix("Économie")).toBe("ec");
+    expect(suggestPrefix("3D Gaussian")).toBe("3d");
+    expect(suggestPrefix("α-helix")).toBe("__");
+    expect(suggestPrefix("A")).toBe("a_");
+    expect(suggestPrefix("")).toBe("__");
+    expect(suggestPrefix("  x y")).toBe("xy");
+  });
+  it("always returns two characters from [a-z0-9_]", async () => {
+    const { suggestPrefix } = await import("../src/index.js");
+    fc.assert(fc.property(fc.string(), (s) => /^[a-z0-9_]{2}$/.test(suggestPrefix(s))));
+  });
+});

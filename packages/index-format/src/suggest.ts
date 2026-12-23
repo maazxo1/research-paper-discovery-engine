@@ -18,6 +18,26 @@ export interface Suggestion {
 
 export const SUGGEST_MAX_ENTRIES = 2000;
 
+/**
+ * Partition key of a label: its first two characters after folding (NFKD, combining marks
+ * removed, lowercase), keeping only a–z and 0–9; anything else becomes `_`, and a label with
+ * fewer than two such characters is padded with `_`. ASCII-only keys keep file names plain.
+ * The builder and the browser both call this, so they always agree on the partition.
+ */
+export function suggestPrefix(label: string): string {
+  const folded = label
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\s+/g, "");
+  let p = "";
+  for (const ch of folded) {
+    if (p.length === 2) break;
+    p += /[a-z0-9]/.test(ch) ? ch : "_";
+  }
+  return p.padEnd(2, "_");
+}
+
 /** Entries are stored by descending weight (ties by label), so readers can stop early. */
 export function writeSuggest(entries: readonly Suggestion[]): Uint8Array {
   if (entries.length > SUGGEST_MAX_ENTRIES) throw new RangeError("too many suggestions");

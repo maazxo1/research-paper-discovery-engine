@@ -133,6 +133,37 @@ importers:
         specifier: ^7.1.2
         version: 7.1.2
 
+  tools/index-builder:
+    dependencies:
+      '@rpde/codecs':
+        specifier: workspace:*
+        version: link:../../packages/codecs
+      '@rpde/index-format':
+        specifier: workspace:*
+        version: link:../../packages/index-format
+      '@rpde/tokenizer':
+        specifier: workspace:*
+        version: link:../../packages/tokenizer
+      hyparquet:
+        specifier: ^1.35.3
+        version: 1.35.3
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
+      fast-check:
+        specifier: ^5.0.1
+        version: 5.0.1
+      tsx:
+        specifier: ^4.23.16
+        version: 4.23.16
+      typescript:
+        specifier: ^7.1.2
+        version: 7.1.2
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@types/node@26.6.12)(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2)(tsx@4.23.16))
+
   tools/spike-ai:
     devDependencies:
       '@cloudflare/workers-types':
@@ -1115,6 +1146,9 @@ packages:
 
   humanize-ms@1.2.1:
     resolution: {integrity: sha512-Fl70vYtsAFb/C06PTS9dZBo7ihau+Tu/DNCk/OyHhea07S+aeMWpFFkUaXRa8fI+ScZbEI8dfSxwY7gxZ9SAVQ==}
+
+  hyparquet@1.35.3:
+    resolution: {integrity: sha512-iBBq9l7g5oVRDO7y9x0/Sst8/hcH3NSNuJ2lsIiDDasi3eRFsKK89pjv6gDjZSShWsHjdH7MW0HjtqvXZyRWRQ==}
 
   kleur@4.1.5:
     resolution: {integrity: sha512-o+NO+8WrRiQEE4/7nwRJhN1HWpVmJm511pBHUxPLtp0BUISzlBplORYSmTclCnJvQq2tKu/sgl3xVpkc7ZWuQQ==}
@@ -2147,6 +2181,8 @@ snapshots:
   humanize-ms@1.2.1:
     dependencies:
       ms: 2.1.3
+
+  hyparquet@1.35.3: {}
 
   kleur@4.1.5: {}
 
