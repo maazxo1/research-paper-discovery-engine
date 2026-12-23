@@ -81,7 +81,8 @@ export function parsePaperKey(key: string): bigint | null {
   if (k.length === 0 || k.length > 256) return null;
   let m = /^(?:oa:)?(?:https?:\/\/openalex\.org\/)?W(\d{1,15})$/i.exec(k);
   if (m) return Number(m[1]) > 0 ? idKey.openalex(Number(m[1])) : null;
-  m = /^arxiv:(\S+)$/i.exec(k);
+  // New-style (2401.01234) and old-style (hep-th/9901001, math.AG/0101001) arXiv ids.
+  m = /^arxiv:(\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?\/\d{7})(v\d+)?$/i.exec(k);
   if (m) return idKey.arxiv(m[1] as string);
   m = /^s2:(\d{1,15})$/i.exec(k);
   if (m) return Number(m[1]) > 0 ? idKey.s2(Number(m[1])) : null;

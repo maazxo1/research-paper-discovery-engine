@@ -1,0 +1,25 @@
+{
+  "name": "@rpde/query-parser",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Fielded query syntax -> AST -> search plan (lexical terms, filters, graph filters, dense text, safe FTS5), plus rule-based query classification (doc 06 §2)",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@rpde/index-format": "workspace:*",
+    "@rpde/tokenizer": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "fast-check": "^5.0.1",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

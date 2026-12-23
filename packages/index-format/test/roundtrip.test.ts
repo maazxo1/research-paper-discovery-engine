@@ -494,7 +494,17 @@ describe("paper keys", () => {
     expect(parsePaperKey("https://openalex.org/W2741809807")).toBe(idKey.openalex(2741809807));
     expect(parsePaperKey("10.48550/arXiv.1706.03762")).toBe(idKey.doi("10.48550/arxiv.1706.03762"));
     expect(parsePaperKey("https://doi.org/10.1145/ABC")).toBe(idKey.doi("10.1145/abc"));
-    for (const bad of ["", "W0", "oa:", "s2:x", "1706.03762", "doi:11.1/x", "x".repeat(300)]) {
+    for (const bad of [
+      "",
+      "W0",
+      "oa:",
+      "s2:x",
+      "1706.03762",
+      "doi:11.1/x",
+      "arxiv:not-an-id!",
+      "arxiv:1706",
+      "x".repeat(300),
+    ]) {
       expect(parsePaperKey(bad), bad).toBeNull();
     }
   });
