@@ -1,0 +1,46 @@
+import {
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  type RouterHistory,
+} from "@tanstack/react-router";
+import { Shell } from "./components/Shell.js";
+import { Home } from "./routes/Home.js";
+import { PaperRoute } from "./routes/Paper.js";
+
+const root = createRootRoute({
+  component: () => (
+    <Shell>
+      <Outlet />
+    </Shell>
+  ),
+  notFoundComponent: () => (
+    <section className="max-w-2xl">
+      <p className="smallcaps text-accent">404</p>
+      <h1 className="display mt-3 text-4xl font-medium">There's nothing on this shelf.</h1>
+    </section>
+  ),
+});
+
+const home = createRoute({ getParentRoute: () => root, path: "/", component: Home });
+// Splat: DOI keys contain slashes (`/p/doi:10.1145/abc`).
+const paper = createRoute({ getParentRoute: () => root, path: "/p/$", component: PaperRoute });
+
+const routeTree = root.addChildren([home, paper]);
+
+export function makeRouter(history?: RouterHistory) {
+  return createRouter({
+    routeTree,
+    ...(history ? { history } : {}),
+    defaultPreload: "intent",
+    // Readable, shareable paper URLs: /p/oa:W123 rather than /p/oa%3AW123.
+    pathParamsAllowedCharacters: [":"],
+  });
+}
+
+declare module "@tanstack/react-router" {
+  interface Register {
+    router: ReturnType<typeof makeRouter>;
+  }
+}

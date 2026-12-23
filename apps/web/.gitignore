@@ -1,0 +1,4 @@
+e2e/.site/
+e2e/.fixture-expect.json
+test-results/
+playwright-report/

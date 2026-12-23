@@ -46,5 +46,10 @@
     "clientKind": "git",
     "useIgnoreFile": true
   },
-  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json"
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "css": {
+    "parser": {
+      "tailwindDirectives": true
+    }
+  }
 }
