@@ -2,7 +2,13 @@
 
 - In-corpus citation graph: OpenAlex `referenced_works` and LitSearch's S2 citations, both
   mapped to corpus rows; self-loops and duplicates removed.
-- PageRank (damping 0.85, dangling mass spread uniformly).
+  A citation to a paper published more than a year *after* the citing paper is dropped
+  (metadata error: a reference cannot be newer than the work, allowing one year for
+  preprint/publication gaps).
+- PageRank, damping d = 0.5 (Chen, Xie, Maslov & Redner, "Finding scientific gems with
+  Google's PageRank algorithm", J. Informetrics 2007: citation chains are short, so a
+  surfer follows about two links, not the web's ~6.7 at d = 0.85), dangling mass spread
+  uniformly.
 - CiteRank (Walker et al., "Ranking scientific publications using a model of network
   traffic", J. Stat. Mech. 2007): walkers start at papers with probability ∝ exp(-age/τ),
   τ = 2.6 years, and follow a citation with probability α = 0.5, so recent influence counts.
@@ -32,28 +38,34 @@ U8 = npt.NDArray[np.uint8]
 SURVEY = re.compile(r"\b(survey|review|overview|tutorial|primer)\b", re.IGNORECASE)
 CITERANK_TAU = 2.6
 CITERANK_ALPHA = 0.5
-PAGERANK_DAMPING = 0.85
+PAGERANK_DAMPING = 0.5
+MAX_FORWARD_YEARS = 1
 MIN_VENUE_PAPERS = 5
 
 
 def citation_edges(papers: Sequence[Paper]) -> tuple[I64, I64]:
-    """(citing_row, cited_row) for every in-corpus citation, deduplicated, sorted."""
+    """(citing_row, cited_row) for every in-corpus citation: deduplicated, sorted, without
+    self-loops or citations of papers more than MAX_FORWARD_YEARS newer than the citer."""
     by_oa = {p.openalex_id: i for i, p in enumerate(papers) if p.openalex_id}
     by_s2 = {p.s2_corpus_id: i for i, p in enumerate(papers) if p.s2_corpus_id}
-    pairs: set[tuple[int, int]] = set()
+    src: list[int] = []
+    dst: list[int] = []
     for i, p in enumerate(papers):
-        for r in p.references_oa:
-            j = by_oa.get(r)
-            if j is not None and j != i:
-                pairs.add((i, j))
-        for r in p.references_s2:
-            j = by_s2.get(r)
-            if j is not None and j != i:
-                pairs.add((i, j))
-    if not pairs:
-        return np.zeros(0, np.int64), np.zeros(0, np.int64)
-    arr = np.array(sorted(pairs), dtype=np.int64)
-    return arr[:, 0], arr[:, 1]
+        for refs, index in ((p.references_oa, by_oa), (p.references_s2, by_s2)):
+            for r in refs:
+                j = index.get(r)
+                if j is not None:
+                    src.append(i)
+                    dst.append(j)
+    n = len(papers)
+    s = np.asarray(src, dtype=np.int64)
+    d = np.asarray(dst, dtype=np.int64)
+    years = np.array([p.year for p in papers], dtype=np.int64)
+    keep = s != d
+    known = (years[s] > 0) & (years[d] > 0)
+    keep &= ~(known & (years[d] > years[s] + MAX_FORWARD_YEARS))
+    key = np.unique(s[keep] * n + d[keep])  # sorted, deduplicated
+    return key // n, key % n
 
 
 def _transition(n: int, src: I64, dst: I64) -> sp.csr_matrix:
@@ -113,6 +125,27 @@ def log_count_u8(n: npt.NDArray[np.int64]) -> U8:
     return np.asarray(q, dtype=np.uint8)
 
 
+def grouped_percentile_u8(x: F64, group: I64) -> U8:
+    """`percentile_u8` computed separately inside each group, vectorised (one sort)."""
+    n = len(x)
+    out = np.zeros(n, dtype=np.uint8)
+    if n == 0:
+        return out
+    order = np.lexsort((x, group))
+    g, v = group[order], x[order]
+    starts = np.flatnonzero(np.r_[True, g[1:] != g[:-1]])
+    sizes = np.diff(np.r_[starts, n])
+    pos = np.arange(n) - np.repeat(starts, sizes)  # rank within group
+    # Average rank over ties (same group and value).
+    run = np.flatnonzero(np.r_[True, (g[1:] != g[:-1]) | (v[1:] != v[:-1])])
+    run_len = np.diff(np.r_[run, n])
+    run_id = np.repeat(np.arange(len(run)), run_len)
+    avg = np.bincount(run_id, weights=pos) / run_len
+    denom = np.maximum(1, np.repeat(sizes, sizes) - 1)
+    out[order] = np.round(255 * avg[run_id] / denom).astype(np.uint8)
+    return out
+
+
 @dataclass
 class FeatureTable:
     """Per-row features (corpus order) plus the dictionaries the manifest records."""
@@ -158,13 +191,7 @@ def compute(papers: Sequence[Paper], as_of_year: int) -> FeatureTable:
     subfield = np.array([s_idx.get(p.subfield_name, 0) for p in papers], dtype=np.uint16)
 
     # Citation percentile within (year, field): fair across paper ages and disciplines.
-    cite_pctl = np.zeros(n, dtype=np.uint8)
-    groups: dict[tuple[int, int], list[int]] = {}
-    for i in range(n):
-        groups.setdefault((int(years[i]), int(field[i])), []).append(i)
-    for rows in groups.values():
-        idx = np.array(rows)
-        cite_pctl[idx] = percentile_u8(cited[idx].astype(np.float64))
+    cite_pctl = grouped_percentile_u8(cited.astype(np.float64), years * 256 + field)
 
     # Venue prior: percentile of the venue's mean log-citations (venues with ≥ 5 papers).
     logc = np.log1p(cited.astype(np.float64))

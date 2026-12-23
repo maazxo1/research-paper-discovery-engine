@@ -101,6 +101,15 @@ export function fixtureCorpus(o: FixtureOptions = {}): SampleInput {
   pairs.push([5, 5], [5, 6], [5, 6]);
   pairs.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
 
+  // Similar papers: up to 4 random others per paper, as export.py writes them (by src doc).
+  const sim: [number, number, number, number][] = [];
+  for (let s = 0; s < n; s++) {
+    for (let j = 0, m = Math.floor(rand() * 5); j < m; j++) {
+      const d = (s + 1 + Math.floor(rand() * (n - 1))) % n;
+      sim.push([s, d, Math.floor(rand() * 256), Math.floor(rand() * 64)]);
+    }
+  }
+
   const firstDoc = new Uint32Array(k + 1);
   for (let c = 0; c <= k; c++) firstDoc[c] = Math.round((c * n) / k);
   const i8 = (len: number): Int8Array =>
@@ -113,6 +122,12 @@ export function fixtureCorpus(o: FixtureOptions = {}): SampleInput {
       centroidsScale: Float32Array.from({ length: k }, () => 0.001 + rand() * 0.01),
       firstDoc,
       codes: Uint8Array.from({ length: n * CODE_BYTES }, () => Math.floor(rand() * 256)),
+      sim: {
+        src: Uint32Array.from(sim, (e) => e[0]),
+        dst: Uint32Array.from(sim, (e) => e[1]),
+        score: Uint8Array.from(sim, (e) => e[2]),
+        comp: Uint8Array.from(sim, (e) => e[3]),
+      },
     },
     meta: {
       n_docs: n,

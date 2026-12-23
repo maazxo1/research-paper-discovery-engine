@@ -1,4 +1,10 @@
-import type { NeighbourList, PaperSummary, PaperView } from "@rpde/index-access";
+import type {
+  NeighbourList,
+  PaperSummary,
+  PaperView,
+  SimilarList,
+  SimilarReason,
+} from "@rpde/index-access";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
 import { type CSSProperties, useEffect } from "react";
@@ -129,6 +135,8 @@ export function PaperPage({ paper }: { paper: PaperView }) {
           )}
         </section>
 
+        <SimilarPapers list={paper.similar} />
+
         <div className="mt-16 grid gap-12 xl:grid-cols-2">
           <Neighbours
             id="references"
@@ -146,6 +154,37 @@ export function PaperPage({ paper }: { paper: PaperView }) {
         </div>
       </div>
     </article>
+  );
+}
+
+const REASON_LABEL: Record<SimilarReason, string> = {
+  "cited-together": "Cited together",
+  "shared-references": "Shares references",
+  "similar-text": "Similar text",
+};
+
+function SimilarPapers({ list }: { list: SimilarList }) {
+  if (list.items.length === 0) return null;
+  return (
+    <section aria-labelledby="similar" className="mt-16 min-w-0">
+      <div className="flex items-baseline justify-between border-b border-ink pb-2">
+        <h2 id="similar" className="display text-2xl font-medium">
+          Similar papers
+        </h2>
+        <span className="font-mono text-xs text-ink-faint">{list.total.toLocaleString("en")}</span>
+      </div>
+      <p className="mt-2 text-xs text-ink-faint">
+        From shared citations and similar text, learned from held-out citations
+      </p>
+      <ol className="mt-3 grid gap-x-12 divide-y divide-rule/70 xl:grid-cols-2 xl:divide-y-0">
+        {list.items.map((p) => (
+          <NeighbourItem key={p.key} paper={p} reasons={p.reasons} />
+        ))}
+      </ol>
+      {list.partial && (
+        <p className="mt-3 text-xs text-ink-faint">Some similar papers could not be loaded.</p>
+      )}
+    </section>
   );
 }
 
@@ -201,7 +240,13 @@ function Neighbours({
   );
 }
 
-function NeighbourItem({ paper }: { paper: PaperSummary }) {
+function NeighbourItem({
+  paper,
+  reasons,
+}: {
+  paper: PaperSummary;
+  reasons?: readonly SimilarReason[];
+}) {
   return (
     <li className="group flex items-start gap-4 py-3">
       <div className="min-w-0 flex-1">
@@ -219,6 +264,12 @@ function NeighbourItem({ paper }: { paper: PaperSummary }) {
           {paper.year ? ` · ${paper.year}` : ""}
           {paper.retracted && <span className="ml-2 font-semibold text-warn">Retracted</span>}
         </p>
+        {reasons !== undefined && reasons.length > 0 && (
+          <p className="mt-1 text-xs text-ink-faint">
+            <span className="sr-only">Why similar: </span>
+            {reasons.map((r) => REASON_LABEL[r]).join(" · ")}
+          </p>
+        )}
       </div>
       <span className="pt-2">
         <span className="sr-only">{paper.cites} citations</span>

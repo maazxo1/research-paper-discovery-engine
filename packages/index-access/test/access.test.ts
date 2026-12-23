@@ -22,6 +22,7 @@ import {
   PaperReader,
   pickByBlock,
   ReadBudgetError,
+  similarReasons,
 } from "../src/index.js";
 
 const corpus = fixtureCorpus();
@@ -282,6 +283,24 @@ describe("PaperReader", () => {
         .slice(0, 5)
         .map((x) => paperKey(corpus.docs[x] as (typeof corpus.docs)[number]));
       expect(p.citations.items.map((c) => c.key)).toEqual(expectCiters);
+
+      const sim = corpus.arrays.sim;
+      if (sim === undefined) throw new Error("fixture has no similar papers");
+      const mine = [...sim.src.keys()]
+        .filter((e) => sim.src[e] === d.docId)
+        .map((e) => ({
+          doc: sim.dst[e] as number,
+          score: sim.score[e] as number,
+          comp: sim.comp[e] as number,
+        }))
+        .sort((x, y) => y.score - x.score || x.doc - y.doc);
+      expect(p.similar.total).toBe(mine.length);
+      expect(p.similar.items.map((c) => c.key)).toEqual(
+        mine.slice(0, 5).map((e) => paperKey(corpus.docs[e.doc] as (typeof corpus.docs)[number])),
+      );
+      expect(p.similar.items.map((c) => c.reasons)).toEqual(
+        mine.slice(0, 5).map((e) => similarReasons(e.comp)),
+      );
       for (let i = 1; i < p.references.items.length; i++) {
         expect(p.references.items[i]?.cites).toBeLessThanOrEqual(
           p.references.items[i - 1]?.cites ?? 0,
@@ -315,5 +334,14 @@ describe("PaperReader", () => {
   it("pickByBlock prefers the fullest blocks", () => {
     expect(pickByBlock([1, 600, 601, 602, 3], 4)).toEqual([600, 601, 602, 1]);
     expect(pickByBlock([], 4)).toEqual([]);
+  });
+});
+
+describe("similarReasons", () => {
+  it("names each signal whose bucket is medium or high", () => {
+    expect(similarReasons(0)).toEqual([]);
+    expect(similarReasons(0b01_01_01)).toEqual([]);
+    expect(similarReasons(0b10_00_11)).toEqual(["cited-together", "similar-text"]);
+    expect(similarReasons(0b00_10_00)).toEqual(["shared-references"]);
   });
 });

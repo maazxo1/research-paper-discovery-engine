@@ -267,6 +267,28 @@ describe("stores", () => {
     expect(out.report.graphEdges).toBe([...outs.values()].reduce((s, d) => s + d.size, 0));
   });
 
+  it("graph: similar papers are stored per paper, best first, with their components", () => {
+    const sim = input.arrays.sim;
+    if (sim === undefined) throw new Error("fixture has no similar papers");
+    const want = new Map<number, { doc: number; score: number; components: number }[]>();
+    for (let e = 0; e < sim.src.length; e++) {
+      const s = sim.src[e] as number;
+      const list = want.get(s) ?? [];
+      list.push({
+        doc: sim.dst[e] as number,
+        score: sim.score[e] as number,
+        components: sim.comp[e] as number,
+      });
+      want.set(s, list);
+    }
+    for (const doc of input.docs) {
+      const g = new GraphBlockReader(file(paths.graph(3, doc.docId >> 9)), { verify: true });
+      const exp = (want.get(doc.docId) ?? []).sort((a, b) => b.score - a.score || a.doc - b.doc);
+      expect(g.sim(doc.docId & (BLOCK_DOCS - 1))).toEqual(exp);
+    }
+    expect(out.report.similarPairs).toBe(sim.src.length);
+  });
+
   it("id maps resolve DOIs (any case, with prefix), arXiv ids (any version) and OpenAlex ids", () => {
     const look = (key: bigint): number =>
       new IdMapReader(file(paths.idmap(3, idBucket(key))), { verify: true }).lookup(key);

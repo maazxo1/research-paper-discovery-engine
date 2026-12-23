@@ -52,6 +52,28 @@ export interface PaperView extends PaperSummary {
   readonly nRefsExternal: number;
   readonly references: NeighbourList;
   readonly citations: NeighbourList;
+  /** Similar papers (graph SIM section, doc 04 §9), best first. */
+  readonly similar: SimilarList;
+}
+
+/** Why a paper is similar: each signal whose 2-bit bucket is medium or high. */
+export type SimilarReason = "cited-together" | "shared-references" | "similar-text";
+
+export interface SimilarPaper extends PaperSummary {
+  readonly reasons: readonly SimilarReason[];
+}
+
+export interface SimilarList {
+  readonly total: number;
+  readonly items: readonly SimilarPaper[];
+  readonly partial: boolean;
+}
+
+const REASONS: readonly SimilarReason[] = ["cited-together", "shared-references", "similar-text"];
+
+/** Components byte: cocite | coupling << 2 | emb << 4 (2-bit buckets, 0 = absent). */
+export function similarReasons(components: number): SimilarReason[] {
+  return REASONS.filter((_, k) => ((components >> (2 * k)) & 3) >= 2);
 }
 
 export interface NeighbourList {
@@ -235,7 +257,13 @@ export class PaperReader {
       .slice(0, limit)
       .map((x) => x.d);
     const refs = pickByBlock(out, limit);
-    const [refCards, citeCards] = [await this.cardsOf(refs), await this.cardsOf(citers)];
+    const sims = graphR.sim(i);
+    const simTop = sims.slice(0, limit);
+    const [refCards, citeCards, simCards] = [
+      await this.cardsOf(refs),
+      await this.cardsOf(citers),
+      await this.cardsOf(simTop.map((e) => e.doc)),
+    ];
     const list = (
       ids: number[],
       got: { cards: Map<number, Card>; partial: boolean },
@@ -265,6 +293,16 @@ export class PaperReader {
       nRefsExternal: rec.nRefsExternal,
       references: { ...refItems, items: [...refItems.items].sort((a, b) => b.cites - a.cites) },
       citations: list(citers, citeCards, inn.docs.length),
+      similar: {
+        total: sims.length,
+        items: simTop.flatMap((e) => {
+          const c = simCards.cards.get(e.doc);
+          return c === undefined
+            ? []
+            : [{ ...summarize(c), reasons: similarReasons(e.components) }];
+        }),
+        partial: simCards.partial,
+      },
     };
   }
 }

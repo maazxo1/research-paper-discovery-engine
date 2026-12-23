@@ -18,6 +18,7 @@ import {
   idKey,
   paperKey,
   paths,
+  type SimEdge,
   SUGGEST_MAX_ENTRIES,
   type Suggestion,
   SuggestKind,
@@ -29,7 +30,7 @@ import {
   writeIdMap,
   writeSuggest,
 } from "@rpde/index-format";
-import type { SampleDoc } from "./load.js";
+import type { SampleDoc, SimLists } from "./load.js";
 
 export interface OutFile {
   readonly path: string;
@@ -137,7 +138,8 @@ export function buildGraph(
   v: number,
   docs: readonly SampleDoc[],
   edges: { readonly src: Uint32Array; readonly dst: Uint32Array },
-): { files: OutFile[]; nEdges: number } {
+  sim?: SimLists,
+): { files: OutFile[]; nEdges: number; nSim: number } {
   const n = docs.length;
   const outs: number[][] = Array.from({ length: n }, () => []);
   const ins: number[][] = Array.from({ length: n }, () => []);
@@ -153,7 +155,24 @@ export function buildGraph(
     a.sort((x, y) => x - y);
     return a.filter((x, i) => i === 0 || x !== a[i - 1]);
   };
+  const sims: SimEdge[][] = Array.from({ length: n }, () => []);
+  let nSim = 0;
+  if (sim !== undefined) {
+    for (let e = 0; e < sim.src.length; e++) {
+      const s = sim.src[e] as number;
+      const d = sim.dst[e] as number;
+      if (s >= n || d >= n) throw new RangeError(`sim edge ${s}→${d} outside 0..${n - 1}`);
+      if (s === d) throw new RangeError(`sim edge ${s}→${s} is a self-loop`);
+      (sims[s] as SimEdge[]).push({
+        doc: d,
+        score: sim.score[e] as number,
+        components: sim.comp[e] as number,
+      });
+      nSim++;
+    }
+  }
   let nEdges = 0;
+  let nIn = 0;
   const nodes: GraphNode[] = docs.map((_, i) => {
     const out = uniq(outs[i] ?? []);
     nEdges += out.length;
@@ -161,13 +180,17 @@ export function buildGraph(
       doc,
       score: (docs[doc] as SampleDoc).citerankP,
     }));
-    return { out, in: inn, sim: [] };
+    nIn += inn.length;
+    const near = (sims[i] as SimEdge[]).sort((a, b) => b.score - a.score || a.doc - b.doc);
+    return { out, in: inn, sim: near };
   });
+  // Every citation is stored once as OUT and once as IN (doc 05 §7 build gate).
+  if (nIn !== nEdges) throw new Error(`graph asymmetric: ${nEdges} OUT vs ${nIn} IN edges`);
   const files = blocks(nodes, BLOCK_DOCS).map((blk, b) => ({
     path: paths.graph(v, b),
     bytes: writeGraphBlock(blk),
   }));
-  return { files, nEdges };
+  return { files, nEdges, nSim };
 }
 
 export interface IdMapStats {

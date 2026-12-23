@@ -3,7 +3,8 @@
 out/sample/
   docs.parquet            one row per doc (snappy, readable by hyparquet without codecs)
   graph.parquet           in-corpus citations (src_doc cites dst_doc), sorted
-  arrays/*.bin            little-endian raw arrays, described by arrays.json
+  arrays/*.bin            little-endian raw arrays, described by arrays.json (incl. the
+                          SIM lists sim_src/sim_dst/sim_score/sim_comp, by src doc then score)
   arrays.json             {name: {dtype, shape, file}}
   litsearch-queries.json  evaluation queries with gold doc ids
   meta.json               counts, dictionaries, ANN quality (gate value)
@@ -27,6 +28,7 @@ from rpde_pipeline.config import RAW_LITSEARCH
 from rpde_pipeline.embed import EmbedderSpec
 from rpde_pipeline.features import FeatureTable
 from rpde_pipeline.normalize import Paper
+from rpde_pipeline.similar import SimilarResult
 from rpde_pipeline.vectors import NPROBE, NPROBE_MAX, AnnQuality, Ivf
 
 log = logging.getLogger(__name__)
@@ -50,6 +52,7 @@ def export(
     ann: AnnQuality,
     out: Path,
     embedder: EmbedderSpec,
+    similar: SimilarResult | None = None,
 ) -> dict[str, Any]:
     out.mkdir(parents=True, exist_ok=True)
     order = ivf.order
@@ -110,6 +113,14 @@ def export(
     _write_array(arrays, out, "centroids_scale", ivf.centroids_scale.astype(np.float32))
     _write_array(arrays, out, "first_doc", ivf.first_doc.astype(np.uint32))
     _write_array(arrays, out, "codes", ivf.codes)
+    if similar is not None:
+        s_src = doc_of_row[similar.i]
+        s_dst = doc_of_row[similar.j]
+        s_order = np.lexsort((-similar.score.astype(np.int64), s_src))
+        _write_array(arrays, out, "sim_src", s_src[s_order].astype(np.uint32))
+        _write_array(arrays, out, "sim_dst", s_dst[s_order].astype(np.uint32))
+        _write_array(arrays, out, "sim_score", similar.score[s_order])
+        _write_array(arrays, out, "sim_comp", similar.components[s_order])
     (out / "arrays.json").write_text(json.dumps(arrays, indent=1))
 
     queries = _litsearch_queries(papers, doc_of_row)
@@ -134,6 +145,13 @@ def export(
         "fields": feats.fields,
         "subfields": feats.subfields,
         "in_corpus_edges": feats.in_corpus_edges,
+        "similar": None
+        if similar is None
+        else {
+            "pairs": len(similar.i),
+            "blend": {"w_cocite_coupling_emb": list(similar.blend.w), "b": similar.blend.b},
+            "heldout_test": similar.report,
+        },
         "litsearch_queries": len(queries),
         "litsearch_gold_missing": missing,
         "sources": {

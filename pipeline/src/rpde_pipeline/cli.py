@@ -136,7 +136,7 @@ def _full(args: argparse.Namespace) -> int:
 def _index(profile: str) -> int:
     import numpy as np
 
-    from rpde_pipeline import export, features, vectors
+    from rpde_pipeline import export, features, similar, vectors
     from rpde_pipeline.config import AS_OF_YEAR, profile_dir
     from rpde_pipeline.corpus import read_corpus
     from rpde_pipeline.embed import EMBEDDER, check_tag, matrix_tag
@@ -159,7 +159,9 @@ def _index(profile: str) -> int:
         ann.at_10_in_100,
         ann.at_100_in_100,
     )
-    meta = export.export(papers, feats, features.citation_edges(papers), ivf, ann, out, EMBEDDER)
+    src, dst = features.citation_edges(papers)
+    sim = similar.compute_similar(len(papers), src, dst, x)
+    meta = export.export(papers, feats, (src, dst), ivf, ann, out, EMBEDDER, sim)
     if ann.at_10_in_100 < vectors.MIN_ANN_10_AT_100:
         log.error(
             "ANN gate failed: 10@100 %.4f < %.2f (doc 04 §8)",

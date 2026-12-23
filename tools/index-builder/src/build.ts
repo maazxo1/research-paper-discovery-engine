@@ -59,6 +59,8 @@ export interface BuildOptions {
 export interface BuildReport {
   readonly lexical: LexicalStats;
   readonly graphEdges: number;
+  /** Similar-paper pairs stored in the SIM sections. */
+  readonly similarPairs: number;
   readonly idmap: IdMapStats;
   readonly files: number;
   readonly bytes: number;
@@ -101,7 +103,7 @@ export function buildIndex(input: SampleInput, opts: BuildOptions): BuildResult 
   files.push(...buildVectors(v, input.arrays, meta));
   files.push(...buildFeatures(v, docs));
   files.push(...buildCardsAndDocs(v, docs));
-  const graph = buildGraph(v, docs, input.edges);
+  const graph = buildGraph(v, docs, input.edges, input.arrays.sim);
   files.push(...graph.files);
   const idmap = buildIdMaps(v, docs);
   files.push(...idmap.files);
@@ -168,6 +170,7 @@ export function buildIndex(input: SampleInput, opts: BuildOptions): BuildResult 
     report: {
       lexical: lex.stats,
       graphEdges: graph.nEdges,
+      similarPairs: graph.nSim,
       idmap: idmap.stats,
       files: files.length + 1,
       bytes,

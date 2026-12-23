@@ -34,11 +34,21 @@ export interface SampleDoc {
   readonly venuePrior: number;
 }
 
+/** Similar-paper lists (doc 04 §9 SIM), sorted by source doc, best first. */
+export interface SimLists {
+  readonly src: Uint32Array;
+  readonly dst: Uint32Array;
+  readonly score: Uint8Array;
+  readonly comp: Uint8Array;
+}
+
 export interface SampleArrays {
   readonly centroidsQ: Int8Array;
   readonly centroidsScale: Float32Array;
   readonly firstDoc: Uint32Array;
   readonly codes: Uint8Array;
+  /** Absent in exports made before similar papers existed. */
+  readonly sim?: SimLists;
 }
 
 export interface SampleMeta {
@@ -131,6 +141,16 @@ export async function loadSample(dir: string): Promise<SampleInput> {
     centroidsScale: await readArray(dir, spec, "centroids_scale", Float32Array, "float32"),
     firstDoc: await readArray(dir, spec, "first_doc", Uint32Array, "uint32"),
     codes: await readArray(dir, spec, "codes", Uint8Array, "uint8"),
+    ...("sim_src" in spec
+      ? {
+          sim: {
+            src: await readArray(dir, spec, "sim_src", Uint32Array, "uint32"),
+            dst: await readArray(dir, spec, "sim_dst", Uint32Array, "uint32"),
+            score: await readArray(dir, spec, "sim_score", Uint8Array, "uint8"),
+            comp: await readArray(dir, spec, "sim_comp", Uint8Array, "uint8"),
+          },
+        }
+      : {}),
   };
   const meta = JSON.parse(await readFile(join(dir, "meta.json"), "utf8")) as SampleMeta;
   if (meta.n_docs !== docs.length) throw new Error("meta.n_docs does not match docs.parquet");

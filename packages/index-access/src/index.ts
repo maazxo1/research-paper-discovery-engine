@@ -25,6 +25,10 @@ export {
   type PaperSummary,
   type PaperView,
   pickByBlock,
+  type SimilarList,
+  type SimilarPaper,
+  type SimilarReason,
+  similarReasons,
   summarize,
 } from "./paper.js";
 export {
