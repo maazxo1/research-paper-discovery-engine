@@ -3,7 +3,10 @@
  * `depth` papers of several systems, the TREC pooling method. Judging the union of
  * different systems' tops lets every system be scored on the same judged pairs.
  *
- *   tsx src/pool.ts --in out/sample --site out/sample/site-v3 [--depth 30]
+ *   tsx src/pool.ts prepare --in out/sample
+ *     judge/queries.jsonl → judge/queries.parsed.jsonl (adds the production parser's
+ *     dense text, which the pipeline embeds into judge/qvec.f4.npy)
+ *   tsx src/pool.ts run --in out/sample --site out/sample/site-v3 [--depth 30]
  *     judge/queries.parsed.jsonl + judge/qvec.f4.npy → judge/pool.jsonl
  *
  * Systems: lexical only, dense only, RRF as served (C0) and, when the index carries a
@@ -51,8 +54,28 @@ export function poolOf(
   return [...rows].map(([doc, ranks]) => ({ qid, doc, ranks }));
 }
 
+const readJsonl = async <T>(path: string): Promise<T[]> =>
+  (await readFile(path, "utf8"))
+    .split("\n")
+    .filter((l) => l.trim() !== "")
+    .map((l) => JSON.parse(l) as T);
+
+async function prepare(dir: string): Promise<void> {
+  const qs = await readJsonl<JudgedQueryIn>(join(dir, "queries.jsonl"));
+  const parsed = qs.map((q) => {
+    const p = makePlan(q.query);
+    return { ...q, class: p.class, dense_text: p.denseText };
+  });
+  await writeFile(
+    join(dir, "queries.parsed.jsonl"),
+    `${parsed.map((q) => JSON.stringify(q)).join("\n")}\n`,
+  );
+  console.log(`parsed ${parsed.length} judged queries`);
+}
+
 async function main(): Promise<void> {
-  const { values } = parseArgs({
+  const { positionals, values } = parseArgs({
+    allowPositionals: true,
     options: {
       in: { type: "string" },
       site: { type: "string" },
@@ -60,15 +83,13 @@ async function main(): Promise<void> {
       "as-of": { type: "string", default: String(DEFAULT_AS_OF) },
     },
   });
-  if (values.in === undefined || values.site === undefined) {
-    throw new Error("usage: pool.ts --in dir --site dir [--depth 30]");
-  }
+  const usage = "usage: pool.ts prepare --in dir | run --in dir --site dir [--depth 30]";
+  if (values.in === undefined) throw new Error(usage);
   const dir = join(resolve(values.in), "judge");
+  if (positionals[0] === "prepare") return prepare(dir);
+  if (positionals[0] !== "run" || values.site === undefined) throw new Error(usage);
   const depth = Number(values.depth);
-  const queries = (await readFile(join(dir, "queries.parsed.jsonl"), "utf8"))
-    .split("\n")
-    .filter((l) => l.trim() !== "")
-    .map((l) => JSON.parse(l) as JudgedQueryIn);
+  const queries = await readJsonl<JudgedQueryIn>(join(dir, "queries.parsed.jsonl"));
   const vectors = parseNpyF32(new Uint8Array(await readFile(join(dir, "qvec.f4.npy"))));
   if (vectors.rows !== queries.length) throw new Error("one query vector per judged query");
 

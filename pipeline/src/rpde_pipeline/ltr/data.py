@@ -89,11 +89,12 @@ def map_queries(src: Path, dest: Path, doc_of: dict[int, int]) -> MapStats:
     return MapStats(n_in, n_out, missing)
 
 
-def runner(*args: str) -> None:
+def runner(*args: str, script: str = "ltr") -> None:
+    """Runs an @rpde/eval-runner script (`ltr`, `pool`) with fixed arguments."""
     pnpm = shutil.which("pnpm")
     if pnpm is None:
         raise SystemExit("pnpm is not on PATH (needed for tools/eval-runner)")
-    cmd = [pnpm, "--filter", "@rpde/eval-runner", "ltr", *args]
+    cmd = [pnpm, "--filter", "@rpde/eval-runner", script, *args]
     log.info("running %s", " ".join(cmd[1:]))
     subprocess.run(cmd, cwd=REPO, check=True)  # noqa: S603 - fixed argv, no shell
 

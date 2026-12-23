@@ -11,6 +11,11 @@ rpde full embed | index                 as for the sample, on the full corpus
 rpde {sample,full} citctx               citation-context queries from unarXive (LTR data)
 rpde {sample,full} ltr data [--site d]  LTR features with the production extractor (GPU + Node)
 rpde {sample,full} ltr train            LightGBM on CitCtx; test report; model + parity export
+rpde {sample,full} judge queries        the 200 judged queries (never LitSearch)
+rpde {sample,full} judge pool --site d  pooled top 30 of lexical, dense, RRF, LTR (GPU + Node)
+rpde {sample,full} judge run [--model]  UMBRELA judgements on local Ollama models (resumable)
+rpde {sample,full} judge audit          300 balanced pairs for the human audit (label-ui)
+rpde {sample,full} judge report         judge-vs-judge and judge-vs-human agreement (kappa)
 rpde eval litsearch [--skip-embed]      LitSearch ablation rows → docs/results (doc 08 §4)
 rpde eval bakeoff                       embedder bake-off, exact dense (doc 08 §5, ADR-009)
 """
@@ -39,6 +44,7 @@ def main(argv: list[str] | None = None) -> int:
     stages.add_parser("index", help="vectors, features and export for the index builder")
     stages.add_parser("citctx", help="citation-context queries (unarXive) for LTR")
     _ltr_parser(stages)
+    _judge_parser(stages)
     full = sub.add_parser("full", help="build the ~1M-paper corpus (Phase 3)")
     fstages = full.add_subparsers(dest="stage", required=True)
     fplan = fstages.add_parser("plan", help="stratified cut from OpenAlex group_by counts")
@@ -52,6 +58,7 @@ def main(argv: list[str] | None = None) -> int:
     fstages.add_parser("index", help="vectors, features and export for the index builder")
     fstages.add_parser("citctx", help="citation-context queries (unarXive) for LTR")
     _ltr_parser(fstages)
+    _judge_parser(fstages)
     ev = sub.add_parser("eval", help="retrieval evaluation (Phase 2)")
     ev_sets = ev.add_subparsers(dest="set", required=True)
     lit = ev_sets.add_parser("litsearch", help="LitSearch ablation on the sample index")
@@ -112,6 +119,8 @@ def main(argv: list[str] | None = None) -> int:
         print(citctx.build(profile_dir(args.command)))
     elif args.command in ("sample", "full") and args.stage == "ltr":
         return _ltr(args)
+    elif args.command in ("sample", "full") and args.stage == "judge":
+        return _judge(args)
     elif args.command in ("sample", "full") and args.stage == "index":
         return _index(args.command)
     return 0
@@ -124,6 +133,39 @@ def _ltr_parser(stages: Any) -> None:
     data.add_argument("--site", type=Path, help="built index (default: <profile>/site)")
     tr = steps.add_parser("train", help="train, report on CitCtx-test, export model + parity")
     tr.add_argument("--no-ablation", action="store_true", help="skip drop-group retraining")
+
+
+def _judge_parser(stages: Any) -> None:
+    judge = stages.add_parser("judge", help="LLM relevance judgements and the human audit")
+    steps = judge.add_subparsers(dest="judge_step", required=True)
+    steps.add_parser("queries", help="build the 200 judged queries")
+    pool = steps.add_parser("pool", help="pool the systems' top 30 (Node + GPU)")
+    pool.add_argument("--site", type=Path, required=True, help="built index to pool from")
+    jr = steps.add_parser("run", help="judge every pooled pair (local Ollama)")
+    jr.add_argument("--model", action="append", help="Ollama model (default: both judges)")
+    steps.add_parser("audit", help="sample the human audit pairs")
+    steps.add_parser("report", help="agreement between judges and with the human labels")
+
+
+def _judge(args: argparse.Namespace) -> int:
+    from rpde_pipeline.config import profile_dir
+    from rpde_pipeline.judge import run
+    from rpde_pipeline.judge.ollama import JUDGES
+
+    out = profile_dir(args.command)
+    if args.judge_step == "queries":
+        print(run.make_queries(out))
+    elif args.judge_step == "pool":
+        print(run.make_pool(out, args.site))
+    elif args.judge_step == "run":
+        for m in args.model or JUDGES:
+            print(m, run.judge(out, m), "judged")
+    elif args.judge_step == "audit":
+        a, b = (run.grades(out, m) for m in JUDGES)
+        print(run.write_audit(out, run.audit_sample(a, b)))
+    elif args.judge_step == "report":
+        print(json.dumps(run.report(out), indent=1))
+    return 0
 
 
 def _ltr(args: argparse.Namespace) -> int:
