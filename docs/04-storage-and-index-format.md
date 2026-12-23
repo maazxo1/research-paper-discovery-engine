@@ -90,7 +90,7 @@ Until a chunk is loaded, its documents get **missing** feature values. The GBDT'
 - **Delta coding:** sorted ID lists store `id[0]` and then the gaps `id[i]−id[i−1]`.
 - Strings: UTF-8, length-prefixed with `varint`. Text is NFC-normalised.
 - Compression: a whole payload **MAY** be raw-deflated (`flags.bit0`), for hot-set files read once per isolate. Block stores compress per record instead (§5). Writers and readers both use fflate (`@rpde/codecs` `deflateRecord` / `inflateRecord`) so rebuilds are byte-identical on any Node version; readers inflate into a buffer pre-sized from `raw_len`.
-- Checksum: xxHash32 (seed 0) of the uncompressed payload. Term hashes are xxHash64 (seed 0) of the term's UTF-8 bytes. Both are pure TypeScript in `@rpde/codecs`, checked against the official xxHash sanity vectors.
+- Checksum: xxHash32 (seed 0) of header bytes 0–23 followed by the payload as stored (compressed or not), so a flipped bit anywhere in the file is detected, before any inflate. Readers **MUST** reject a non-zero `reserved` field. Term hashes are xxHash64 (seed 0) of the term's UTF-8 bytes. Both are pure TypeScript in `@rpde/codecs`, checked against the official xxHash sanity vectors.
 
 ### 3.1 Common file header (32 bytes, every `.bin`)
 | Offset | Type | Field |
@@ -102,7 +102,7 @@ Until a chunk is loaded, its documents get **missing** feature values. The GBDT'
 | 12 | u32 | `item_count` |
 | 16 | u32 | `payload_len` (stored bytes) |
 | 20 | u32 | `raw_len` (uncompressed bytes) |
-| 24 | u32 | `checksum` |
+| 24 | u32 | `checksum` (xxHash32 of bytes 0–23 + stored payload) |
 | 28 | u32 | reserved (0) |
 
 Readers **MUST** reject unknown `magic` or a `format_version` greater than they support. They **SHOULD** support `format_version` N and N−1.
@@ -137,14 +137,14 @@ Everything a result card shows, and the text the cross-encoder scores.
 | Field | Encoding |
 |---|---|
 | `title` | string |
-| `authors` | varint n_total, then up to 3 × name string |
+| `authors` | varint n_total, varint n_shown (≤ 3), then n_shown × name string |
 | `venue_short` | string |
 | `year` | u16 |
 | `cites` | varint |
 | `flags` | u8 (bit0 is_oa, bit1 retracted, bit2 preprint) |
 | `snippet` | string: the first ~300 characters of the abstract, cut at a word boundary |
 
-Block ≈ 150 KB. Cluster-major doc ids (§2.2) keep a results page to a few blocks. The separate rerank call ([06](06-search-ranking.md) §6) reads the cards of the top 25 in its own invocation.
+Block ≈ 150 KB (measured: 167 KB for 512 recent arXiv papers). Cluster-major doc ids (§2.2) keep a results page to a few blocks. The separate rerank call ([06](06-search-ranking.md) §6) reads the cards of the top 25 in its own invocation.
 
 ### 5.2 Doc store (`docs/b{blk}.bin`, kind 1)
 The full record for the paper page.
@@ -162,7 +162,7 @@ The full record for the paper page.
 | `pub_date` | string `YYYY-MM-DD` |
 | `n_refs_external` | varint (references outside the corpus) |
 
-Typical block ≈ 400 KB.
+Typical block ≈ 400 KB (measured: 479 KB for 512 recent arXiv papers, whose abstracts run long; re-measured on the corpus in step 1.5).
 
 ## 6. Feature store (`feat/f{chunk}.bin`, kind 18, Worker hot set)
 Chunk `c = doc_id >> 15` (32,768 docs). Payload = a packed array of **12-byte records**, viewed zero-copy as `Uint8Array`/`DataView`. It holds everything filters and LTR need, so ranking never touches text.
@@ -216,10 +216,10 @@ Format v2 has no separate dictionary. A term goes straight to its pack: `pack = 
 ```
 u32    n_terms
 u64    term_hash[n_terms]            ascending (binary search; full 64-bit xxhash, builder fails on a collision)
-repeat n_terms:
-  varint df
+repeat n_terms (fixed 24-byte entries, O(1) access after the search):
+  u32    df
   u8     max_impact
-  u32    head_off, head_len          head postings, inside this file
+  u32    head_off, head_len          head postings, offsets within the payload
   u16    tail_file                   0xFFFF = no tail
   u32    tail_off, tail_len
   u8     tail_max_impact
@@ -262,14 +262,15 @@ f16   scale[n]
 ## 9. Graph blocks (`graph/g{blk}.bin`, kind 10)
 Block `blk = doc_id >> 9`. Payload has three sections, each a CSR:
 ```
-section OUT:  u32 off[513]; neighbours (BP128 delta-coded per node, ascending doc_id)
-section IN:   u32 off[513]; neighbours (same), plus u8 in-score per neighbour (citerank_p of the citing paper)
-section SIM:  u32 off[513]; per neighbour: u32 doc_id, u8 score, u8 components (cocite, coupling, emb_sim: 3 × 2-bit buckets + 2 spare)
+u32 out_len, in_len, sim_len   (section sizes)
+section OUT:  u32 off[n+1]; per node: varint count, BP128 delta-coded ascending doc_ids
+section IN:   u32 off[n+1]; per node: varint count, BP128 delta-coded ascending doc_ids, u8 in-score[count] (citerank_p of the citing paper)
+section SIM:  u32 off[n+1]; per node: varint count, count × (u32 doc_id, u8 score, u8 components: cocite, coupling, emb_sim as 3 × 2-bit buckets + 2 spare), best first
 ```
 Only **in-corpus** edges are stored. External reference counts live in the doc store. Readers: the browser (paper page, graph view, "similar papers") and DeepSearchDO steps (citation expansion), never the standard search path.
 
 ## 10. ID map (`idmap/{hh}.bin`, kind 11)
-Key = `xxhash64("doi:" + lower(doi))`, `"arxiv:" + id_without_version`, or `"oa:W" + n`. Bucket = high byte of the hash (256 files). Payload: sorted `u64 key[]`, then `u32 doc_id[]`. Lookup is a binary search. Collisions are verified against the doc record.
+Key = `xxhash64("doi:" + lower(doi))` (a `https://doi.org/` or `doi:` prefix is removed first), `"arxiv:" + lower(id_without_version)`, or `"oa:W" + n`. Bucket = high byte of the hash (256 files). Payload: sorted `u64 key[]`, then `u32 doc_id[]`. Lookup is a binary search. Collisions are verified against the doc record.
 
 ## 11. Entities (authors, topics, venues)
 - `ent/a{blk}.bin`: author blocks (4,096 authors, ~160 KB). Per author: name, ORCID, institution, h-index (in corpus), works count, top-50 doc IDs by citations (delta-coded), top-20 co-author IDs, top-5 topic IDs.
@@ -277,7 +278,7 @@ Key = `xxhash64("doi:" + lower(doi))`, `"arxiv:" + id_without_version`, or `"oa:
 - Author external IDs (OpenAlex A-ids) → entity IDs through the same ID-map mechanism (`"oa:A" + n`).
 
 ## 12. Suggest (`suggest/{prefix}.bin`, kind 12)
-Partitioned by the first 2 normalised characters (≈ 260 files, merging rare prefixes). Entries are sorted by weight: `(label string, kind u8 [paper|author|topic|venue], ref u32, weight u16)`. Up to 2,000 per file. The browser filters by the full typed prefix.
+Partitioned by the first 2 normalised characters (≈ 260 files, merging rare prefixes). Entries are sorted by weight descending, ties by label: `(label string, kind u8 [paper|author|topic|venue], ref u32, weight u16)`. Up to 2,000 per file; the payload is raw-deflated. The browser filters by the full typed prefix.
 
 ## 13. D1 schema (`rpde-db`, mutable data only)
 ```sql

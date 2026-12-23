@@ -1,0 +1,428 @@
+import { termHash } from "@rpde/codecs";
+import * as fc from "fast-check";
+import { describe, expect, it } from "vitest";
+import {
+  BLOCK_DOCS,
+  type Card,
+  CardBlockReader,
+  ClusterReader,
+  clusterOf,
+  DocBlockReader,
+  type DocRecord,
+  decodePostingList,
+  FeatureChunk,
+  type Features,
+  FormatError,
+  GraphBlockReader,
+  type GraphNode,
+  IdMapReader,
+  idBucket,
+  idKey,
+  NO_TAIL,
+  PackReader,
+  type Posting,
+  PostingCursor,
+  parseManifest,
+  quantizeLogCount,
+  readCentroids,
+  readProjection,
+  readSuggest,
+  splitPostings,
+  TailFileReader,
+  TailFileWriter,
+  writeCardBlock,
+  writeCentroids,
+  writeCluster,
+  writeDocBlock,
+  writeFeatureChunk,
+  writeGraphBlock,
+  writeIdMap,
+  writePack,
+  writeProjection,
+  writeSuggest,
+} from "../src/index.js";
+import { sampleManifest } from "./samples.js";
+
+const text = fc.string({ unit: "grapheme", maxLength: 80 });
+const u8 = fc.integer({ min: 0, max: 255 });
+const verify = { verify: true } as const;
+
+const cardArb: fc.Arbitrary<Card> = fc
+  .record({
+    title: text,
+    authors: fc.array(text, { maxLength: 3 }),
+    extra: fc.nat(500),
+    venueShort: text,
+    year: fc.integer({ min: 0, max: 2100 }),
+    cites: fc.nat(1_000_000),
+    flags: fc.integer({ min: 0, max: 7 }),
+    snippet: fc.string({ unit: "grapheme", maxLength: 300 }),
+  })
+  .map(({ extra, ...c }) => ({ ...c, nAuthors: c.authors.length + extra }));
+
+const docArb: fc.Arbitrary<DocRecord> = fc
+  .record({
+    openalexId: fc.maxSafeNat(),
+    title: text,
+    abstract: fc.string({ unit: "grapheme", maxLength: 2000 }),
+    authors: fc.array(
+      fc.record({ entityId: fc.integer({ min: 0, max: 0xffffffff }), name: text }),
+      { maxLength: 10 },
+    ),
+    extra: fc.nat(3000),
+    venueName: text,
+    doi: text,
+    arxivId: text,
+    oaUrl: text,
+    pubDate: fc.constantFrom("", "2024-02-29", "1999-12-31"),
+    nRefsExternal: fc.nat(5000),
+  })
+  .map(({ extra, ...d }) => ({ ...d, nAuthors: d.authors.length + extra }));
+
+const featureArb: fc.Arbitrary<Features> = fc.record({
+  year: fc.oneof(fc.constant(0), fc.integer({ min: 1901, max: 2155 })),
+  field: u8,
+  subfield: fc.integer({ min: 0, max: 0xffff }),
+  flags: fc.integer({ min: 0, max: 31 }),
+  citesLog: u8,
+  velocity: u8,
+  citerankP: u8,
+  pagerankP: u8,
+  citePctlAge: u8,
+  venuePrior: u8,
+});
+
+const postingsArb: fc.Arbitrary<Posting[]> = fc
+  .uniqueArray(fc.nat(2_000_000), { minLength: 1, maxLength: 3000 })
+  .chain((docs) =>
+    fc.tuple(
+      fc.constant(docs),
+      fc.array(fc.integer({ min: 1, max: 255 }), {
+        minLength: docs.length,
+        maxLength: docs.length,
+      }),
+      fc.array(fc.boolean(), { minLength: docs.length, maxLength: docs.length }),
+    ),
+  )
+  .map(([docs, impacts, titles]) =>
+    docs.map((doc, i) => ({ doc, impact: impacts[i] as number, title: titles[i] as boolean })),
+  );
+
+/** All postings of a list, as a set of "doc:impact:title" strings. */
+function flatten(list: Uint8Array): string[] {
+  const out: string[] = [];
+  for (const s of decodePostingList(list)) {
+    for (let i = 0; i < s.docIds.length; i++) {
+      out.push(`${s.docIds[i]}:${s.impact}:${s.title[i] ? 1 : 0}`);
+    }
+  }
+  return out;
+}
+
+describe("card and doc blocks", () => {
+  it("round-trip any records", () => {
+    fc.assert(
+      fc.property(fc.array(cardArb, { maxLength: 40 }), (cards) => {
+        const r = new CardBlockReader(writeCardBlock(cards), verify);
+        expect(r.count).toBe(cards.length);
+        cards.forEach((c, i) => {
+          expect(r.card(i)).toEqual({
+            ...c,
+            title: c.title.normalize("NFC"),
+            authors: c.authors.map((a) => a.normalize("NFC")),
+            venueShort: c.venueShort.normalize("NFC"),
+            snippet: c.snippet.normalize("NFC"),
+          });
+        });
+      }),
+      { numRuns: 60 },
+    );
+    fc.assert(
+      fc.property(fc.array(docArb, { maxLength: 20 }), (docs) => {
+        const r = new DocBlockReader(writeDocBlock(docs), verify);
+        docs.forEach((d, i) => {
+          const got = r.doc(i);
+          expect(got.openalexId).toBe(d.openalexId);
+          expect(got.abstract).toBe(d.abstract.normalize("NFC"));
+          expect(got.authors.map((a) => a.entityId)).toEqual(d.authors.map((a) => a.entityId));
+          expect(got.nAuthors).toBe(d.nAuthors);
+          expect(got.pubDate).toBe(d.pubDate);
+          expect(got.nRefsExternal).toBe(d.nRefsExternal);
+        });
+      }),
+      { numRuns: 40 },
+    );
+  });
+
+  it("rejects blocks over 512 records and bad records", () => {
+    const c: Card = {
+      title: "t",
+      nAuthors: 0,
+      authors: [],
+      venueShort: "",
+      year: 2020,
+      cites: 0,
+      flags: 0,
+      snippet: "",
+    };
+    expect(() => writeCardBlock(Array(BLOCK_DOCS + 1).fill(c))).toThrow(RangeError);
+    expect(() => writeCardBlock([{ ...c, authors: ["a", "b", "c", "d"], nAuthors: 4 }])).toThrow(
+      RangeError,
+    );
+    const r = new CardBlockReader(writeCardBlock([c]));
+    expect(() => r.card(1)).toThrow(FormatError);
+  });
+});
+
+describe("feature chunks", () => {
+  it("round-trip through the zero-copy accessors", () => {
+    fc.assert(
+      fc.property(fc.array(featureArb, { maxLength: 300 }), (fs) => {
+        const chunk = new FeatureChunk(writeFeatureChunk(fs), verify);
+        expect(chunk.count).toBe(fs.length);
+        fs.forEach((f, i) => {
+          expect(chunk.get(i)).toEqual(f);
+        });
+      }),
+      { numRuns: 50 },
+    );
+  });
+
+  it("quantises counts like the spec", () => {
+    expect(quantizeLogCount(0)).toBe(0);
+    expect(quantizeLogCount(1)).toBe(16);
+    expect(quantizeLogCount(1e30)).toBe(255);
+  });
+});
+
+describe("postings", () => {
+  it("split into head + tail without losing, duplicating or reordering postings", () => {
+    fc.assert(
+      fc.property(postingsArb, fc.constantFrom(64, 512, 8192), (postings, cap) => {
+        const split = splitPostings(postings, cap);
+        expect(split.head.length).toBeLessThanOrEqual(cap);
+        const all = [...flatten(split.head), ...(split.tail ? flatten(split.tail) : [])];
+        const want = postings.map((p) => `${p.doc}:${p.impact}:${p.title ? 1 : 0}`);
+        expect([...all].sort()).toEqual([...want].sort());
+        const impacts = all.map((s) => Number(s.split(":")[1]));
+        expect(impacts).toEqual([...impacts].sort((a, b) => b - a)); // non-increasing overall
+        expect(split.maxImpact).toBe(Math.max(...postings.map((p) => p.impact)));
+        if (split.tail) expect(split.tailMaxImpact).toBe(impacts[flatten(split.head).length]);
+      }),
+      { numRuns: 80 },
+    );
+  });
+
+  it("stream through a cursor with a reused buffer", () => {
+    const postings = Array.from({ length: 1000 }, (_, i) => ({
+      doc: i * 7,
+      impact: 1 + (i % 5),
+      title: i % 3 === 0,
+    }));
+    const { head } = splitPostings(postings, 1 << 20);
+    const c = new PostingCursor(head, new Uint32Array(4));
+    let n = 0;
+    let last = 256;
+    while (c.next()) {
+      expect(c.impact).toBeLessThan(last);
+      last = c.impact;
+      for (let i = 0; i < c.count; i++) {
+        expect((c.docs[i] as number) % 7).toBe(0);
+        expect(c.inTitle(i)).toBe(((c.docs[i] as number) / 7) % 3 === 0);
+      }
+      n += c.count;
+    }
+    expect(n).toBe(1000);
+  });
+});
+
+describe("packs and tails", () => {
+  it("find every term and its head/tail, and miss absent terms", () => {
+    const tails = new TailFileWriter();
+    const terms = Array.from({ length: 300 }, (_, t) => {
+      const postings = Array.from({ length: 1 + ((t * 37) % 900) }, (_, i) => ({
+        doc: i * 3 + t,
+        impact: 1 + ((i * 13 + t) % 200),
+        title: (i + t) % 4 === 0,
+      }));
+      return { term: `term${t}`, postings, split: splitPostings(postings, 512) };
+    });
+    const packTerms = terms.map(({ term, postings, split }) => ({
+      hash: termHash(term),
+      df: postings.length,
+      maxImpact: split.maxImpact,
+      head: split.head,
+      ...(split.tail
+        ? { tail: { file: 3, ...tails.add(split.tail), maxImpact: split.tailMaxImpact } }
+        : {}),
+    }));
+    const pack = new PackReader(writePack(packTerms), verify);
+    const tailFile = new TailFileReader(tails.finish(), verify);
+    expect(pack.nTerms).toBe(300);
+    for (const { term, postings, split } of terms) {
+      const e = pack.find(termHash(term));
+      expect(e).not.toBeNull();
+      if (e === null) continue;
+      expect(e.df).toBe(postings.length);
+      expect(pack.head(e)).toEqual(split.head);
+      if (split.tail) {
+        expect(e.tailFile).toBe(3);
+        expect(tailFile.list(e.tailOff, e.tailLen)).toEqual(split.tail);
+      } else {
+        expect(e.tailFile).toBe(NO_TAIL);
+      }
+    }
+    for (let i = 0; i < 200; i++) expect(pack.find(termHash(`absent${i}`))).toBeNull();
+  });
+
+  it("fails the build on a hash collision", () => {
+    const head = splitPostings([{ doc: 1, impact: 9, title: false }], 64).head;
+    const t = { hash: 42n, df: 1, maxImpact: 9, head };
+    expect(() => writePack([t, t])).toThrow(/collision/);
+  });
+
+  it("binary-searches correctly over the full 64-bit range", () => {
+    fc.assert(
+      fc.property(
+        fc.uniqueArray(fc.bigInt({ min: 0n, max: 2n ** 64n - 1n }), {
+          minLength: 1,
+          maxLength: 200,
+        }),
+        fc.bigInt({ min: 0n, max: 2n ** 64n - 1n }),
+        (hashes, probe) => {
+          const head = splitPostings([{ doc: 0, impact: 1, title: false }], 64).head;
+          const pack = new PackReader(
+            writePack(hashes.map((hash) => ({ hash, df: 1, maxImpact: 1, head }))),
+          );
+          for (const h of hashes) expect(pack.find(h)).not.toBeNull();
+          expect(pack.find(probe) !== null).toBe(hashes.includes(probe));
+        },
+      ),
+    );
+  });
+});
+
+describe("vectors", () => {
+  it("round-trip the projection and centroids within f16 precision", () => {
+    const dim = 16;
+    const projDim = 4;
+    const mean = Float32Array.from({ length: dim }, (_, i) => (i - 8) / 10);
+    const w = Float32Array.from({ length: dim * projDim }, (_, i) => Math.sin(i));
+    const p = readProjection(writeProjection({ dim, projDim, mean, w }), verify);
+    expect(p.dim).toBe(dim);
+    p.w.forEach((x, i) => {
+      expect(Math.abs(x - (w[i] as number))).toBeLessThan(1e-3);
+    });
+    const k = 5;
+    const cs = readCentroids(
+      writeCentroids({
+        k,
+        projDim,
+        scale: Float32Array.from([0.5, 0.25, 1, 2, 0.125]),
+        c: Int8Array.from({ length: k * projDim }, (_, i) => (i % 255) - 127),
+        firstDoc: Uint32Array.from([0, 10, 10, 25, 40, 41]),
+      }),
+      verify,
+    );
+    expect([...cs.firstDoc]).toEqual([0, 10, 10, 25, 40, 41]);
+    expect([...cs.scale]).toEqual([0.5, 0.25, 1, 2, 0.125]);
+    expect(clusterOf(cs.firstDoc, 0)).toBe(0);
+    expect(clusterOf(cs.firstDoc, 10)).toBe(2); // cluster 1 is empty
+    expect(clusterOf(cs.firstDoc, 40)).toBe(4);
+    expect(clusterOf(cs.firstDoc, 41)).toBe(-1);
+  });
+
+  it("serves cluster codes and vectors as aligned views", () => {
+    const n = 7;
+    const projDim = 128;
+    const codes = Uint8Array.from({ length: n * 128 }, (_, i) => (i * 31) & 0xff);
+    const v = Int8Array.from({ length: n * projDim }, (_, i) => ((i * 7) % 255) - 127);
+    const scale = Array.from({ length: n }, (_, i) => 0.001 * (i + 1));
+    const file = writeCluster({ projDim, codes, v, scale });
+    const r = new ClusterReader(file, projDim, verify);
+    expect(r.n).toBe(n);
+    expect(new Uint8Array(r.codes.buffer, r.codes.byteOffset, r.codes.byteLength)).toEqual(codes);
+    expect(r.v).toEqual(v);
+    for (let i = 0; i < n; i++)
+      expect(Math.abs(r.scale(i) / (scale[i] as number) - 1)).toBeLessThan(1e-3); // f16: ~11 bits
+    // misaligned input still works (copy path)
+    const shifted = new Uint8Array(file.length + 1);
+    shifted.set(file, 1);
+    const r2 = new ClusterReader(shifted.subarray(1), projDim);
+    expect(r2.codes).toEqual(r.codes);
+  });
+});
+
+describe("graph blocks", () => {
+  it("round-trip out, in and sim edges", () => {
+    const nodeArb: fc.Arbitrary<GraphNode> = fc.record({
+      out: fc
+        .uniqueArray(fc.nat(5_000_000), { maxLength: 300 })
+        .map((a) => a.sort((x, y) => x - y)),
+      in: fc.uniqueArray(fc.record({ doc: fc.nat(5_000_000), score: u8 }), {
+        selector: (e) => e.doc,
+        maxLength: 300,
+      }),
+      sim: fc.array(fc.record({ doc: fc.nat(5_000_000), score: u8, components: u8 }), {
+        maxLength: 20,
+      }),
+    });
+    fc.assert(
+      fc.property(fc.array(nodeArb, { maxLength: 30 }), (nodes) => {
+        const g = new GraphBlockReader(writeGraphBlock(nodes), verify);
+        nodes.forEach((n, i) => {
+          expect([...g.out(i)]).toEqual(n.out);
+          const sortedIn = [...n.in].sort((a, b) => a.doc - b.doc);
+          const got = g.in(i);
+          expect([...got.docs]).toEqual(sortedIn.map((e) => e.doc));
+          expect([...got.scores]).toEqual(sortedIn.map((e) => e.score));
+          expect(g.sim(i)).toEqual(n.sim);
+        });
+      }),
+      { numRuns: 40 },
+    );
+  });
+});
+
+describe("id map", () => {
+  it("normalises external ids", () => {
+    expect(idKey.doi("https://doi.org/10.1145/ABC")).toBe(idKey.doi("10.1145/abc"));
+    expect(idKey.doi("doi:10.1/X")).toBe(idKey.doi("10.1/x"));
+    expect(idKey.arxiv("arXiv:2401.01234v3")).toBe(idKey.arxiv("2401.01234"));
+    expect(idKey.openalex("W2741809807")).toBe(idKey.openalex(2741809807));
+    expect(idKey.openalex("https://openalex.org/W42")).toBe(idKey.openalex(42));
+    expect(() => idKey.openalex("nope")).toThrow(RangeError);
+  });
+
+  it("looks up every key and misses absent ones", () => {
+    const entries = Array.from({ length: 500 }, (_, i) => ({
+      key: idKey.openalex(i + 1),
+      doc: i * 2,
+    }));
+    const r = new IdMapReader(writeIdMap(entries), verify);
+    for (const e of entries) expect(r.lookup(e.key)).toBe(e.doc);
+    expect(r.lookup(idKey.openalex(100_000))).toBe(-1);
+    expect(idBucket(0xab00000000000000n)).toBe(0xab);
+  });
+});
+
+describe("suggest", () => {
+  it("round-trips sorted by weight", () => {
+    const entries = [
+      { label: "graph neural networks", kind: 2, ref: 7, weight: 10 },
+      { label: "graph", kind: 0, ref: 1, weight: 900 },
+      { label: "Grace Hopper", kind: 1, ref: 3, weight: 50 },
+    ] as const;
+    const got = readSuggest(writeSuggest(entries), verify);
+    expect(got.map((s) => s.weight)).toEqual([900, 50, 10]);
+    expect(got[1]).toEqual(entries[2]);
+  });
+});
+
+describe("manifest", () => {
+  it("accepts the sample and rejects unknown keys or wrong versions", () => {
+    expect(parseManifest(sampleManifest()).index_version).toBe(1);
+    expect(() => parseManifest({ ...sampleManifest(), surprise: 1 })).toThrow();
+    expect(() => parseManifest({ ...sampleManifest(), format_version: 3 })).toThrow();
+  });
+});

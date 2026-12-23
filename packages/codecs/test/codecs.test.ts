@@ -160,3 +160,20 @@ describe("vector kernels", () => {
     );
   });
 });
+
+describe("BP128 bounds", () => {
+  it("throws instead of reading past the end", () => {
+    const w = new ByteWriter();
+    encodeBP128(
+      Array.from({ length: 300 }, (_, i) => i * 3),
+      w,
+    );
+    const bytes = w.finish();
+    const out = new Uint32Array(300);
+    expect(decodeBP128(bytes, 0, 300, out)).toBe(bytes.length);
+    for (const cut of [0, 1, 10, bytes.length - 1]) {
+      expect(() => decodeBP128(bytes.subarray(0, cut), 0, 300, out)).toThrow(RangeError);
+    }
+    expect(() => decodeBP128(bytes, 0, 301, out)).toThrow(RangeError);
+  });
+});

@@ -49,6 +49,8 @@ export function encodeBP128(values: ArrayLike<number>, w: ByteWriter): void {
 /**
  * Decodes `count` integers starting at `offset` into `out[outOffset…]`.
  * Returns the byte offset just past the encoded data. Runtime hot path: no allocation.
+ * Throws RangeError instead of reading past `bytes` (pass a subarray to bound a segment),
+ * so corrupt input fails loudly rather than decoding as zeros.
  */
 export function decodeBP128(
   bytes: Uint8Array,
@@ -57,10 +59,14 @@ export function decodeBP128(
   out: Uint32Array,
   outOffset = 0,
 ): number {
+  if (!Number.isInteger(count) || count < 0 || outOffset + count > out.length) {
+    throw new RangeError(`decodeBP128: bad count ${count} for output of ${out.length}`);
+  }
   let p = offset;
   let o = outOffset;
   const full = count - (count % BP128_GROUP);
   for (let g = 0; g < full; g += BP128_GROUP) {
+    if (p >= bytes.length) throw new RangeError("decodeBP128: read past end");
     const b = bytes[p++] as number;
     if (b === 0) {
       out.fill(0, o, o + BP128_GROUP);
@@ -68,6 +74,7 @@ export function decodeBP128(
       continue;
     }
     if (b > 32) throw new RangeError(`decodeBP128: invalid bit width ${b}`);
+    if (p + 16 * b > bytes.length) throw new RangeError("decodeBP128: read past end");
     if (b <= 24) {
       // Fast path: the 32-bit buffer never overflows (bits ≤ 23 before each byte shift).
       const mask = (1 << b) - 1;
