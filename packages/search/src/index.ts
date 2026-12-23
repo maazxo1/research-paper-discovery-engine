@@ -12,6 +12,16 @@ export {
   searchDense,
 } from "./dense.js";
 export {
+  type CitationGraph,
+  type CitationLinks,
+  type Expanded,
+  type ExpandOptions,
+  expandByCitations,
+  MAX_EXPANDED,
+  MAX_SEEDS,
+  MIN_SEED_HITS,
+} from "./expand.js";
+export {
   DELTA_ID_BASE,
   DIVERSIFY_LAMBDA,
   DIVERSIFY_TOP,

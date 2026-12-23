@@ -179,6 +179,19 @@ export class PaperReader {
     );
   }
 
+  /**
+   * In-corpus citation lists of `doc` (ascending ids): one graph block read, shared with
+   * the other papers of its block. Structurally a `CitationGraph` for citation expansion.
+   */
+  async links(doc: number): Promise<{ out: Uint32Array; in: Uint32Array }> {
+    if (!(Number.isInteger(doc) && doc >= 0 && doc < this.index.manifest.corpus.n_docs)) {
+      throw new RangeError(`links: doc ${doc} is not in the index`);
+    }
+    const g = await this.graphBlock(doc);
+    const i = doc & ((1 << BLOCK_SHIFT) - 1);
+    return { out: g.out(i), in: g.in(i).docs };
+  }
+
   /** Doc id for a public key (or a pasted W-id / DOI), or null when unknown or malformed. */
   async resolve(key: string): Promise<number | null> {
     const hash = parsePaperKey(key);

@@ -394,6 +394,23 @@ describe("PaperReader", () => {
     expect(src.reads).toBe(4);
   });
 
+  it("gives each paper's citation lists, matching the corpus edges", async () => {
+    const r = reader();
+    for (const doc of [0, 3, BLOCK_DOCS + 5, corpus.docs.length - 1]) {
+      const out: number[] = [];
+      const inn: number[] = [];
+      for (let i = 0; i < corpus.edges.src.length; i++) {
+        if (corpus.edges.src[i] === doc) out.push(corpus.edges.dst[i] as number);
+        if (corpus.edges.dst[i] === doc) inn.push(corpus.edges.src[i] as number);
+      }
+      const l = await r.links(doc);
+      expect([...l.out]).toEqual([...new Set(out)].sort((a, b) => a - b));
+      expect([...l.in]).toEqual([...new Set(inn)].sort((a, b) => a - b));
+    }
+    await expect(r.links(-1)).rejects.toThrow(RangeError);
+    await expect(r.links(corpus.docs.length)).rejects.toThrow(RangeError);
+  });
+
   it("pickByBlock prefers the fullest blocks", () => {
     expect(pickByBlock([1, 600, 601, 602, 3], 4)).toEqual([600, 601, 602, 1]);
     expect(pickByBlock([], 4)).toEqual([]);
