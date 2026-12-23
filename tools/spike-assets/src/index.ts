@@ -97,6 +97,29 @@ export default {
           ]);
           return json({ manifestMs, totalMs: Date.now() - t0, waves: [w1, w2, w3] });
         }
+        // ---- Spike 02b: format v2 (ADR-025) ----
+        // Baseline: an invocation that reads nothing.
+        case "/spike/v2/noop":
+          return json({ ok: true });
+        // Warm search: wave A = 9 hashed packs + 8 clusters; wave B = `tails` long-list tails.
+        case "/spike/v2/search": {
+          const a = await wave(env, [...pick(m, "pack", 9), ...pick(m, "cluster", 8)]);
+          const nTails = q("tails", 2);
+          const b = nTails > 0 ? await wave(env, pick(m, "tail", nTails)) : null;
+          return json({ totalMs: Date.now() - t0, waves: [a, b] });
+        }
+        // Cold isolate: load the hot set (proj, centroids, ltr, `feat` feature chunks) then search.
+        case "/spike/v2/cold": {
+          const hot = await wave(env, [
+            ...pick(m, "proj", 1),
+            ...pick(m, "centroids", 1),
+            ...pick(m, "ltr", 1),
+            ...pick(m, "feat", q("feat", 4)),
+          ]);
+          const a = await wave(env, [...pick(m, "pack", 9), ...pick(m, "cluster", 8)]);
+          const b = await wave(env, pick(m, "tail", 2));
+          return json({ totalMs: Date.now() - t0, waves: [hot, a, b] });
+        }
         // Subrequest ceiling: n parallel reads of small files.
         case "/spike/many": {
           return json({ manifestMs, ...(await wave(env, pick(m, "suggest", q("n", 60)))) });

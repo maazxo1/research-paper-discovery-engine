@@ -50,7 +50,7 @@ The research below was written before the $0 decision (ADR-014). Each technique 
 | T13 Experts + reading paths | Author vectors offline → static. Reading paths computed in the browser over CSR. | Phase 5 |
 | T14 Dimension reduction | **Built in:** a 256-d projection for rescoring + 1024-bit codes ([04](04-storage-and-index-format.md) §8) | Done by design |
 | T15 QPP adaptive rerank | **Built in** ([06](06-search-ranking.md) §7). It is what makes reranking fit the neuron budget. | Phase 3 |
-| T16 Spelling | Vocabulary + df from the static dictionary. The SymSpell index is built at compaction as a static file. | Optional |
+| T16 Spelling | Vocabulary + df collected by the index builder (format v2 has no dictionary file). The SymSpell index is built at compaction as a static file read by the browser. | Optional |
 | T17 Contradiction / novelty | Deep-mode extension, BYOK recommended | Stretch |
 | T18 Semantic query cache | Dropped (no free KV write budget) | — |
 | T19 AI Search baseline | Only if it is available on Free within limits on a small subset. Otherwise skip. | Optional |

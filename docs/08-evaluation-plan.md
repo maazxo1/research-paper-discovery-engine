@@ -47,20 +47,21 @@ Two kinds of claims need evidence:
 | A | BM25F exact (float impacts, no pruning; offline reference) | | | | | — | 0 |
 | A1 | BM25F u8 impacts | | | | | | 0 |
 | A2 | A1 + static pruning (df > 20k → top 20k) | | | | | | 0 |
-| A3 | A2 + score-at-a-time early termination (production lexical) | | | | | | 0 |
+| A3 | A2 + score-at-a-time early termination over 8 KB heads + ≤ 2 tails (production lexical) | | | | | | 0 |
 | B | Dense exact float (offline reference) | | | | | — | |
-| B1 | Dense IVF + binary + int8 (production dense) | | | | | | |
+| B1 | Dense IVF nprobe 8 + binary + int8-128 (production dense) | | | | | | |
 | C | RRF(A3, B1) | | | | | | |
 | D | C + LTR (text features) | | | | | | |
 | E | C + LTR (+ graph/impact features) | | | | | | |
-| F | E + citation expansion | | | | | | |
-| G | F + cross-encoder always | | | | | | |
-| H | F + adaptive cross-encoder (production standard) | | | | | | |
+| F | E + citation expansion (Deep path only; measured to justify keeping it out of standard) | | | | | | |
+| G | E + cross-encoder always (title + 1,200 chars) |
+| G1 | E + cross-encoder always (title + 300-char card snippet) | | | | | | |
+| H | E + adaptive cross-encoder on card snippets (production standard) | | | | | | |
 | I | Deep Search (3B LLM) | | | | | | |
 | J | Deep Search (gpt-oss-20b) | | | | | | |
 | K | I + listwise LLM rerank | | | | | | |
 
-A→A3 answers RQ4 (cost of our lexical engineering choices). B→B1 answers RQ5. G vs H gives quality per neuron (RQ3). Feature-group importance (gain + drop-group retraining) answers RQ2.
+A→A3 answers RQ4 (cost of our lexical engineering choices). B→B1 answers RQ5. G vs G1 measures what the shorter rerank text (ADR-025) costs in quality; G1 vs H gives quality per neuron (RQ3). Feature-group importance (gain + drop-group retraining) answers RQ2.
 
 ## 5. Embedder bake-off (Phase 1)
 Candidates available both on Workers AI and as open weights: `bge-m3`, `qwen3-embedding-0.6b`, `embeddinggemma-300m`. Protocol: a 100k-paper sub-corpus containing all LitSearch gold papers, dense exact retrieval. Report R@20 / nDCG@10, neurons per 1k queries, dimension (index size), and local-GPU embedding throughput. **Selection: quality first, then index size, then neurons.** The decision is recorded as ADR-009.
@@ -75,6 +76,8 @@ Candidates available both on Workers AI and as open weights: `bge-m3`, `qwen3-em
 | IVF | K {1k, 4k, 16k}, nprobe {4 … 32}, code bits {256, 512, 1024}, rescoring dim {128, 256} | Recall@100 vs CPU vs bytes (Pareto plot) |
 | Doc-ID ordering | random vs topic-clustered | postings size, block fetches per query |
 | Block size | 256/512/1024 docs | fetch count vs bytes per paper page |
+| Read path (ADR-025) | pack size {32, 64, 96 KB}, head cap {4, 8, 16 KB}, nprobe {6, 8, 10} | Worker reads, bytes and Cloudflare `cpuTime` per search vs nDCG@10 (re-runs the spike 02 harness on the real index) |
+| Hot-set warm-up | chunks loaded per request {2, 4, 8} | cold-isolate `cpuTime`, requests until fully warm, nDCG of `warming` responses |
 
 ## 7. Serving and load tests
 - **Local:** `tools/bench` runs the search handler in workerd (`wrangler dev`) over 1,000 replayed queries and records work units and CPU time.

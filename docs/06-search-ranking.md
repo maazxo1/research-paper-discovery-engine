@@ -6,22 +6,22 @@
 flowchart LR
   Q[query] --> P[Parse + classify]
   P --> N[Navigational: idmap / exact title]
-  P --> L[Lexical: impact-ordered BM25F\ntop 300]
-  P --> D[Dense: IVF + binary + int8\ntop 100]
-  P --> X[Delta: D1 FTS5 + vector scan\ntop 50 + 50]
+  P --> L[Lexical: hashed packs, impact-ordered BM25F\ntop 300]
+  P --> D[Dense: IVF nprobe 8, binary + int8\ntop 100]
+  P --> X[Delta: D1 FTS5 + packed vectors\ntop 50 + 50]
   N & L & D & X --> F[Weighted RRF → 150]
-  F --> G[Citation expansion\nstandard + deep]
-  G --> R[GBDT LTR → 30]
-  R --> C{QPP: rerank useful\nand budget left?}
-  C -- yes --> CE[Cross-encoder → blend]
-  C -- no --> M
-  CE --> M[MMR diversify → 20]
+  F --> R[GBDT LTR on feature store → 30]
+  R --> M[Cluster diversify → 20]
+  M --> OUT[Response: ids + scores\n+ rerank_token if QPP says rerank helps]
+  OUT -. browser renders cards, then .-> RR[POST /v1/search/rerank\nseparate invocation]
+  RR --> CE[Cross-encoder on card text → blend → reorder]
 ```
+Search is **two-step** (ADR-025). Step 1 returns a ranked list as soon as LTR finishes, and the browser renders it from the card store. Step 2, only when query performance prediction says reranking will help, is a separate request that reranks the top 25. It gets its own CPU and subrequest budget, and the first results never wait for it.
 
 | Mode | Stages | Server CPU target | Neurons/search |
 |---|---|---|---|
-| `quick` | parse → lexical + dense + delta → RRF → LTR | ≤ 6 ms | ~0.02 |
-| `standard` (default) | + citation expansion + adaptive cross-encoder | ≤ 8 ms | ~2.8 when reranked |
+| `quick` | parse → lexical + dense + delta → RRF → LTR | ≤ 8 ms | ~0.02 |
+| `standard` (default) | quick + adaptive rerank call (separate invocation) | ≤ 8 ms + ≤ 6 ms | ~0.9 when reranked |
 | `deep` / `ask` | DeepSearchDO state machine (§8) | per-step ≤ 8 ms | ~600–800 per run (shared budget) or BYOK |
 
 ## 2. Query understanding
@@ -55,11 +55,11 @@ LLM query rewriting is used **only in Deep/Ask** (neuron budget).
 ## 3. Candidate generation
 
 ### 3.1 Lexical (base index)
-Score-at-a-time over impact-ordered postings ([04](04-storage-and-index-format.md) §7.6), with a work-unit budget of 200k postings and top 300 returned. IDF is **global**, because there is one index (no shard-local statistics).
+Score-at-a-time over the heads in hashed packs, plus at most 2 tails ([04](04-storage-and-index-format.md) §7.6), with a work-unit budget of 200k postings and top 300 returned. IDF is **global**, because there is one index (no shard-local statistics).
 
 ### 3.2 Dense (base index)
-Query embedding (Workers AI, budget bucket `embed_query`) → projection → `nprobe` (default 14) centroids → Hamming top-400 → int8 rescoring → top 100 ([04](04-storage-and-index-format.md) §8).
-- **Filters:** applied *after* rescoring via column predicates. If fewer than 40 survive, increase `nprobe` to 32 once. If still too few, return what we have with `partial:true`.
+Query embedding (Workers AI, budget bucket `embed_query`) → projection → `nprobe` (default 8) centroids → Hamming top-400 → int8 rescoring → top 100 ([04](04-storage-and-index-format.md) §8). The cluster files are read in wave A, in parallel with the lexical packs; the query embedding (~155 ms) overlaps with that wave.
+- **Filters:** applied *after* rescoring via feature-store predicates. If fewer than 40 survive, increase `nprobe` to 16 once (8 more reads, still under the subrequest cap). If still too few, return what we have with `partial:true`.
 - **Fallback:** embed budget exhausted or AI error → skip with `degraded:["dense"]`.
 
 ### 3.3 Delta segment (D1)
@@ -80,10 +80,10 @@ DOI/arXiv/OpenAlex → ID map. A hit is pinned at rank 1, and normal ranking fol
 ### 3.5 Fusion: weighted RRF
 `score(d) = Σ_r w_r / (k + rank_r(d))`, with k = 60 and per-class weights from `ranker-config.json` (bundled with the Worker, versioned). Ranks per list are kept as LTR features. Output: top 150.
 
-### 3.6 Citation-seeded expansion (standard + deep)
-Seeds = top 10 after RRF. Fetch their graph blocks (OUT + IN). Papers reached from ≥ 2 seeds and not already present are added (≤ 40), with feature `graph_hits`. Graph blocks are shared with the browser cache paths, so they are often already warm.
+### 3.6 Citation-seeded expansion (deep only)
+Seeds = top 10 after RRF. Their graph blocks (OUT + IN) are read and papers reached from ≥ 2 seeds are added (≤ 40), with feature `graph_hits`. Graph blocks are ~100 KB each, so this runs only as a DeepSearchDO step (one invocation per step), not on the standard path (ADR-025). In standard search, `graph_hits` is missing and the GBDT handles it natively.
 
-## 4. Features (assembled from columns, ~30)
+## 4. Features (from the feature store and postings, ~30)
 | Group | Features |
 |---|---|
 | Lexical | `lex_rank`, `lex_score_norm`, `lex_present`, `title_coverage`, `title_phrase`, `query_idf_max`, `acronym_match` |
@@ -95,7 +95,7 @@ Seeds = top 10 after RRF. Fetch their graph blocks (OUT + IN). Papers reached fr
 | Venue/type/flags | `venue_prior`, `is_oa`, `is_preprint`, `survey_title × intent_survey`, `retracted` |
 | Quality | `has_abstract` |
 
-`title_coverage` and `title_phrase` need titles: they come from the doc blocks of the top 150, deduplicated by block, and topic-clustered ID order keeps that to a small number of block fetches. If CPU or I/O is tight, those two features are computed only for the top 60 (the feature is NaN otherwise, and the GBDT handles missing values natively).
+`title_coverage` and `title_phrase` come from the **title bits** stored next to each posting ([04](04-storage-and-index-format.md) §7.4), so they need no text. Static features come from the 12-byte feature records ([04](04-storage-and-index-format.md) §6). Documents whose feature chunk is not loaded yet (cold isolate, §2.3 of 04) get missing values, and the GBDT handles them natively.
 
 A **single feature spec** (`packages/ranking/features.json`) drives both the offline training extractor (Python reads the same JSON) and the Worker. A parity test checks identical vectors on 200 fixtures.
 
@@ -113,11 +113,12 @@ LightGBM `lambdarank`, **120 trees, max depth 6, 31 leaves**. These sizes are ch
 ### 5.3 In-Worker inference
 The model is flattened into typed arrays (`Int16Array feature`, `Float32Array threshold`, `Int32Array left/right`, `Float32Array leaf`), stored in `model/ltr.bin` and loaded once per isolate. Cost: 150 docs × 120 trees × ~6 levels ≈ 108k node visits, about 0.5 ms. A parity test against Python LightGBM requires |Δ| < 1e-6.
 
-## 6. Cross-encoder, blend, diversification
-- `@cf/baai/bge-reranker-base` on the **top 20–30** (title + first 1,200 chars of the abstract). Cost ≈ 283 neurons/M tokens; **measured 2.8 neurons for top-25** ([spike 04](spikes/spike-04-workers-ai.md)).
-- **Latency guard:** measured p50 334 ms, max 704 ms. The call runs with a **250 ms timeout** (`AbortSignal.timeout`); on timeout the LTR order is returned with `degraded:["rerank"]`, so the 600 ms p95 target (NFR-2) holds. The query embedding (~155 ms p50) starts in parallel with the first lexical asset wave.
-- `final = α·z(ce) + (1−α)·z(ltr)`, with α tuned on dev (start at 0.5).
-- **MMR** over int8 vectors (λ = 0.85) on the top 20. Cluster members (duplicates) are collapsed.
+## 6. Rerank call, blend, diversification
+- **Diversification (step 1):** cluster-based. A document's IVF cluster is implied by its id range, so repeated clusters in the top 20 are penalised (λ = 0.85) and duplicates collapsed. No vectors are needed.
+- **Rerank (step 2):** `POST /v1/search/rerank {rerank_token}`. The token is an HMAC (Worker secret) over the query, the top-25 doc ids, `index_version` and a 2-minute expiry, so a client cannot submit its own texts. The Worker reads the card blocks of those 25 papers (≤ 25 reads, fewer with cluster-major ids), then runs `@cf/baai/bge-reranker-base` on **title + ~300-char snippet**.
+- **Cost:** ~3k tokens per call ≈ **0.9 neurons** (estimated from the rates measured in [spike 04](spikes/spike-04-workers-ai.md); 1,200-char inputs cost 2.8). Shorter inputs may lose some quality; ablation row in [08](08-evaluation-plan.md).
+- **Latency:** measured p50 334 ms, max 704 ms for 1,200-char inputs. Because the first results are already on screen, the call gets a **600 ms timeout**; on timeout the page keeps the LTR order.
+- `final = α·z(ce) + (1−α)·z(ltr)`, with α tuned on dev (start at 0.5). The browser reorders the visible list with a short animation and marks it "refined".
 
 ## 7. Adaptive cascade (query performance prediction)
 Rerank only when it is likely to help **and** budget remains:
@@ -141,27 +142,35 @@ Rerank only when it is likely to help **and** budget remains:
 - Guards: Turnstile + login, ≤ 3 runs/user/day, a global bucket of ~5,500 neurons/day, and a per-run hard cap. Abstracts are wrapped as delimited data, never as instructions. Output schemas are fixed with Zod.
 - Results are persisted to `deep_runs`. Judgements are kept, de-identified, for LTR training.
 
-## 9. CPU and I/O budget per standard search (targets, verified in Phase 0)
+## 9. CPU and I/O budget per search (measured in Phase 0, re-verified in Phase 1)
+**Step 1, `GET /v1/search`:**
 | Step | CPU | I/O |
 |---|---|---|
 | Parse, classify, plan | 0.3 ms | — |
 | BudgetDO reserve | 0.1 ms | 1 DO call |
-| Lexical (≤ 200k postings) | 2.0–3.0 ms | 2–8 asset fetches |
-| Dense (projection + 14 clusters + Hamming + rescore) | 1.5–2.5 ms | 1 AI call + 14 fetches |
+| Wave A reads: ≤ 12 packs + 8 clusters (~1.1–1.3 MB) | ~3.5 ms | ≤ 20 asset reads |
+| Wave B reads: ≤ 2 tails (≤ 256 KB), only if needed | ~0.5 ms | ≤ 2 asset reads |
+| Lexical scoring (≤ 200k postings) | 0.8–2.2 ms | — |
+| Dense (projection + Hamming + rescore) | ~1.0 ms | 1 AI call |
 | Delta | 0.3 ms | 1 D1 batch |
-| RRF + features + LTR | 1.0 ms | ≤ 10 column/doc-block fetches |
-| Rerank (I/O only) | 0.1 ms | 1 AI call |
-| Snippets + JSON | 0.5 ms | — |
-| **Total** | **~6–8 ms** | ~35–45 subrequests |
+| RRF + features + LTR | ~0.8 ms | — |
+| Diversify + JSON | 0.3 ms | — |
+| **Total** | **~7–8 ms p50, ≤ 9 ms target p99** | **≤ 25 subrequests** |
 
-A **work-unit governor** (postings decoded + vectors scanned + tree nodes visited) stops expansion when a configurable limit is reached. Work units are deterministic, so CI can assert them, unlike wall-clock CPU time. If production `cpuTime` p99 exceeds 9 ms, the escape hatches in [03](03-architecture.md) apply: lower nprobe/work units, client-assisted lexical, or a split Worker.
+Read costs measured on Cloudflare (spike 02b: waves A + B = 4 ms p50, 5 ms max); compute measured locally (spike 01). A cold isolate adds the staged hot-set load ([04](04-storage-and-index-format.md) §2.3), bounded to ~2–4 MB.
+
+**Step 2, `POST /v1/search/rerank` (only when QPP says so):** verify token, ≤ 25 card reads (~2 MB worst case, ~4 ms), inflate 25 records, 1 AI call, blend: **≤ 6 ms CPU, ≤ 27 subrequests**.
+
+**Latency:** waves of uncached reads cost ~300–600 ms each, warm reads ~5–10 ms (spike 02). Step 1 is one wave in most searches, so cold-cache p50 is ~400–700 ms and warm-cache p50 ~150–250 ms (bounded by the query embedding). NFR-2 (p95 ≤ 600 ms) is measured on warm caches, and cold-cache latency is reported separately. A warm-up script (`tools/warm`) fetches the hot files before demos and evaluation runs; static-asset requests are free.
+
+A **work-unit governor** (postings decoded + vectors scanned + tree nodes visited + bytes read) stops expansion when a configurable limit is reached. Work units are deterministic, so CI can assert them, unlike wall-clock CPU time.
 
 ## 10. Neuron budget (10,000/day, enforced by BudgetDO)
 | Bucket | Cap/day | Rate basis (verify) | Buys |
 |---|---|---|---|
 | `embed_delta` | 900 | bge-m3 1,075 / M tokens, 518 tokens/paper ≈ 0.56/paper (measured) | ~1.6k new papers |
 | `embed_query` | 400 | 0.018/query (measured) | ~22k uncached queries; beyond that dense is skipped (`degraded:["dense"]`) |
-| `rerank` | 2,800 | 2.8/rerank, top-25 (measured) | ~1,000 reranked searches |
+| `rerank` | 2,800 | ≈ 0.9/rerank, top-25 title + snippet (from measured rates) | ~3,000 reranked searches |
 | `deep` | 5,500 | llama-3.2-3b ≈ 4.6k / M in; gpt-oss-20b ≈ 18k / M in, 27k / M out | ~20–30 runs (3B) or ~6–8 (20B) |
 | `reserve` | 400 | — | retries, spikes |
 

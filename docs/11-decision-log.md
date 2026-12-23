@@ -38,7 +38,7 @@
 | 022 | Delta segment: D1 read budget (packed vectors, match guard, edge cache) and FTS column fix | Accepted |
 | 023 | One-time GPU work on the developer PC instead of Kaggle | Accepted |
 | 024 | Two-step OpenAlex bootstrap: select on S3 light columns, fetch records via the API | Accepted |
-| 025 | Index read path within 50 subrequests and the CPU cost of bytes (memory-resident hot set, hashed packs, browser-side display reads) | **Proposed** |
+| 025 | Index format v2: hashed packs, hot set, browser-side display data, two-step search | Accepted |
 
 ---
 
@@ -146,12 +146,19 @@
 - **Alternatives:** full S3 read of heavy columns (~390 GB download, ~9–17 h on a home connection), API-only selection (no global statistics for the stratified cut), no key (works, ~8 days).
 - **Consequences:** one more free account (OpenAlex) is recommended but optional. The S3 path in the old SQL (`data/works/`) was wrong; the current layout is `data/parquet/works/`.
 
-## ADR-025: Index read path redesign
-- **Status:** Proposed · 2026-12-22 (needs agreement before Phase 1)
-- **Context:** [Spike 02](spikes/spike-02-static-assets.md): asset reads count toward the 50-subrequest cap, `Range` is ignored, receiving data costs ~1.5–2 ms CPU per MB, and the v1 layout reads ~12 MB per search (Cloudflare-measured CPU p50 24 ms vs the 10 ms limit). Uncached waves cost ~300–600 ms each.
-- **Proposal:** ≤ 1.5 MB and ≤ 30 reads per search in ≤ 2 waves: hot structures in isolate memory (loaded lazily), hash-partitioned 64 KB postings packs with their own term directory, long lists capped at a 128 KB impact-ordered prefix, cluster files split into binary codes and int8 vectors with nprobe 8–10, and display data (doc store, graph, columns) read by the browser directly. NFR-2 applies to warm caches, with cold latency reported separately.
-- **Alternatives:** fully client-side retrieval (no Worker CPU limit, but ~5 MB downloads per cold search on the user's device), fewer and larger files (more bytes per read, worse CPU), D1 for postings (rows-read budget: 5M/day).
-- **Consequences:** [04](04-storage-and-index-format.md) §2 and §7–§9 get a format v2 in Phase 1; spike 02's harness re-runs on real files as a Phase 1 exit criterion.
+## ADR-025: Index read path redesign (format v2)
+- **Status:** Accepted · 2026-12-23 (measured in spike 02b)
+- **Context:** [Spike 02](spikes/spike-02-static-assets.md): asset reads count toward the 50-subrequest cap, `Range` is ignored, receiving data costs ~1.5–2 ms CPU per MB, and the v1 layout read ~12 MB in 44 files per search (Cloudflare-measured CPU p50 24 ms vs the 10 ms limit). Uncached read waves cost ~300–600 ms each.
+- **Decision:** Format v2 ([04](04-storage-and-index-format.md) §2):
+  1. **Hashed postings packs** (term → `xxhash64 mod n_packs`) carrying their own term directory and 8 KB impact-ordered heads, so there is no dictionary wave; ≤ 2 long-list tails in an optional second wave.
+  2. **Cluster files** of ~62 KB (1024-bit codes + int8-128 vectors), `nprobe` 8.
+  3. A **hot set** in isolate memory (projection, centroids, LTR model, 12-byte-per-doc feature store), loaded in stages so a cold isolate stays inside one request's budget.
+  4. **Display data moves to the browser:** card store, doc store and graph are read directly by the SPA (free, HTTP-cached). Title features come from title bits in the postings.
+  5. **Two-step search:** step 1 returns the LTR ranking; an optional `POST /v1/search/rerank` (separate invocation, HMAC token) reranks the top 25 on card text.
+  6. Citation expansion runs only in Deep Search.
+- **Evidence (spike 02b, dummy files of v2 sizes on Workers Free):** waves A + B (17 + 2 reads, ~1.3 MB) cost **4 ms CPU p50, 5 ms max**, down from 24 ms. A cold request loading 4 feature chunks plus the search reads costs 9–10 ms; loading all 16 costs 22–27 ms, hence the staged warm-up. Warm wall time is one ~400 ms uncached wave for most searches.
+- **Alternatives:** fully client-side retrieval (no Worker CPU limit, but ~5 MB downloads per cold search on the user's device and an exposed ranking model), fewer and larger files (more bytes per read, worse CPU), D1 for postings (5M rows read/day), keeping the dictionary wave (one more ~400 ms uncached wave).
+- **Consequences:** shorter rerank text (title + 300-char snippet) cuts neurons per rerank ~3× but may cost quality (ablation G vs G1 in [08](08-evaluation-plan.md)); prefix/wildcard lexical queries are not supported; NFR-2 (600 ms p95) applies to warm caches, cold latency is reported separately; the spike 02 harness re-runs on real files as a Phase 1 exit criterion.
 
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).

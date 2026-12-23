@@ -15,7 +15,7 @@
 | **10 ms CPU per Worker invocation** | Workers Free | Binary formats, precomputed impacts, bounded candidate sets, work pushed to the browser and CDN |
 | **100k Worker requests/day** | Workers Free | Read-only views (paper, graph, suggest) bypass the Worker entirely |
 | **10k Workers AI Neurons/day** | Workers AI Free | `BudgetDO` with per-feature daily allocations. Bulk embedding is offline on free GPUs. |
-| **Course: database depth** | Course goal | We implement the storage engine: inverted index, IVF vector index, columnar store, CSR graph, LSM compaction |
+| **Course: database depth** | Course goal | We implement the storage engine: hash-partitioned inverted index, IVF vector index, columnar feature store, CSR graph, LSM compaction |
 
 ## 2. Principles
 1. **Precompute offline, serve statically, compute minimally.** O(corpus) work happens offline. The Worker does only O(candidates) work.
@@ -105,18 +105,21 @@ The full specification is in [04](04-storage-and-index-format.md). In summary:
 | Structure | Purpose | Read by |
 |---|---|---|
 | `manifest.json` | Version, build stats (N, avgdl, model IDs), file list + hashes | Worker, browser |
-| Doc store (blocks of 512) | Title, abstract, authors, venue, IDs | Worker (top-20 snippets), browser (paper page) |
-| Columnar attributes | year, field, flags, impact metrics, cluster IDs | Worker (filters + LTR features), browser |
-| Inverted index | Dictionary + impact-quantised postings, pruned long lists, bigram phrases | Worker |
-| IVF vector index | Centroids, projection, clusters with binary codes + int8 vectors | Worker |
-| CSR graph (out/in) + similar | Citations, references, neighbours | Browser (graph, paper page), Worker (citation expansion) |
+| Feature store (12 B/doc, columnar) | year, field, flags, impact metrics for filters + LTR | Worker (hot set, in isolate memory) |
+| Inverted index | Hashed postings packs (term directory + impact-ordered heads), pruned tails, bigram phrases, title bits | Worker |
+| IVF vector index | Projection + centroids (hot set), clusters with binary codes + int8 vectors | Worker |
+| Card store (blocks of 512) | Title, first authors, venue, year, snippet | Browser (result cards), Worker (separate rerank call) |
+| Doc store (blocks of 512) | Full record: abstract, authors, IDs, links | Browser (paper page) |
+| CSR graph (out/in) + similar | Citations, references, neighbours | Browser (graph, paper page), DeepSearchDO (citation expansion) |
 | ID map, suggest, authors, topics | Lookups and autocomplete | Browser |
+
+**Read-path rule (ADR-025, measured in spike 02):** asset reads count toward the 50-subrequest cap, `Range` is ignored, and receiving data costs ~1.5–2 ms CPU per MB. The Worker therefore reads ≤ 22 files and ≤ 1.6 MB per search in ≤ 2 waves; everything used only for display is read by the browser, for free.
 
 **Versioning:** every weekly build produces `idx/` contents for version `vN`, deployed with the Worker in one `wrangler deploy`. Code and index are therefore always consistent, and rollback is a single `wrangler rollback`.
 
 ## 7. Request flows
 
-### 7.1 Search (one Worker invocation)
+### 7.1 Search (step 1, one Worker invocation; step 2 is an optional rerank call)
 
 ```mermaid
 sequenceDiagram
@@ -130,27 +133,31 @@ sequenceDiagram
   B->>W: GET /v1/search?q=...
   W->>W: parse + classify (query-parser)
   W->>BD: reserve(embed, rerank) + rate-limit check
-  par lexical
-    W->>A: dictionary block(s) + postings packs
-  and dense
+  par wave A (lexical + dense)
+    W->>A: hashed postings packs (≤ 12) + cluster files (8)
+  and query embedding
     W->>AI: embed(query)
-    W->>A: centroids (isolate-cached) + nprobe cluster files
   and delta
-    W->>D: FTS5 MATCH + binary-vector candidates (≤ 10k rows)
+    W->>D: FTS5 MATCH + packed delta vectors (1–2 rows)
   end
-  W->>W: RRF → top 150 → column features → GBDT LTR → top 30
-  opt rerank budget available
-    W->>A: doc blocks for top 30
-    W->>AI: bge-reranker(query, docs)
+  opt wave B, only if a tail can change the top 300
+    W->>A: ≤ 2 long-list tails
   end
-  W->>W: blend + MMR diversify → top 20 + snippets
-  W-->>B: JSON (ids, scores, snippets, flags, server-timing)
+  W->>W: RRF → top 150 → feature store → GBDT LTR → cluster diversify → top 20
+  W-->>B: JSON (doc ids, scores, rerank_token?, server-timing)
+  B->>A: card blocks for the visible results (free, HTTP-cached)
+  opt rerank_token present
+    B->>W: POST /v1/search/rerank (separate invocation)
+    W->>A: card blocks of the top 25
+    W->>AI: bge-reranker(query, title + snippet)
+    W-->>B: new order (browser reorders, marks "refined")
+  end
   W--)BD: reconcile actual usage (waitUntil)
   W--)EDO: impression event (waitUntil, sampled)
 ```
 
 ### 7.2 Paper page (zero Worker invocations)
-Browser: `idmap/{hash}.bin` (only for external IDs) → `docs/b{id>>9}.bin` → `cols/*` chunk → `graph/sim`, `graph/out`, `graph/in` blocks → hydrate neighbour titles (batched doc-block fetches, deduplicated by block). Typically 5–10 static fetches, all edge-cached.
+Browser: `idmap/{hash}.bin` (only for external IDs) → `docs/b{id>>9}.bin` → `graph/g{id>>9}.bin` (out, in, sim) → neighbour titles from card blocks (deduplicated by block). Typically 5–10 static fetches, all edge-cached.
 
 ### 7.3 Graph view, reading path, citation path
 Run in the browser over CSR blocks (BFS, topological ordering by PageRank). The frontier is capped at 2,000 nodes. No Worker cost.
@@ -243,7 +250,7 @@ rpde/
 │  ├─ codecs/                 # varint, bit-packing, front-coding, binary/int8 vector ops
 │  ├─ tokenizer/              # normaliser, tokenizer, stopwords, stemmer, bigrams
 │  ├─ query-parser/           # fielded syntax → AST → plan (+ FTS5 compiler for the delta)
-│  ├─ ranking/                # RRF, features, GBDT evaluator, MMR, blend
+│  ├─ ranking/                # RRF, features, GBDT evaluator, diversification, blend
 │  ├─ budget/                 # budget types + client for BudgetDO
 │  └─ contracts/              # Zod schemas shared by API and SPA (source of OpenAPI)
 ├─ tools/

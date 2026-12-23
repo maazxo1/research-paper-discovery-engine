@@ -25,10 +25,11 @@ erDiagram
 ### 1.1 Logical → physical mapping
 | Logical entity | Base segment (immutable, static assets) | Delta / mutable (D1, DO) |
 |---|---|---|
-| PAPER text + metadata | Doc store (§5) | `delta_papers` |
-| PAPER attributes and metrics | Columnar store (§6) | `delta_papers` columns |
-| PAPER text index | Inverted index (§7) | `delta_fts` (FTS5) |
-| PAPER embedding | IVF index (§8) | `delta_papers.vec_bin`, `vec_i8` |
+| PAPER display data (result cards) | Card store (§5.1), read by the browser and by the rerank call | `delta_papers` |
+| PAPER full record (paper page) | Doc store (§5.2), read by the browser | `delta_papers` |
+| PAPER ranking attributes | Feature store (§6), Worker hot set | `delta_papers` columns |
+| PAPER text index | Hashed postings packs + tails (§7) | `delta_fts` (FTS5) |
+| PAPER embedding | IVF index (§8) | `delta_vec_pack`, `delta_papers.vec_i8` |
 | CITATION | CSR graph (§9) | `delta_papers.refs_json` |
 | SIMILAR | Graph block `sim` section (§9) | — (computed at compaction) |
 | EXTERNAL_ID | ID map (§10) | `delta_papers.doi`, `arxiv_id`, `openalex_id` |
@@ -36,28 +37,50 @@ erDiagram
 | USER, LIBRARY, SAVED_SEARCH | — | D1 (§13) |
 | Budgets, events, deep runs | — | Durable Objects (§14), D1 |
 
-## 2. Segment layout and file budget (v1 target ≈ 1M papers)
+## 2. Segment layout and file budget (format v2, ≈ 1M papers)
+Format v2 (ADR-025) is designed around what [spike 02](spikes/spike-02-static-assets.md) measured on Workers Free: every `ASSETS.fetch` counts toward the **50-subrequest** cap, `Range` is ignored (each read costs the whole file), and receiving data costs **~1.5–2 ms CPU per MB**. Each file therefore has one reader: the **Worker** (W) reads only what candidate generation and ranking need, and the **browser** (B) reads everything used for display, which is free, unlimited and kept by the HTTP cache. Format v1 was never built.
 
 ```
-/idx/manifest.json
-/idx/v{N}/docs/b{blk:05}.bin           doc store blocks (512 docs)           ~1,954 files  ~750 MB
-/idx/v{N}/cols/{col}/c{chunk:03}.bin   column chunks (65,536 docs)           ~176 files    ~14 MB
-/idx/v{N}/lex/root.bin                 dictionary root                       1
-/idx/v{N}/lex/d{blk:05}.bin            dictionary blocks (4,096 terms)       ~730          ~45 MB
-/idx/v{N}/lex/p{pack:05}.bin           postings packs (~96 KB)               ~3,700        ~350 MB
-/idx/v{N}/lex/l{pack:03}.bin           pruned long lists (~2 MB)             ~40           ~70 MB
-/idx/v{N}/vec/proj.bin                 projection (PCA/MRL) params           1             ~1 MB
-/idx/v{N}/vec/centroids.bin            IVF centroids                         1             ~2 MB
-/idx/v{N}/vec/k{cluster:04}.bin        IVF cluster files                     4,096         ~400 MB
-/idx/v{N}/graph/g{blk:05}.bin          out + in + sim for 512 nodes          ~1,954        ~200 MB
-/idx/v{N}/idmap/{hh}.bin               external-id → doc id (256 buckets)    256           ~40 MB
-/idx/v{N}/suggest/{prefix}.bin         autocomplete partitions               ~1,000        ~20 MB
-/idx/v{N}/ent/a{blk:04}.bin            author blocks (1,024 authors)         ~1,500        ~60 MB
-/idx/v{N}/ent/t{blk:02}.bin, venues    topic/venue blocks                    ~20           ~2 MB
-/idx/v{N}/model/ltr.bin                GBDT model (flattened)                1             <1 MB
-TOTAL index ≈ 15,400 files, ≈ 1.95 GB  (+ SPA ≈ 60 files)  → headroom ≈ 4,500 files under the 20,000 cap
+path                                   content                                   files     bytes     reader
+/idx/manifest.json                                                                1
+-- Worker hot set: loaded lazily, once per isolate, cached by index_version
+/idx/v{N}/vec/proj.bin                 projection 1024→128 (f16)                 1         ~0.3 MB   W
+/idx/v{N}/vec/centroids.bin            4,096 int8 centroids + doc ranges         1         ~0.6 MB   W
+/idx/v{N}/model/ltr.bin                GBDT model (flattened)                    1         <1 MB     W
+/idx/v{N}/feat/f{chunk:02}.bin         ranking features, 12 B/doc × 32,768       32        ~12 MB    W
+-- Worker per-search reads
+/idx/v{N}/lex/h{pack:05}.bin           hashed packs: term directory + heads      ~3,900    ~250 MB   W
+/idx/v{N}/lex/t{file:04}.bin           long-list tails (~128 KB)                 ~1,200    ~150 MB   W
+/idx/v{N}/vec/k{cluster:04}.bin        codes + int8-128 vectors (~62 KB)         4,096     ~250 MB   W
+-- Browser reads (and the separate rerank call, §5.1)
+/idx/v{N}/card/c{blk:05}.bin           result cards, 512 docs (~150 KB)          ~1,960    ~290 MB   B, W(rerank)
+/idx/v{N}/docs/b{blk:05}.bin           full records, 512 docs                    ~1,960    ~750 MB   B
+/idx/v{N}/graph/g{blk:05}.bin          out + in + sim, 512 nodes                 ~1,960    ~200 MB   B, W(deep)
+/idx/v{N}/idmap/{hh}.bin               external id → doc id                      256       ~40 MB    W, B
+/idx/v{N}/suggest/{prefix}.bin         autocomplete partitions                   ~260      ~20 MB    B
+/idx/v{N}/ent/a{blk:04}.bin            author blocks (4,096 authors)             ~380      ~60 MB    B
+/idx/v{N}/ent/t{blk:02}.bin, venues    topic/venue blocks                        ~20       ~2 MB     B
+TOTAL index ≈ 16,000 files, ≈ 2.0 GB  (+ SPA ≈ 60 files)  → headroom ≈ 3,000 files under the 19,000 guard
 ```
 The builder **MUST** fail the build if the total file count exceeds **19,000** or any file exceeds **20 MiB** (safety margins under 20,000 and 25 MiB).
+
+### 2.1 Per-search read budget (normative, Worker)
+| Wave | Reads | Bytes | When |
+|---|---|---|---|
+| A | ≤ 12 hashed packs + 8 cluster files | ≤ 1.3 MB | always, in parallel with the query embedding and the D1 delta batch |
+| B | ≤ 2 tail files | ≤ 256 KB | only when early termination shows a tail could still change the top 300 |
+| Hot set | ≤ 4 files | ≤ 2.5 MB | only in a cold isolate (§2.3) |
+
+A standard search therefore makes **≤ 22 asset reads** and **≤ 1.6 MB** in **≤ 2 dependent waves**, leaving room under the 50-subrequest cap for AI, D1 and DO calls. Measured with dummy files of these sizes (spike 02b): **4 ms CPU p50, 5 ms max** for waves A + B.
+
+### 2.2 Doc-id order
+Doc ids are assigned **cluster-major**: papers are sorted by IVF cluster, then by year descending. Papers that are similar end up in the same card, doc and graph blocks, so a results page touches few blocks, and each cluster file covers one contiguous id range (stored in `centroids.bin`).
+
+### 2.3 Hot-set warm-up (normative)
+Loading the whole hot set (~14 MB) in one request would cost ~20–27 ms CPU (spike 02b). A new isolate therefore loads it in stages, each stage within one request's budget:
+1. First request: `proj`, `centroids` and `ltr` (≤ 2 MB) plus the feature chunks of the current candidates, at most **2** chunks.
+2. Each later request loads at most **4** more missing chunks that its candidates need.
+Until a chunk is loaded, its documents get **missing** feature values. The GBDT's default-direction handling scores them, and the response carries `degraded:["warming"]`. Measured: a cold request loading 4 chunks plus a full search read pattern costs 9–10 ms CPU.
 
 ## 3. Conventions
 - Byte order: **little-endian**. Types: `u8, u16, u32, u64, i8, f16, f32`.
@@ -72,8 +95,8 @@ The builder **MUST** fail the build if the total file count exceeds **19,000** o
 | Offset | Type | Field |
 |---|---|---|
 | 0 | u8[4] | magic `"RPDE"` |
-| 4 | u16 | `kind` (1 doc, 2 col, 3 dictroot, 4 dict, 5 postings, 6 longlist, 7 proj, 8 centroids, 9 cluster, 10 graph, 11 idmap, 12 suggest, 13 entity, 14 model) |
-| 6 | u16 | `format_version` (starts at 1) |
+| 4 | u16 | `kind` (1 doc, 7 proj, 8 centroids, 9 cluster, 10 graph, 11 idmap, 12 suggest, 13 entity, 14 model, 15 lexpack, 16 lextail, 17 card, 18 feature; 2–6 were v1 kinds and are retired) |
+| 6 | u16 | `format_version` (2; v1 was never built) |
 | 8 | u32 | `flags` (bit0 gzip payload) |
 | 12 | u32 | `item_count` |
 | 16 | u32 | `payload_len` (stored bytes) |
@@ -87,24 +110,43 @@ Readers **MUST** reject unknown `magic` or a `format_version` greater than they 
 ```jsonc
 {
   "index_version": 12,                       // monotonically increasing
-  "format_version": 1,
+  "format_version": 2,
   "built_at": "2026-12-27T03:14:00Z",
   "git_sha": "…",
   "corpus": { "n_docs": 1004213, "snapshot": "openalex-2026-11-30", "delta_watermark": "2026-12-27T00:00:00Z" },
   "lexical": { "avgdl_title": 9.8, "avgdl_abstract": 171.3, "k1": 1.2, "b": 0.75,
                "field_weights": { "title": 3.0, "abstract": 1.0 }, "impact_scale": 0.0371,
-               "n_terms": 2913344, "prune_threshold_df": 20000, "prune_keep": 20000 },
-  "vector": { "model": "@cf/baai/bge-m3", "dim": 1024, "proj_dim": 256, "k": 4096,
-              "code_bits": 1024, "nprobe_default": 14 },
+               "n_terms": 2913344, "n_packs": 3900, "head_cap_bytes": 8192,
+               "prune_threshold_df": 20000, "prune_keep": 20000 },
+  "vector": { "model": "@cf/baai/bge-m3", "dim": 1024, "proj_dim": 128, "k": 4096,
+              "code_bits": 1024, "nprobe_default": 8, "recall_at_100": 0.951 },
+  "features": { "chunk_docs": 32768, "record_bytes": 12 },
   "ltr": { "model_version": "ltr-2026-12-26", "n_trees": 120, "features": ["…"] },
-  "files": { "count": 15398, "bytes": 2093113344, "sha256_tree": "…" }
+  "files": { "count": 16012, "bytes": 2147483648, "sha256_tree": "…" }
 }
 ```
 The manifest is validated by a Zod schema in `@rpde/index-format` and cached per isolate.
 
-## 5. Doc store (`docs/b{blk}.bin`, kind 1)
-- Block `blk = doc_id >> 9` holds docs `blk·512 … blk·512+511`.
-- Payload: `u32 offsets[item_count+1]`, then the records. **Each record is compressed individually with raw deflate** (header `flags.bit0 = 0`, so the block itself is not gzipped). A reader inflates only the records it needs. Rationale: [Spike 01](spikes/spike-01-cpu.md) measured whole-block gunzip at ~1.5–2 ms per block, against ~0.01 ms per record (ADR-021). Each decompressed record:
+## 5. Card store and doc store (browser-side)
+The Worker does not read paper text during a search (ADR-025). Text lives in two block stores that the browser reads directly. Both use the same container: block `blk = doc_id >> 9` (512 docs), payload `u32 offsets[item_count+1]`, then the records, **each compressed individually with raw deflate** (header `flags.bit0 = 0`). A reader inflates only the records it needs (~0.01 ms each; ADR-021). Browsers use `DecompressionStream("deflate-raw")`.
+
+### 5.1 Card store (`card/c{blk}.bin`, kind 17)
+Everything a result card shows, and the text the cross-encoder scores.
+
+| Field | Encoding |
+|---|---|
+| `title` | string |
+| `authors` | varint n_total, then up to 3 × name string |
+| `venue_short` | string |
+| `year` | u16 |
+| `cites` | varint |
+| `flags` | u8 (bit0 is_oa, bit1 retracted, bit2 preprint) |
+| `snippet` | string: the first ~300 characters of the abstract, cut at a word boundary |
+
+Block ≈ 150 KB. Cluster-major doc ids (§2.2) keep a results page to a few blocks. The separate rerank call ([06](06-search-ranking.md) §6) reads the cards of the top 25 in its own invocation.
+
+### 5.2 Doc store (`docs/b{blk}.bin`, kind 1)
+The full record for the paper page.
 
 | Field | Encoding |
 |---|---|
@@ -117,27 +159,28 @@ The manifest is validated by a Zod schema in `@rpde/index-format` and cached per
 | `doi`, `arxiv_id` | string (empty if none) |
 | `oa_url` | string |
 | `pub_date` | string `YYYY-MM-DD` |
+| `n_refs_external` | varint (references outside the corpus) |
 
-Typical block ≈ 400–450 KB (per-record deflate). Text is stored **once** here. Snippets are computed at query time from the title/abstract of the top-20 only.
+Typical block ≈ 400 KB.
 
-## 6. Columnar store (`cols/{col}/c{chunk}.bin`, kind 2)
-Chunk `c = doc_id >> 16` (65,536 docs). Payload = a raw typed array, so it is zero-copy into a `TypedArray`.
+## 6. Feature store (`feat/f{chunk}.bin`, kind 18, Worker hot set)
+Chunk `c = doc_id >> 15` (32,768 docs). Payload = a packed array of **12-byte records**, viewed zero-copy as `Uint8Array`/`DataView`. It holds everything filters and LTR need, so ranking never touches text.
 
-| Column | Type | Meaning |
+| Offset | Type | Feature |
 |---|---|---|
-| `year` | u8 | year − 1900 (0 = unknown) |
-| `field` | u8 | OpenAlex field index (dictionary in the manifest) |
-| `subfield` | u16 | subfield index |
-| `flags` | u8 | bit0 is_oa, bit1 retracted, bit2 has_abstract, bit3 preprint, bit4 survey-like title, bit5 has_fulltext |
-| `cites_log` | u8 | round(16·log2(1+cited_by_total)) |
-| `velocity` | u8 | round(16·log2(1+cites_last_2y)) |
-| `citerank_p` | u8 | CiteRank percentile ×255 |
-| `pagerank_p` | u8 | PageRank percentile ×255 |
-| `cite_pctl_age` | u8 | citation percentile within (year, field) ×255 |
-| `venue_prior` | u8 | quantised venue prior |
-| `cluster` | u16 | IVF cluster ID (for "more like this" and diagnostics) |
+| 0 | u8 | `year` − 1900 (0 = unknown) |
+| 1 | u8 | `field` index (dictionary in the manifest) |
+| 2 | u16 | `subfield` index |
+| 4 | u8 | `flags`: bit0 is_oa, bit1 retracted, bit2 has_abstract, bit3 preprint, bit4 survey-like title |
+| 5 | u8 | `cites_log` = round(16·log2(1+cited_by_total)) |
+| 6 | u8 | `velocity` = round(16·log2(1+cites_last_2y)) |
+| 7 | u8 | `citerank_p` (percentile ×255) |
+| 8 | u8 | `pagerank_p` (percentile ×255) |
+| 9 | u8 | `cite_pctl_age` (within year and field, ×255) |
+| 10 | u8 | `venue_prior` (quantised) |
+| 11 | u8 | reserved (0) |
 
-Filters and LTR features are computed directly from these arrays. Filtering is a predicate evaluated over packed arrays, with no per-document object allocation.
+The IVF cluster of a document is implied by its id range (§2.2, §8), so it is not stored. Filters are predicates over these records, with no per-document object allocation.
 
 ## 7. Inverted index
 
@@ -161,52 +204,55 @@ q(t,d)  = clamp(round(impact / impact_scale), 1, 255)                      u8 qu
 ```
 `impact_scale` is chosen so the 99.9th percentile of impacts maps to 255.
 
-### 7.3 Dictionary
-- **Root** (`lex/root.bin`): `u32 n_blocks`, then per block: `first_term` string. It is loaded once per isolate (~730 entries, ~15 KB).
-- **Dictionary block** (`lex/d{blk}.bin`): 4,096 terms, **front-coded** (shared-prefix length `varint`, suffix string). Per term:
+### 7.3 Term → pack (no dictionary)
+Format v2 has no separate dictionary. A term goes straight to its pack: `pack = xxhash64(term) mod n_packs` (`n_packs` in the manifest), so lexical lookup costs one read per term and no extra wave. The builder picks `n_packs` so the 99th-percentile pack is ≤ 96 KB. Prefix and wildcard queries are not supported by the inverted index (autocomplete uses `suggest/`).
 
-| Field | Type |
-|---|---|
-| `df` | varint |
-| `loc_kind` | u8 (0 = pack, 1 = long list) |
-| `file_id` | varint |
-| `offset` | varint (byte offset within the file payload) |
-| `length` | varint |
-| `max_impact` | u8 |
-
-### 7.4 Postings (`lex/p{pack}.bin`, kind 5)
-Postings of terms in dictionary order are concatenated into packs of ~96 KB, so a query's terms often share packs. Each postings list is **impact-ordered in segments**:
+### 7.4 Hashed pack (`lex/h{pack}.bin`, kind 15)
+```
+u32    n_terms
+u64    term_hash[n_terms]            ascending (binary search; full 64-bit xxhash, builder fails on a collision)
+repeat n_terms:
+  varint df
+  u8     max_impact
+  u32    head_off, head_len          head postings, inside this file
+  u16    tail_file                   0xFFFF = no tail
+  u32    tail_off, tail_len
+  u8     tail_max_impact
+heads…
+```
+A **head** is the highest-impact part of a term's postings list, capped at `head_cap_bytes` (8 KB). Short lists fit entirely in their head. Postings are **impact-ordered in segments**:
 ```
 varint n_segments
 repeat n_segments (descending impact):
   u8     impact
   varint count
   BP128  delta-coded ascending doc_ids
+  u8     title_bits[ceil(count/8)]   1 = the term occurs in the title (feeds title_coverage / title_phrase)
 ```
-### 7.5 Long lists (`lex/l{pack}.bin`, kind 6)
-Terms with `df > 20,000` are **statically pruned** to their top 20,000 postings by impact (Carmel et al.). They use the same segment encoding, packed several per file. The dictionary flags them `loc_kind = 1`, and the manifest records the prune parameters.
+
+### 7.5 Tails (`lex/t{file}.bin`, kind 16)
+The rest of a long list, in the same segment encoding, packed several terms per ~128 KB file. Terms with `df > 20,000` are **statically pruned** to their top 20,000 postings by impact (Carmel et al.); the manifest records the parameters.
 
 ### 7.6 Query evaluation (score-at-a-time, normative behaviour)
-1. Look up the dictionary entries for the query terms (≤ 12 terms after parsing, including bigrams).
-2. Fetch the needed packs and long-list files (deduplicated).
-3. Merge the segments of all terms in **descending impact** order into an accumulator `Map<doc_id, u16>` (a `Uint16Array` keyed by a sparse hash).
-4. **Early termination:** stop when the *work-unit budget* (default 200k postings) is consumed, or when the next segment's impact × remaining terms can't lift a document beyond the current top-k threshold (Anh & Moffat anytime ranking).
-5. Return the top 300 `(doc_id, score)` pairs.
+1. Hash the query terms (≤ 12 after parsing, including bigrams) and fetch their packs, deduplicated, in **wave A** together with the dense cluster files.
+2. Merge the head segments of all terms in **descending impact** order into an accumulator (`Uint16Array` keyed by a sparse hash).
+3. **Early termination:** stop when the work-unit budget (default 200k postings) is used, or when the next segment's impact × remaining terms cannot lift a document past the current top-300 threshold (Anh & Moffat anytime ranking).
+4. **Wave B:** if a term has a tail and `tail_max_impact` could still change the top 300, fetch that tail. At most 2 tails per search, highest `tail_max_impact` first.
+5. Return the top 300 `(doc_id, score)` pairs plus per-doc title-hit counts.
 
 ## 8. IVF vector index
-- Model: the bake-off winner (default `bge-m3`, 1024-d, L2-normalised).
-- **Projection** (`vec/proj.bin`): `u16 D, u16 D', f32 mean[D], f32 W[D×D']` (PCA, or identity-truncation for Matryoshka models).
-- **Centroids** (`vec/centroids.bin`): `u32 K, u16 D', f16 C[K×D']`, from spherical k-means in projected space. **Balanced:** clusters over 2× the mean size are split during build.
-- **Cluster file** (`vec/k{c}.bin`, kind 9):
+- Model: the bake-off winner (default `bge-m3`, 1024-d, L2-normalised). Parity with the local GPU build is verified ([spike 05](spikes/spike-05-embedding-parity.md)).
+- **Projection** (`vec/proj.bin`, hot set): `u16 D, u16 D', f16 mean[D], f16 W[D×D']` with D' = 128 (PCA, or truncation for Matryoshka models).
+- **Centroids** (`vec/centroids.bin`, hot set): `u32 K, u16 D', f16 scale[K], i8 C[K×D'], u32 first_doc[K+1]`. Spherical k-means in projected space. **Balanced:** clusters over 2× the mean size are split during build. `first_doc` gives each cluster's contiguous doc-id range (§2.2).
+- **Cluster file** (`vec/k{c}.bin`, kind 9), ~62 KB:
 ```
-u32   n
-u32   doc_ids[n]                 (ascending)
+u32   n                          doc ids are first_doc[c] … first_doc[c]+n−1 (implicit)
 u8    codes[n × 128]             1024-bit sign codes of the full vector
-i8    v[n × 256]                 projected vector, symmetric int8 quantisation
+i8    v[n × 128]                 projected vector, symmetric int8 quantisation
 f16   scale[n]
 ```
-- **Query (normative):** project q → top `nprobe` centroids by dot product → Hamming top-400 over the codes (`popcount(x XOR q_code)`, 32 × u32 per vector) → int8 dot-product rescoring → top 100 by approximate cosine.
-- **Quality contract:** the builder runs the recall check (Recall@100 vs exact float cosine on 1,000 dev queries) and **MUST** fail if it is below 0.93. The measured value is written to the manifest.
+- **Query (normative):** project q → top `nprobe` (default **8**) centroids → Hamming top-400 over the codes (`popcount(x XOR q_code)`) → int8 rescoring in 128-d → top 100.
+- **Quality contract:** the builder runs the recall check (Recall@100 vs exact float cosine on 1,000 dev queries) and **MUST** fail below 0.93. Levers if it fails, in order: `nprobe` 10, K = 8,192 (smaller clusters, same bytes per probe), D' = 192. The measured value is written to the manifest.
 
 ## 9. Graph blocks (`graph/g{blk}.bin`, kind 10)
 Block `blk = doc_id >> 9`. Payload has three sections, each a CSR:
@@ -215,18 +261,18 @@ section OUT:  u32 off[513]; neighbours (BP128 delta-coded per node, ascending do
 section IN:   u32 off[513]; neighbours (same), plus u8 in-score per neighbour (citerank_p of the citing paper)
 section SIM:  u32 off[513]; per neighbour: u32 doc_id, u8 score, u8 components (cocite, coupling, emb_sim: 3 × 2-bit buckets + 2 spare)
 ```
-Only **in-corpus** edges are stored. External reference counts live in the doc store.
+Only **in-corpus** edges are stored. External reference counts live in the doc store. Readers: the browser (paper page, graph view, "similar papers") and DeepSearchDO steps (citation expansion), never the standard search path.
 
 ## 10. ID map (`idmap/{hh}.bin`, kind 11)
 Key = `xxhash64("doi:" + lower(doi))`, `"arxiv:" + id_without_version`, or `"oa:W" + n`. Bucket = high byte of the hash (256 files). Payload: sorted `u64 key[]`, then `u32 doc_id[]`. Lookup is a binary search. Collisions are verified against the doc record.
 
 ## 11. Entities (authors, topics, venues)
-- `ent/a{blk}.bin`: author blocks (1,024 authors). Per author: name, ORCID, institution, h-index (in corpus), works count, top-50 doc IDs by citations (delta-coded), top-20 co-author IDs, top-5 topic IDs.
+- `ent/a{blk}.bin`: author blocks (4,096 authors, ~160 KB). Per author: name, ORCID, institution, h-index (in corpus), works count, top-50 doc IDs by citations (delta-coded), top-20 co-author IDs, top-5 topic IDs.
 - `ent/t*.bin`, `ent/v*.bin`: topic/venue records + `topic_year_stats` series + rising-paper doc IDs.
 - Author external IDs (OpenAlex A-ids) → entity IDs through the same ID-map mechanism (`"oa:A" + n`).
 
 ## 12. Suggest (`suggest/{prefix}.bin`, kind 12)
-Partitioned by the first 2 normalised characters (3 for the 50 most common prefixes). Entries are sorted by weight: `(label string, kind u8 [paper|author|topic|venue], ref u32, weight u16)`. Up to 2,000 per file. The browser filters by the full typed prefix.
+Partitioned by the first 2 normalised characters (≈ 260 files, merging rare prefixes). Entries are sorted by weight: `(label string, kind u8 [paper|author|topic|venue], ref u32, weight u16)`. Up to 2,000 per file. The browser filters by the full typed prefix.
 
 ## 13. D1 schema (`rpde-db`, mutable data only)
 ```sql
@@ -239,7 +285,7 @@ CREATE TABLE delta_papers (
   year          INTEGER, pub_date TEXT, field INTEGER, subfield INTEGER, flags INTEGER NOT NULL DEFAULT 0,
   refs_json     TEXT,                           -- base doc ids this paper cites (resolved at ingest)
   vec_bin       BLOB,                           -- 128 bytes
-  vec_i8        BLOB,                           -- 256 bytes + 2-byte f16 scale
+  vec_i8        BLOB,                           -- 128 bytes (D' = 128) + 2-byte f16 scale
   embed_model   TEXT,
   source        TEXT NOT NULL,                  -- arxiv|openalex
   source_updated_at TEXT NOT NULL,
@@ -320,7 +366,9 @@ CREATE TABLE deep_runs (
 ## 15. Size and write-budget math (summary)
 | Item | Estimate | Budget |
 |---|---|---|
-| Index size | ~1.95 GB / ~15.4k files | ≤ 19k files, ≤ 20 MiB/file |
+| Index size | ~2.0 GB / ~16.0k files | ≤ 19k files, ≤ 20 MiB/file |
+| Worker reads per search | ≤ 22 files, ≤ 1.6 MB, ≤ 2 waves | 50 subrequests, ~1.5–2 ms CPU/MB |
+| Worker hot set | ~14 MB per isolate, loaded in stages | 128 MB isolate memory |
 | D1 delta (1 week, ~10k papers) | ~10k rows + ~10k FTS rows ≈ 20–40 MB | 5 GB, 100k writes/day |
 | D1 user data | < 50 MB | — |
 | DO storage | < 100 MB | 5 GB |

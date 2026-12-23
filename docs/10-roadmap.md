@@ -23,10 +23,10 @@
 ## 2. Phases
 | Phase | Duration | Deliverables | Exit criteria |
 |---|---|---|---|
-| **0. Foundations + spikes** | 1 week | Monorepo scaffold, CI skeleton, standards tooling. **Spikes:** (1) Worker CPU for postings decode + Hamming + GBDT on synthetic data, (2) static-asset limits (total size, `ASSETS` binding reads, caching), (3) D1 FTS5 on free, (4) Workers AI neuron cost of the embedder and reranker, (5) local GPU ↔ Workers AI embedding parity, (6) OpenAlex S3 Parquet scan feasibility, (7) DO alarms + WebSocket hibernation on free | All 7 spike results logged in `docs/spikes/`. Any failed assumption gets an ADR. |
-| **1. Data + formats** | 2 weeks | `@rpde/codecs`, `@rpde/tokenizer`, `@rpde/index-format` (spec + golden tests), the Python pipeline to a 50k-paper sample, the index builder producing doc store, columns and lexical index, a paper page reading static files | Sample index builds and validates. Paper page p95 ≤ 800 ms locally. Format fuzz tests green. |
+| **0. Foundations + spikes** | 1 week | Monorepo scaffold, CI skeleton, standards tooling. **Spikes:** (1) Worker CPU for postings decode + Hamming + GBDT on synthetic data, (2) static-asset limits (total size, `ASSETS` binding reads, caching), (3) D1 FTS5 on free, (4) Workers AI neuron cost of the embedder and reranker, (5) local GPU ↔ Workers AI embedding parity, (6) OpenAlex S3 Parquet scan feasibility, (7) DO alarms + WebSocket hibernation on free | All 7 spike results logged in `docs/spikes/`. Any failed assumption gets an ADR. **✅ Done 2026-12-23** (ADR-022 to ADR-025). |
+| **1. Data + formats** | 2 weeks | `@rpde/tokenizer`, `@rpde/index-format` (format v2 spec + golden tests), the Python pipeline to a 50k-paper sample (OpenAlex step A + B, local-GPU embeddings), the index builder producing hashed packs + tails, cluster files, feature store, card store and doc store, a Worker reader with the staged hot set, a paper page reading static files | Sample index builds and validates. **Spike 02 harness re-run on real files: Worker reads ≤ 22 files and ≤ 1.6 MB per search, Cloudflare `cpuTime` p99 ≤ 9 ms.** Paper page p95 ≤ 800 ms. Format fuzz tests green. |
 | **2. Lexical + dense search** | 2 weeks | Score-at-a-time lexical, IVF build + query, embedder bake-off (ADR-009), RRF, `/v1/search` quick mode, search UI, eval harness + LitSearch mapping | Ablation rows A–C filled. ANN recall ≥ 0.93. CPU p99 ≤ 9 ms on the sample. |
-| **3. Full corpus + graph + LTR** | 2–3 weeks | Bootstrap ~1M corpus, local-GPU embeddings, graph metrics, CSR + similar, graph view, citation expansion, CitCtx dataset, LTR training + TS evaluator + parity, adaptive cross-encoder, BudgetDO | Production deploy of v1 index. Rows D–H filled. Budget simulation green. |
+| **3. Full corpus + graph + LTR** | 2–3 weeks | Bootstrap ~1M corpus, local-GPU embeddings, graph metrics, CSR + similar, graph view, citation expansion (Deep only), CitCtx dataset, LTR training + TS evaluator + parity, adaptive cross-encoder, BudgetDO | Production deploy of the first full index (format v2). Rows D–H filled. Budget simulation green. |
 | **4. Freshness + ops** | 1–2 weeks | Daily delta cron (resumable), delta retrieval, compaction workflow end to end, canary, admin status, runbooks rehearsed (rollback drill) | One full weekly cycle completed automatically. |
 | **5. Advanced features** | 2–3 weeks | Retractions, Deep Search (DO + streaming + Turnstile + BYOK), GitHub login + libraries + feeds, Ask with citation verification | Rows I–K filled. Deep p95 ≤ 60 s. |
 | **6. Hardening + report** | 1–2 weeks | Load test, accessibility audit, security review, storage-engine experiments ([08](08-evaluation-plan.md) §6), final report + demo script | All NFRs measured. Report complete. |
@@ -36,7 +36,7 @@
 - [ ] Index format specification + size breakdown per structure
 - [ ] Inverted index: impacts, quantisation, pruning, early termination (with experiments)
 - [ ] Vector index: IVF, binary codes, rescoring, recall/CPU Pareto curve
-- [ ] Columnar store + CSR graph + client-side traversal
+- [ ] Feature store + card store + CSR graph + client-side traversal
 - [ ] LSM-style delta + compaction, consistency and rollback
 - [ ] D1 schema, migrations, query plans
 - [ ] Retrieval ablation table with significance tests

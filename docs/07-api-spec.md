@@ -47,15 +47,20 @@ Response `200`:
   "degraded": [], "partial": false,
   "pool": 200, "page": 1, "size": 20,
   "results": [{
-    "key": "oa:W2741809807", "title": "Attention Is All You Need", "year": 2017,
-    "authors": ["Ashish Vaswani", "Noam Shazeer"], "n_authors": 8, "venue": "NeurIPS",
-    "snippet": "… the <mark>Transformer</mark>, based solely on <mark>attention</mark> …",
-    "cites_approx": 120000, "is_oa": true, "retracted": false, "is_new": false,
+    "doc": 731845, "is_new": false, "card": null,
     "explain": { "lex_rank": 3, "dense_rank": 1, "rrf": 0.0323, "ltr": 2.71, "ce": 0.94, "final": 1.88,
                  "top_features": [{ "name": "title_coverage", "contribution": 0.61 }] }
   }],
-  "facets": { "year": [[2017, 12]], "field": [[17, 160]] }
+  "facets": { "year": [[2017, 12]], "field": [[17, 160]] },
+  "rerank_token": "v1.eyJxIjoi…"
 }
+```
+Result cards are **not** in the response for base-index papers (ADR-025): the browser reads them from `/idx/vN/card/c{doc>>9}.bin`, which is free and HTTP-cached, and highlights query terms itself. Delta papers (`is_new: true`) are not in the static index yet, so their `card` is included inline from D1: `{ "title", "authors", "n_authors", "venue", "year", "cites", "snippet", "is_oa", "retracted" }`. `rerank_token` is present only when query performance prediction says reranking will help and the budget allows it.
+
+### `POST /v1/search/rerank`
+Body `{ "rerank_token": string }`. The token is an HMAC over the query, the top-25 doc ids, `index_version` and a 2-minute expiry, so it can only rerank that result list, once. Response `200 { "order": [doc, …], "ce": [score, …] }`; `409` for an expired or reused token; `429` (`budget-exhausted`) when the rerank bucket is empty. The browser keeps the original order on any error.
+```json
+{ "order": [731845, 120334, 98120], "ce": [0.94, 0.88, 0.71] }
 ```
 `is_new: true` marks delta papers (not yet in the base index). Facets are computed over the top-200 pool and labelled "in top results" in the UI.
 
@@ -71,8 +76,8 @@ Response `200`:
 | Need | Static path(s) |
 |---|---|
 | Resolve key → doc ID | `/idx/vN/idmap/{hh}.bin` |
+| Result card (title, first authors, venue, year, cites, snippet) | `/idx/vN/card/c{id>>9}.bin` |
 | Paper record | `/idx/vN/docs/b{id>>9}.bin` |
-| Attributes/metrics | `/idx/vN/cols/{col}/c{id>>16}.bin` |
 | References, citations, similar | `/idx/vN/graph/g{id>>9}.bin` |
 | Author / topic / venue | `/idx/vN/ent/…` |
 | Autocomplete | `/idx/vN/suggest/{prefix}.bin` |
@@ -115,6 +120,7 @@ The CI token is an HMAC-signed bearer token (secret `CI_TOKEN_SECRET`), with a n
 | Class | Anonymous (per IP) | Signed-in (per user) |
 |---|---|---|
 | `/v1/search` | 30/min, 1,000/day | 90/min, 3,000/day |
+| `/v1/search/rerank` | 1 per `rerank_token` (tokens are only issued with searches) | same |
 | `/v1/papers/*` (API) | 30/min | 60/min |
 | `/v1/deep` | not allowed | 3 runs/day (unlimited with BYOK, still 20/day) |
 | `/v1/events` | 60/min | 120/min |
