@@ -1,0 +1,285 @@
+/**
+ * Lexical retrieval over the base index (doc 06 §3.1, doc 04 §7.6): score-at-a-time over
+ * impact-ordered postings.
+ *
+ *   wave A  read the packs of all query terms (deduplicated, in parallel)
+ *   merge   head segments of all terms in descending impact order into the accumulator
+ *   stop    when the work budget is spent, or when the remaining possible gain can no longer
+ *           change which documents are in the top k (Anh & Moffat's anytime condition)
+ *   wave B  read at most 2 tails, highest tail_max_impact first, only if they could still
+ *           change the top k
+ *
+ * Negated terms (`-term`) are exact: their tails are read right after wave A, before the merge,
+ * and take the first share of the tail quota. When the quota cannot cover them, the result
+ * says `partialExclusion` so the API can report it. That extra round trip happens only for a
+ * negated term long enough to have a tail.
+ *
+ * Scores are sums of quantised BM25F impacts (global IDF, one index). After an early stop or a
+ * skipped tail the top-k *set* is exact but scores inside it may be partial (anytime ranking).
+ */
+import { termHash, termPack } from "@rpde/codecs";
+import type { AssetSource, IndexHandle } from "@rpde/index-access";
+import {
+  NO_TAIL,
+  PackReader,
+  PostingCursor,
+  paths,
+  TailFileReader,
+  type TermEntry,
+} from "@rpde/index-format";
+import type { LexTerm } from "@rpde/query-parser";
+import { TopK } from "@rpde/ranking";
+import { Accumulator } from "./accumulator.js";
+
+export interface LexicalOptions {
+  readonly k?: number;
+  /** Postings to decode before stopping (doc 06 §3.1). */
+  readonly workBudget?: number;
+  readonly maxTails?: number;
+  /** Postings between early-termination checks (each check costs O(accumulated docs)). */
+  readonly checkEvery?: number;
+  /** Documents rejected here never enter the top k (filters, exclusions). */
+  readonly accept?: (doc: number) => boolean;
+  /** Terms whose documents are excluded (negations). Read in wave A with the others. */
+  readonly excludeTerms?: readonly string[];
+  /** Reused between requests in one isolate; one is created when absent. */
+  readonly accumulator?: Accumulator;
+}
+
+export interface LexicalResult {
+  /** Best first. */
+  readonly ids: Uint32Array;
+  readonly scores: Float64Array;
+  /** Query terms found in each result's title (same order as `ids`). */
+  readonly titleHits: Uint8Array;
+  /** Document frequency of each query term in the base index (0 when absent). */
+  readonly df: ReadonlyMap<string, number>;
+  readonly stats: {
+    readonly postings: number;
+    readonly segments: number;
+    readonly packReads: number;
+    readonly tailReads: number;
+    readonly earlyStop: boolean;
+    readonly budgetExhausted: boolean;
+    readonly overflowed: boolean;
+    /** A negated term's tail could not be read within the tail quota. */
+    readonly partialExclusion: boolean;
+  };
+}
+
+interface TermState {
+  readonly term: string;
+  readonly titleOnly: boolean;
+  readonly entry: TermEntry;
+  cursor: PostingCursor;
+  /** Impact of the segment the cursor would return next (0 when the head is exhausted). */
+  next: number;
+  tailRead: boolean;
+}
+
+export const DEFAULT_K = 300;
+export const DEFAULT_WORK_BUDGET = 200_000;
+const MAX_EXCLUDE_TERMS = 4;
+
+/** The pack paths a set of terms needs: the wave A read list, deduplicated. */
+export function packPaths(handle: IndexHandle, terms: readonly string[]): string[] {
+  const n = handle.manifest.lexical.n_packs;
+  return [...new Set(terms.map((t) => paths.pack(handle.v, termPack(t, n))))];
+}
+
+export async function searchLexical(
+  source: AssetSource,
+  handle: IndexHandle,
+  terms: readonly LexTerm[],
+  opts: LexicalOptions = {},
+): Promise<LexicalResult> {
+  const k = opts.k ?? DEFAULT_K;
+  const budget = opts.workBudget ?? DEFAULT_WORK_BUDGET;
+  const maxTails = opts.maxTails ?? 2;
+  const exclude = (opts.excludeTerms ?? []).slice(0, MAX_EXCLUDE_TERMS);
+  const acc = opts.accumulator ?? new Accumulator(18);
+  acc.reset();
+
+  // ---- wave A ------------------------------------------------------------------------
+  const nPacks = handle.manifest.lexical.n_packs;
+  const all = [...terms.map((t) => t.term), ...exclude];
+  const packIds = [...new Set(all.map((t) => termPack(t, nPacks)))];
+  const packs = new Map<number, PackReader>();
+  await Promise.all(
+    packIds.map(async (p) => {
+      const bytes = await source.get(paths.pack(handle.v, p));
+      if (bytes !== null) packs.set(p, new PackReader(bytes));
+    }),
+  );
+  const lookup = (term: string): { pack: PackReader; entry: TermEntry } | null => {
+    const pack = packs.get(termPack(term, nPacks));
+    const entry = pack?.find(termHash(term)) ?? null;
+    return pack === undefined || entry === null ? null : { pack, entry };
+  };
+
+  const df = new Map<string, number>();
+  const states: TermState[] = [];
+  for (const t of terms) {
+    const hit = lookup(t.term);
+    df.set(t.term, hit?.entry.df ?? 0);
+    if (hit === null) continue;
+    const cursor = new PostingCursor(hit.pack.head(hit.entry));
+    states.push({
+      term: t.term,
+      titleOnly: t.titleOnly,
+      entry: hit.entry,
+      cursor,
+      next: hit.entry.maxImpact,
+      tailRead: false,
+    });
+  }
+  const excluded = new Set<number>();
+  const addAll = (list: Uint8Array): void => {
+    const c = new PostingCursor(list);
+    while (c.next()) for (let i = 0; i < c.count; i++) excluded.add(c.docs[i] as number);
+  };
+  const excludeTails: TermEntry[] = [];
+  for (const term of exclude) {
+    const hit = lookup(term);
+    if (hit === null) continue;
+    addAll(hit.pack.head(hit.entry));
+    if (hit.entry.tailFile !== NO_TAIL) excludeTails.push(hit.entry);
+  }
+  let tailReads = 0;
+  const readableExcl = excludeTails.slice(0, maxTails);
+  const partialExclusion = readableExcl.length < excludeTails.length;
+  const exclBytes = await Promise.all(
+    readableExcl.map((e) => source.get(paths.tail(handle.v, e.tailFile))),
+  );
+  exclBytes.forEach((bytes, i) => {
+    const e = readableExcl[i] as TermEntry;
+    if (bytes === null) return;
+    tailReads++;
+    addAll(new TailFileReader(bytes).list(e.tailOff, e.tailLen));
+  });
+  const tailQuota = maxTails - readableExcl.length;
+  const accept = (doc: number): boolean => !excluded.has(doc) && (opts.accept?.(doc) ?? true);
+
+  // ---- merge -------------------------------------------------------------------------
+  let postings = 0;
+  let segments = 0;
+  let earlyStop = false;
+  let budgetExhausted = false;
+  let sinceCheck = 0;
+  const top = new TopK(k + 1);
+
+  /** Highest impact still unread for a term: its next head segment, else its unread tail. */
+  const potential = (s: TermState): number =>
+    s.next > 0 ? s.next : s.entry.tailFile !== NO_TAIL && !s.tailRead ? s.entry.tailMaxImpact : 0;
+
+  /** kth and (k+1)th best accepted scores. */
+  const thresholds = (): { kth: number; next: number } => {
+    top.reset();
+    acc.forEach((doc, score) => {
+      if (accept(doc)) top.push(doc, score);
+    });
+    if (top.size <= k) return { kth: Number.NEGATIVE_INFINITY, next: Number.NEGATIVE_INFINITY };
+    const sorted = top.sorted().scores;
+    return { kth: sorted[k - 1] as number, next: sorted[k] as number };
+  };
+
+  const consume = (s: TermState, c: PostingCursor): void => {
+    const imp = c.impact;
+    for (let i = 0; i < c.count; i++) {
+      const title = c.inTitle(i);
+      if (s.titleOnly && !title) continue;
+      acc.add(c.docs[i] as number, imp, title);
+    }
+    postings += c.count;
+    sinceCheck += c.count;
+    segments++;
+  };
+
+  // Prime each cursor on its first segment.
+  for (const s of states) s.next = s.cursor.next() ? s.cursor.impact : 0;
+  for (;;) {
+    let best: TermState | null = null;
+    for (const s of states) if (s.next > 0 && (best === null || s.next > best.next)) best = s;
+    if (best === null) break;
+    if (postings >= budget) {
+      budgetExhausted = true;
+      break;
+    }
+    consume(best, best.cursor);
+    best.next = best.cursor.next() ? best.cursor.impact : 0;
+
+    if (sinceCheck >= (opts.checkEvery ?? 20_000)) {
+      sinceCheck = 0;
+      const remaining = states.reduce((sum, s) => sum + potential(s), 0);
+      const t = thresholds();
+      // The top k is full and no document outside it can reach the kth score: the set is final.
+      if (t.kth > Number.NEGATIVE_INFINITY && t.next + remaining <= t.kth) {
+        earlyStop = true;
+        break;
+      }
+    }
+  }
+
+  // ---- wave B: tails --------------------------------------------------------------------
+  if (!earlyStop && !budgetExhausted && tailQuota > 0) {
+    const t = thresholds();
+    const withTails = states
+      .filter((s) => s.entry.tailFile !== NO_TAIL)
+      .sort((a, b) => b.entry.tailMaxImpact - a.entry.tailMaxImpact)
+      .slice(0, tailQuota)
+      // A tail matters if the top k is not full yet, or its best posting could push a
+      // document from outside the top k past the kth score.
+      .filter((s) => t.kth === Number.NEGATIVE_INFINITY || t.next + s.entry.tailMaxImpact > t.kth);
+    const tails = await Promise.all(
+      withTails.map(async (s) => {
+        const bytes = await source.get(paths.tail(handle.v, s.entry.tailFile));
+        return { s, bytes };
+      }),
+    );
+    for (const { s, bytes } of tails) {
+      if (bytes === null) continue;
+      tailReads++;
+      s.tailRead = true;
+      const c = new PostingCursor(new TailFileReader(bytes).list(s.entry.tailOff, s.entry.tailLen));
+      while (c.next()) {
+        if (postings >= budget) {
+          budgetExhausted = true;
+          break;
+        }
+        consume(s, c);
+      }
+    }
+  }
+
+  // ---- top k with title hits ------------------------------------------------------------
+  const final = new TopK(k);
+  const hits = new Map<number, number>();
+  acc.forEach((doc, score, titleHits) => {
+    if (!accept(doc)) return;
+    final.push(doc, score);
+    if (titleHits > 0) hits.set(doc, titleHits);
+  });
+  const { ids, scores } = final.sorted();
+  // Deterministic ties: equal scores ordered by doc id.
+  const order = Array.from(ids, (_, i) => i).sort(
+    (a, b) =>
+      (scores[b] as number) - (scores[a] as number) || (ids[a] as number) - (ids[b] as number),
+  );
+  const outIds = Uint32Array.from(order, (i) => ids[i] as number);
+  return {
+    ids: outIds,
+    scores: Float64Array.from(order, (i) => scores[i] as number),
+    titleHits: Uint8Array.from(outIds, (d) => hits.get(d) ?? 0),
+    df,
+    stats: {
+      postings,
+      segments,
+      packReads: packIds.length,
+      tailReads,
+      earlyStop,
+      budgetExhausted,
+      overflowed: acc.overflowed,
+      partialExclusion,
+    },
+  };
+}

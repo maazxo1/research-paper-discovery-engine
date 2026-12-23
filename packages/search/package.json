@@ -1,0 +1,30 @@
+{
+  "name": "@rpde/search",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Search engines over the static index: lexical score-at-a-time, IVF dense retrieval, fusion (doc 06 §3)",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@rpde/codecs": "workspace:*",
+    "@rpde/index-access": "workspace:*",
+    "@rpde/index-format": "workspace:*",
+    "@rpde/query-parser": "workspace:*",
+    "@rpde/ranking": "workspace:*",
+    "@rpde/tokenizer": "workspace:*"
+  },
+  "devDependencies": {
+    "@rpde/index-builder": "workspace:*",
+    "@types/node": "^26.6.12",
+    "fast-check": "^5.0.1",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

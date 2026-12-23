@@ -6,7 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/build.ts",
-    "./fixture": "./test/fixture.ts"
+    "./fixture": "./test/fixture.ts",
+    "./lexical": "./src/lexical.ts"
   },
   "scripts": {
     "build-index": "tsx src/main.ts",
