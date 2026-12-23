@@ -182,7 +182,12 @@ A **work-unit governor** (postings decoded + vectors scanned + tree nodes visite
 | `deep` | 5,500 | llama-3.2-3b ≈ 4.6k / M in; gpt-oss-20b ≈ 18k / M in, 27k / M out | ~20–30 runs (3B) or ~6–8 (20B) |
 | `reserve` | 400 | — | retries, spikes |
 
-Rates measured in [spike 04](spikes/spike-04-workers-ai.md); every Workers AI response reports its exact `neurons`, which BudgetDO uses to reconcile. Query embeddings are cached so repeated queries cost 0 neurons: first in an isolate LRU (512 entries), then in the D1 table `query_embed_cache` (f16 vectors, 2-day TTL; one row read per lookup, one row written per miss), keyed by a hash of model + query instruction + normalised query (ADR-028; the Cache API does not work on `*.workers.dev`). Each bucket supports reserve → reconcile. Unused `reserve` can be borrowed by `rerank` after 18:00 UTC.
+Rates measured in [spike 04](spikes/spike-04-workers-ai.md); every Workers AI response reports its exact `neurons`, which BudgetDO uses to reconcile. Query embeddings are cached so repeated queries cost 0 neurons: first in an isolate LRU (512 entries), then in the D1 table `query_embed_cache` (f16 vectors, 2-day TTL; one row read per lookup, one row written per miss), keyed by a hash of model + query instruction + normalised query (ADR-028; the Cache API does not work on `*.workers.dev`). Each bucket supports reserve → reconcile. Borrowing fixes the degradation order:
+- when `embed_query` is spent, a query embedding is charged to today's unspent `rerank` (dense retrieval is worth more than a rerank, so the rerank is what goes first);
+- after 18:00 UTC, unused `reserve` can be borrowed by `rerank`;
+- `embed_delta` neither lends nor borrows, so new papers are always embedded.
+
+The rank step issues a rerank token only while at least one rerank's worth (1 neuron) is left, read from a 30 s per-isolate cache of the budget. A synthetic busy day (40,000 searches, 1,500 new papers, 20 Deep runs; `apps/worker/test/budget-sim.test.ts`) ends with every bucket under its cap, rerank refused from 10:58 UTC and query embeddings only from 22:04 UTC, all new papers embedded, 7 tokens issued that the budget then refused (against 3,559 reranks), and the recorded spend equal to the reported neurons.
 
 ## 11. Recommendations, feeds, alerts
 - **Similar papers:** from the graph-block SIM section (static, served to the browser).

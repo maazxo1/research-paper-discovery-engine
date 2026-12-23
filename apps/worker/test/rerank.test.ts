@@ -280,9 +280,26 @@ describe("BudgetDO: nonces, rate limits, borrowing, purge", () => {
     expect((await stub.reserve("rerank", 1, T)).ok).toBe(false);
     const borrowed = await stub.reserve("rerank", 1, evening);
     expect(borrowed).toMatchObject({ ok: true, bucket: "reserve" });
-    // Other buckets never borrow.
+    // A spent embed_query borrows from rerank only (spent here), never from reserve.
     await stub.reserve("embed_query", BUCKETS.embed_query, evening);
     expect((await stub.reserve("embed_query", 1, evening)).ok).toBe(false);
+    expect((await stub.snapshot(evening)).reserve.used).toBe(1);
+  });
+
+  it("lets query embeddings borrow unspent rerank neurons, so rerank degrades first", async () => {
+    const stub = budget(env);
+    const T = Date.UTC(2026, 0, 6, 9);
+    await stub.reserve("embed_query", BUCKETS.embed_query, T);
+    const lent = await stub.reserve("embed_query", 2, T);
+    expect(lent).toMatchObject({ ok: true, bucket: "rerank", used: 2 });
+    await stub.reconcile(lent.bucket, lent.day, 2, 1.5);
+    const snap = await stub.snapshot(T);
+    expect(snap.embed_query.used).toBe(BUCKETS.embed_query);
+    expect(snap.rerank.used).toBe(1.5);
+    // embed_delta neither lends nor borrows.
+    await stub.reserve("embed_delta", BUCKETS.embed_delta, T);
+    expect((await stub.reserve("embed_delta", 1, T)).ok).toBe(false);
+    expect((await stub.snapshot(T)).rerank.used).toBe(1.5);
   });
 
   it("purges expired nonces and counters", async () => {

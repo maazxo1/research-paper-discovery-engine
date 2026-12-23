@@ -23,6 +23,14 @@ export type Bucket = keyof typeof BUCKETS;
 /** From this UTC hour, `rerank` may borrow what is left of `reserve` (doc 06 §10). */
 export const BORROW_AFTER_UTC_HOUR = 18;
 
+/**
+ * Degradation order (doc 06 §10): when `embed_query` is spent, a query embedding may be
+ * charged to today's unspent `rerank` instead. Dense retrieval is worth more than a rerank
+ * (rows B vs G), so under load the rerank is what goes first; `embed_delta` (new papers)
+ * neither lends nor borrows.
+ */
+export const LENDS_TO_EMBED_QUERY: Bucket = "rerank";
+
 export interface Reservation {
   readonly ok: boolean;
   /** UTC day the reservation was charged to (pass it back to reconcile). */
@@ -90,8 +98,9 @@ export class BudgetDO extends DurableObject<Env> {
   }
 
   /**
-   * Charge `amount` neurons to today's bucket if it fits under the cap. After 18:00 UTC a
-   * `rerank` reservation that does not fit may be charged to `reserve` instead.
+   * Charge `amount` neurons to today's bucket if it fits under the cap. If it does not fit,
+   * an `embed_query` reservation may be charged to `rerank`, and after 18:00 UTC a `rerank`
+   * reservation to `reserve`. The returned `bucket` is the one charged.
    */
   reserve(bucket: Bucket, amount: number, nowMs: number = Date.now()): Reservation {
     if (!validReservation(bucket, amount)) throw new RangeError("budget: bad reservation");
@@ -105,11 +114,17 @@ export class BudgetDO extends DurableObject<Env> {
       this.add(day, bucket, amount);
       return { ok: true, day, bucket, used: used + amount, cap: BUCKETS[bucket] };
     }
-    if (bucket === "rerank" && new Date(nowMs).getUTCHours() >= BORROW_AFTER_UTC_HOUR) {
-      const spare = this.used(day, "reserve");
-      if (spare + amount <= BUCKETS.reserve) {
-        this.add(day, "reserve", amount);
-        return { ok: true, day, bucket: "reserve", used: spare + amount, cap: BUCKETS.reserve };
+    const lender =
+      bucket === "embed_query"
+        ? LENDS_TO_EMBED_QUERY
+        : bucket === "rerank" && new Date(nowMs).getUTCHours() >= BORROW_AFTER_UTC_HOUR
+          ? "reserve"
+          : null;
+    if (lender !== null) {
+      const lent = this.used(day, lender);
+      if (lent + amount <= BUCKETS[lender]) {
+        this.add(day, lender, amount);
+        return { ok: true, day, bucket: lender, used: lent + amount, cap: BUCKETS[lender] };
       }
     }
     return { ok: false, day, bucket, used, cap: BUCKETS[bucket] };
@@ -234,7 +249,26 @@ export function budget(env: Env): DurableObjectStub<BudgetDO> {
   return env.BUDGET.get(env.BUDGET.idFromName("global"));
 }
 
-const SHARE_TTL_MS = 30_000;
+export const SHARE_TTL_MS = 30_000;
+
+/**
+ * Below this many neurons a rerank cannot be paid for (a full top-25 request reserves about
+ * 0.8), so the share counts as 0 and no token is issued: a token the budget then refuses
+ * costs the visitor a wasted round trip.
+ */
+export const RERANK_MIN_NEURONS = 1;
+
+/** Share (0..1) of the rerank budget left in `s`, counting borrowable `reserve` after 18:00. */
+export function rerankShare(
+  s: Record<Bucket, { used: number; cap: number }>,
+  nowMs: number,
+): number {
+  let left = Math.max(0, s.rerank.cap - s.rerank.used);
+  if (new Date(nowMs).getUTCHours() >= BORROW_AFTER_UTC_HOUR) {
+    left += Math.max(0, s.reserve.cap - s.reserve.used);
+  }
+  return left < RERANK_MIN_NEURONS ? 0 : Math.min(1, left / s.rerank.cap);
+}
 let shareCache: { at: number; share: number } | null = null;
 
 /**
@@ -246,12 +280,7 @@ export async function rerankShareLeft(env: Env, nowMs: number = Date.now()): Pro
   if (shareCache !== null && nowMs - shareCache.at < SHARE_TTL_MS) return shareCache.share;
   let share = 0;
   try {
-    const s = await budget(env).snapshot(nowMs);
-    let left = Math.max(0, s.rerank.cap - s.rerank.used);
-    if (new Date(nowMs).getUTCHours() >= BORROW_AFTER_UTC_HOUR) {
-      left += Math.max(0, s.reserve.cap - s.reserve.used);
-    }
-    share = Math.min(1, left / s.rerank.cap);
+    share = rerankShare(await budget(env).snapshot(nowMs), nowMs);
   } catch (e) {
     console.warn(
       JSON.stringify({ level: "warn", msg: "budget snapshot failed", error: String(e) }),

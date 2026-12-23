@@ -170,7 +170,9 @@ describe("workersAiEmbedder", () => {
     const calls: string[] = [];
     const stub = budget(env);
     const snap = await stub.snapshot();
-    await stub.reserve("embed_query", BUCKETS.embed_query - snap.embed_query.used);
+    await stub.reserve("embed_query", Math.max(0, BUCKETS.embed_query - snap.embed_query.used));
+    // A spent embed_query borrows from rerank (doc 06 §10): spend that too.
+    await stub.reserve("rerank", Math.max(0, BUCKETS.rerank - snap.rerank.used));
     const r = await workersAiEmbedder(fakeAi(calls, () => null)).embed(
       "a query never seen before",
       createExecutionContext(),
