@@ -11,7 +11,21 @@ OUT = REPO / "out"  # pipeline products handed to the TypeScript index builder (
 RAW_LITSEARCH = DATA / "raw" / "litsearch"
 RAW_OPENALEX = DATA / "raw" / "openalex"
 SAMPLE = OUT / "sample"
+FULL = OUT / "full"
+PROFILES = {"sample": SAMPLE, "full": FULL}
+# Citation counts are as of this year (cites_last_2y, ages, CiteRank).
+AS_OF_YEAR = 2026
 ENV_FILE = REPO / "pipeline" / ".env"
+
+
+def profile_dir(name: str) -> Path:
+    """Output directory of a corpus profile (`sample` or `full`)."""
+    try:
+        return PROFILES[name]
+    except KeyError:
+        raise ValueError(
+            f"unknown corpus profile {name!r}; expected one of {sorted(PROFILES)}"
+        ) from None
 
 
 def openalex_api_key() -> str | None:

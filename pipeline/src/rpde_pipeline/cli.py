@@ -4,6 +4,10 @@ rpde version
 rpde sample corpus [--max-requests N]   LitSearch + OpenAlex → out/sample/corpus.parquet
 rpde sample embed                       the embedder on the local GPU → out/sample/vectors.f16.npy
 rpde sample index                       IVF, recall gate, graph features, export
+rpde full plan                          stratified ~1M cut from OpenAlex counts → out/full/plan.json
+rpde full fetch [--max-requests N]      fetch the selected strata (resumable, daily budget)
+rpde full corpus                        sample + fetched strata, deduplicated → corpus.parquet
+rpde full embed | index                 as for the sample, on the full corpus
 rpde eval litsearch [--skip-embed]      LitSearch ablation rows → docs/results (doc 08 §4)
 rpde eval bakeoff                       embedder bake-off, exact dense (doc 08 §5, ADR-009)
 """
@@ -27,6 +31,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     stages.add_parser("embed", help="embed the corpus on the local GPU (resumable)")
     stages.add_parser("index", help="vectors, features and export for the index builder")
+    full = sub.add_parser("full", help="build the ~1M-paper corpus (Phase 3)")
+    fstages = full.add_subparsers(dest="stage", required=True)
+    fplan = fstages.add_parser("plan", help="stratified cut from OpenAlex group_by counts")
+    fplan.add_argument("--target", type=int, default=1_000_000, help="new papers to select")
+    ffetch = fstages.add_parser("fetch", help="fetch the planned strata (resumable)")
+    ffetch.add_argument(
+        "--max-requests", type=int, default=9_500, help="OpenAlex requests for this run"
+    )
+    fstages.add_parser("corpus", help="merge the sample and fetched strata, deduplicate")
+    fstages.add_parser("embed", help="embed the full corpus on the local GPU (resumable)")
+    fstages.add_parser("index", help="vectors, features and export for the index builder")
     ev = sub.add_parser("eval", help="retrieval evaluation (Phase 2)")
     ev_sets = ev.add_subparsers(dest="set", required=True)
     lit = ev_sets.add_parser("litsearch", help="LitSearch ablation on the sample index")
@@ -70,29 +85,66 @@ def main(argv: list[str] | None = None) -> int:
             print(corpus_mod.build(client))
         finally:
             client.close()
-    elif args.command == "sample" and args.stage == "embed":
-        from rpde_pipeline.config import SAMPLE
+    elif args.command == "full" and args.stage in ("plan", "fetch", "corpus"):
+        return _full(args)
+    elif args.command in ("sample", "full") and args.stage == "embed":
+        from rpde_pipeline.config import profile_dir
         from rpde_pipeline.corpus import read_corpus
         from rpde_pipeline.embed import embed_texts
 
-        papers = read_corpus(SAMPLE / "corpus.parquet")
-        print(embed_texts([p.embed_text for p in papers], SAMPLE))
-    elif args.command == "sample" and args.stage == "index":
-        return _index()
+        out = profile_dir(args.command)
+        papers = read_corpus(out / "corpus.parquet")
+        print(embed_texts([p.embed_text for p in papers], out))
+    elif args.command in ("sample", "full") and args.stage == "index":
+        return _index(args.command)
     return 0
 
 
-def _index() -> int:
+def _full(args: argparse.Namespace) -> int:
+    from rpde_pipeline import corpus as corpus_mod
+    from rpde_pipeline import selection
+    from rpde_pipeline.config import FULL
+    from rpde_pipeline.sources.openalex import OpenAlexClient
+
+    plan_path = FULL / "plan.json"
+    if args.stage == "corpus":
+        print(corpus_mod.build_full(FULL))
+        return 0
+    client = OpenAlexClient(max_requests=getattr(args, "max_requests", 200))
+    try:
+        if args.stage == "plan":
+            plan = selection.plan_quotas(selection.fetch_strata(client), args.target)
+            selection.write_plan(plan, plan_path)
+            for era in selection.ERAS:
+                quota = sum(q for e, _s, q in plan if e == era)
+                pool = sum(s.pool for e, s, _q in plan if e == era)
+                print(f"{era.name}: {quota:,} of {pool:,} candidates")
+            print(f"{len(plan)} strata -> {plan_path}")
+            return 0
+        result = selection.fetch_selected(
+            client, selection.read_plan(plan_path), FULL / "parts", corpus_mod.write_corpus
+        )
+        print(
+            f"strata done {result.done}, pending {result.pending}; {result.papers:,} papers this"
+            f" run; {client.requests_made} requests ({client.cache_hits} cached)"
+        )
+        return 2 if result.budget_exhausted else 0
+    finally:
+        client.close()
+
+
+def _index(profile: str) -> int:
     import numpy as np
 
     from rpde_pipeline import export, features, vectors
-    from rpde_pipeline.config import SAMPLE
-    from rpde_pipeline.corpus import AS_OF_YEAR, read_corpus
+    from rpde_pipeline.config import AS_OF_YEAR, profile_dir
+    from rpde_pipeline.corpus import read_corpus
     from rpde_pipeline.embed import EMBEDDER, check_tag, matrix_tag
 
     log = logging.getLogger("rpde.index")
-    papers = read_corpus(SAMPLE / "corpus.parquet")
-    vectors_path = SAMPLE / "vectors.f16.npy"
+    out = profile_dir(profile)
+    papers = read_corpus(out / "corpus.parquet")
+    vectors_path = out / "vectors.f16.npy"
     # The manifest will name EMBEDDER as the model of these vectors: prove it.
     check_tag(vectors_path, matrix_tag(EMBEDDER.hf_name, EMBEDDER.dim, None))
     x = np.load(vectors_path).astype(np.float32)
@@ -107,7 +159,7 @@ def _index() -> int:
         ann.at_10_in_100,
         ann.at_100_in_100,
     )
-    meta = export.export(papers, feats, features.citation_edges(papers), ivf, ann, SAMPLE, EMBEDDER)
+    meta = export.export(papers, feats, features.citation_edges(papers), ivf, ann, out, EMBEDDER)
     if ann.at_10_in_100 < vectors.MIN_ANN_10_AT_100:
         log.error(
             "ANN gate failed: 10@100 %.4f < %.2f (doc 04 §8)",
