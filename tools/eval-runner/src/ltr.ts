@@ -16,7 +16,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { HotSet, openIndex } from "@rpde/index-access";
+import { type AssetSource, HotSet, type IndexHandle, openIndex } from "@rpde/index-access";
 import { FEATURE_SHIFT, FeatureChunk, paths } from "@rpde/index-format";
 import { plan as makePlan, type Plan } from "@rpde/query-parser";
 import { FEATURES, featureMatrix, N_FEATURES, type StaticLookup, wireLists } from "@rpde/ranking";
@@ -27,6 +27,21 @@ import { quickSearch } from "./quick.js";
 const REPO = resolve(import.meta.dirname, "../../..");
 /** The as-of year of the corpus export (pipeline `config.AS_OF_YEAR`). */
 export const DEFAULT_AS_OF = 2026;
+
+/** Every feature chunk of the index, as a lookup (the fully warm case). */
+export async function loadStatic(handle: IndexHandle, source: AssetSource): Promise<StaticLookup> {
+  const chunks: FeatureChunk[] = [];
+  for (let c = 0; c < handle.manifest.features.n_chunks; c++) {
+    const bytes = await source.get(paths.feature(handle.v, c));
+    if (bytes === null) throw new Error(`missing feature chunk ${c}`);
+    chunks.push(new FeatureChunk(bytes));
+  }
+  const mask = (1 << FEATURE_SHIFT) - 1;
+  return (doc) => {
+    const src = chunks[doc >>> FEATURE_SHIFT];
+    return src === undefined ? null : { src, i: doc & mask };
+  };
+}
 
 export interface LtrQueryIn {
   /** Dense int32 id (written by `rpde … ltr data`); the source id is `key`. */
@@ -82,17 +97,7 @@ async function dump(dir: string, site: string, split: string, asOf: number): Pro
     );
   }
   // All chunks, so every training row has its static features.
-  const chunks: FeatureChunk[] = [];
-  for (let c = 0; c < handle.manifest.features.n_chunks; c++) {
-    const bytes = await source.get(paths.feature(handle.v, c));
-    if (bytes === null) throw new Error(`missing feature chunk ${c}`);
-    chunks.push(new FeatureChunk(bytes));
-  }
-  const mask = (1 << FEATURE_SHIFT) - 1;
-  const lookup: StaticLookup = (doc) => {
-    const src = chunks[doc >>> FEATURE_SHIFT];
-    return src === undefined ? null : { src, i: doc & mask };
-  };
+  const lookup = await loadStatic(handle, source);
   const nDocs = handle.manifest.corpus.n_docs;
 
   const blocks: Float64Array[] = [];
