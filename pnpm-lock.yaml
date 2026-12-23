@@ -20,6 +20,9 @@ importers:
 
   apps/worker:
     dependencies:
+      '@rpde/index-access':
+        specifier: workspace:*
+        version: link:../../packages/index-access
       hono:
         specifier: ^5.0.4
         version: 5.0.4
@@ -30,6 +33,15 @@ importers:
       '@cloudflare/vitest-plugin':
         specifier: ^1.13.1
         version: 1.13.1(@types/node@26.6.12)(vitest@5.1.2(@types/node@26.6.12)(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2)(tsx@4.23.16)))
+      '@rpde/index-builder':
+        specifier: workspace:*
+        version: link:../../tools/index-builder
+      '@rpde/index-format':
+        specifier: workspace:*
+        version: link:../../packages/index-format
+      tsx:
+        specifier: ^4.23.16
+        version: 4.23.16
       typescript:
         specifier: ^7.1.2
         version: 7.1.2
@@ -46,6 +58,31 @@ importers:
         specifier: ^0.8.4
         version: 0.8.4
     devDependencies:
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
+      fast-check:
+        specifier: ^5.0.1
+        version: 5.0.1
+      typescript:
+        specifier: ^7.1.2
+        version: 7.1.2
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@types/node@26.6.12)(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2)(tsx@4.23.16))
+
+  packages/index-access:
+    dependencies:
+      '@rpde/index-format':
+        specifier: workspace:*
+        version: link:../index-format
+      '@rpde/tokenizer':
+        specifier: workspace:*
+        version: link:../tokenizer
+    devDependencies:
+      '@rpde/index-builder':
+        specifier: workspace:*
+        version: link:../../tools/index-builder
       '@types/node':
         specifier: ^26.6.12
         version: 26.6.12

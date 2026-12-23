@@ -1,0 +1,32 @@
+export {
+  FIRST_REQUEST_CHUNKS,
+  HotSet,
+  LATER_REQUEST_CHUNKS,
+  type PrepareResult,
+} from "./hotset.js";
+export {
+  type IndexHandle,
+  IndexUnavailableError,
+  openIndex,
+  type UnavailableReason,
+} from "./open.js";
+export {
+  type NeighbourList,
+  type PaperOptions,
+  PaperReader,
+  type PaperSummary,
+  type PaperView,
+  pickByBlock,
+  summarize,
+} from "./paper.js";
+export {
+  AssetReadError,
+  type AssetSource,
+  BudgetedSource,
+  type FetchLike,
+  fetchSource,
+  memorySource,
+  ReadBudgetError,
+  type ReadLimits,
+  SEARCH_READ_LIMITS,
+} from "./source.js";

@@ -4,6 +4,10 @@
   "private": true,
   "description": "Builds the format v2 static index from the pipeline's out/ directory (doc 04, doc 05 §6)",
   "type": "module",
+  "exports": {
+    ".": "./src/build.ts",
+    "./fixture": "./test/fixture.ts"
+  },
   "scripts": {
     "build-index": "tsx src/main.ts",
     "typecheck": "tsc --noEmit",

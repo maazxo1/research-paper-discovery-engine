@@ -9,7 +9,9 @@ coverage/
 .env.*
 
 # Index build outputs (large; published as HF artifacts, never committed)
-apps/worker/public/idx/
+# Worker static assets: web app build output + index (built, never committed)
+apps/worker/public/*
+!apps/worker/public/.assetsignore
 out/
 data/
 

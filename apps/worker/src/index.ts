@@ -1,5 +1,7 @@
 import { Hono } from "hono";
 import { ProblemError, problemResponse } from "./http/problem.js";
+import { tryGetIndex } from "./index-state.js";
+import { getPaper } from "./routes/papers.js";
 
 type AppEnv = { Bindings: Env; Variables: { requestId: string } };
 
@@ -16,17 +18,22 @@ app.use("*", async (c, next) => {
 
 app.get("/v1/health", async (c) => {
   const t0 = Date.now();
-  const row = await c.env.DB.prepare("SELECT count(*) AS n FROM delta_papers").first<{
-    n: number;
-  }>();
+  const [row, idx] = await Promise.all([
+    c.env.DB.prepare("SELECT count(*) AS n FROM delta_papers").first<{ n: number }>(),
+    tryGetIndex(c.env),
+  ]);
   c.header("server-timing", `d1;dur=${Date.now() - t0}`);
+  if (idx !== null) c.header("x-index-version", String(idx.handle.v));
   return c.json({
     status: "ok",
     environment: c.env.ENVIRONMENT,
-    index_version: null, // no index deployed yet (Phase 1)
+    index_version: idx?.handle.v ?? null,
+    index_docs: idx?.handle.manifest.corpus.n_docs ?? null,
     delta_count: row?.n ?? 0,
   });
 });
+
+app.get("/v1/papers/*", getPaper);
 
 app.notFound((c) =>
   problemResponse("not-found", { instance: c.req.path, requestId: c.get("requestId") }),

@@ -1,0 +1,26 @@
+{
+  "name": "@rpde/index-access",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Reads the static index (format v2) from any asset source: read budgets, manifest checks, staged hot set, paper lookups. Shared by the Worker and the browser.",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@rpde/index-format": "workspace:*",
+    "@rpde/tokenizer": "workspace:*"
+  },
+  "devDependencies": {
+    "@rpde/index-builder": "workspace:*",
+    "@types/node": "^26.6.12",
+    "fast-check": "^5.0.1",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

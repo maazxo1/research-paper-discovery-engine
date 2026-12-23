@@ -11,7 +11,13 @@ describe("HTTP basics", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("x-request-id")).toMatch(/^[\w-]{8,64}$/);
     expect(res.headers.get("server-timing")).toMatch(/^d1;dur=\d+/);
-    expect(await res.json()).toMatchObject({ status: "ok", index_version: null, delta_count: 0 });
+    expect(res.headers.get("x-index-version")).toBe("1");
+    expect(await res.json()).toMatchObject({
+      status: "ok",
+      index_version: 1,
+      index_docs: 600,
+      delta_count: 0,
+    });
   });
 
   it("propagates a well-formed incoming request id and rejects malformed ones", async () => {

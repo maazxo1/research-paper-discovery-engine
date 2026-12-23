@@ -1,0 +1,48 @@
+/**
+ * Writes the 600-paper fixture index (tools/index-builder/test/fixture.ts) to a directory,
+ * laid out exactly as the deployed static assets. vitest.config.ts runs this in Node before
+ * the workerd tests start, and serves the directory as the ASSETS binding.
+ */
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { buildIndex } from "@rpde/index-builder";
+import { fixtureCorpus } from "@rpde/index-builder/fixture";
+import { paperKey, paths } from "@rpde/index-format";
+
+const [out, expectFile] = process.argv.slice(2);
+if (!out || !expectFile) throw new Error("usage: build-fixture-index <out-dir> <expect.json>");
+const corpus = fixtureCorpus();
+const { files, manifest } = buildIndex(corpus, {
+  indexVersion: 1,
+  builtAt: "2026-12-23T00:00:00Z",
+  gitSha: "test",
+  snapshot: "fixture",
+  skipRecallGate: true,
+});
+for (const f of [
+  ...files,
+  { path: paths.manifest, bytes: Buffer.from(JSON.stringify(manifest)) },
+]) {
+  const p = join(out, f.path);
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p, f.bytes);
+}
+
+// What the workerd tests check against (they cannot load the fixture module: it reads files).
+const pick = (d: (typeof corpus.docs)[number]) => ({
+  key: paperKey(d),
+  doi: d.doi,
+  title: d.title,
+  abstract: d.abstract,
+  nAuthors: d.authors.length,
+  year: d.year,
+});
+const withDoi = corpus.docs.find((d) => d.doi !== "");
+if (withDoi === undefined) throw new Error("fixture has no DOI");
+writeFileSync(
+  expectFile,
+  JSON.stringify({
+    paper42: pick(corpus.docs[42] as (typeof corpus.docs)[number]),
+    withDoi: pick(withDoi),
+  }),
+);
