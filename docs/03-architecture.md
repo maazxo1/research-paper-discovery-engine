@@ -143,7 +143,7 @@ sequenceDiagram
   opt wave B, only if a tail can change the top 300
     W->>A: ≤ 2 long-list tails
   end
-  W->>W: RRF → top 150 → feature store → GBDT LTR → cluster diversify → top 20
+  W->>W: RRF → top 150 → feature store → GBDT LTR → top 20
   W-->>B: JSON (doc ids, scores, rerank_token?, server-timing)
   B->>A: card blocks for the visible results (free, HTTP-cached)
   opt rerank_token present

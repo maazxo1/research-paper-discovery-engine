@@ -294,8 +294,20 @@ export function plan(input: string | Query): Plan {
   };
 }
 
+/**
+ * Which terms fill the MAX_LEX_TERMS slots (each may cost a pack read). Explicit clauses
+ * first (fielded, then title), then every plain word, longest first (a cheap proxy for
+ * IDF: the parser cannot see document frequencies), then bigrams in the slots left.
+ *
+ * Words before bigrams: the bag of words is the BM25 query itself; a bigram only adds a
+ * phrase boost to documents that already match both of its words (doc 04 §7.1). Dropping
+ * a word loses recall, dropping a bigram loses a little precision. The earlier order
+ * (bigrams first) let long questions spend half their slots on bigrams and cost
+ * 0.15 R@20 on LitSearch (ADR-029).
+ */
 function score(t: LexTerm): number {
-  if (t.term.startsWith("a:") || t.term.startsWith("v:")) return 300;
-  if (t.term.includes(" ")) return 200 + (t.titleOnly ? 50 : 0);
-  return (t.titleOnly ? 150 : 100) + Math.min(t.term.length, 40);
+  if (t.term.startsWith("a:") || t.term.startsWith("v:")) return 400;
+  const len = Math.min(t.term.length, 40);
+  if (t.term.includes(" ")) return t.titleOnly ? 250 + len : len;
+  return (t.titleOnly ? 300 : 100) + len;
 }

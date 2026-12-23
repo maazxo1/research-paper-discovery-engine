@@ -11,7 +11,7 @@ flowchart LR
   P --> X[Delta: D1 FTS5 + packed vectors\ntop 50 + 50]
   N & L & D & X --> F[Weighted RRF → 150]
   F --> R[GBDT LTR on feature store → 30]
-  R --> M[Cluster diversify → 20]
+  R --> M[Top 20]
   M --> OUT[Response: ids + scores\n+ rerank_token if QPP says rerank helps]
   OUT -. browser renders cards, then .-> RR[POST /v1/search/rerank\nseparate invocation]
   RR --> CE[Cross-encoder on card text → blend → reorder]
@@ -115,7 +115,7 @@ LightGBM `lambdarank`, **120 trees, max depth 6, 31 leaves**. These sizes are ch
 The model is flattened into typed arrays (`Int16Array feature`, `Float32Array threshold`, `Int32Array left/right`, `Float32Array leaf`), stored in `model/ltr.bin` and loaded once per isolate. Cost: 150 docs × 120 trees × ~6 levels ≈ 108k node visits, about 0.5 ms. A parity test against Python LightGBM requires |Δ| < 1e-6.
 
 ## 6. Rerank call, blend, diversification
-- **Diversification (step 1):** cluster-based. A document's IVF cluster is implied by its id range, so repeated clusters in the top 20 are penalised (λ = 0.85) and duplicates collapsed. No vectors are needed.
+- **Diversification: not applied (ADR-029).** The cluster-based version (a document's IVF cluster is implied by its id range; repeated clusters in the top 20 penalised with λ = 0.85) cost 0.039 R@20 and 0.016 nDCG@10 on LitSearch, both significant after Holm correction ([results](results/litsearch-sample.md)). `diversify()` stays in `@rpde/search`, tested, for a future novelty-aware evaluation.
 - **Rerank (step 2):** `POST /v1/search/rerank {rerank_token}`. The token is an HMAC (Worker secret) over the query, the top-25 doc ids, `index_version` and a 2-minute expiry, so a client cannot submit its own texts. The Worker reads the card blocks of those 25 papers (≤ 25 reads, fewer with cluster-major ids), then runs `@cf/baai/bge-reranker-base` on **title + ~300-char snippet**.
 - **Cost:** ~3k tokens per call ≈ **0.9 neurons** (estimated from the rates measured in [spike 04](spikes/spike-04-workers-ai.md); 1,200-char inputs cost 2.8). Shorter inputs may lose some quality; ablation row in [08](08-evaluation-plan.md).
 - **Latency:** measured p50 334 ms, max 704 ms for 1,200-char inputs. Because the first results are already on screen, the call gets a **600 ms timeout**; on timeout the page keeps the LTR order.

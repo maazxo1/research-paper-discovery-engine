@@ -53,8 +53,8 @@ ROWS: dict[str, str] = {
     "A3": "A2 + score-at-a-time early termination, 8 KB heads + ≤ 2 tails (production lexical)",
     "B": "Dense exact (bge-m3, float cosine over every paper)",
     "B1": "Dense IVF, 8–12 probes + 1-bit asymmetric scoring (production dense, ADR-027)",
-    "C0": "RRF(A3, B1), weights by query class, no diversification",
-    "C": "C0 + cluster diversification of the first 20 (production quick mode)",
+    "C0": "RRF(A3, B1), weights by query class (production quick mode, ADR-029)",
+    "C": "C0 + cluster diversification of the first 20 (removed by ADR-029)",
 }
 TOKENIZER_ROWS: dict[str, str] = {
     "T0": "Porter2 (Snowball) + bigrams (production analyzer)",
@@ -266,6 +266,35 @@ def _fmt_row(r: RowResult) -> str:
     return f"| {r.name} | {r.label} | " + " | ".join(cells) + f" | {lo:.3f}–{hi:.3f} |"
 
 
+BASELINE = RESULTS / "litsearch-sample-baseline.json"
+
+
+def _baseline_section(rows: dict[str, RowResult]) -> list[str]:
+    """The first, fully held-out run (commit 727b111), beside the current one (ADR-029)."""
+    if not BASELINE.exists():
+        return []
+    base = json.loads(BASELINE.read_text("utf8"))
+    out = [
+        "### Held-out baseline (before ADR-029)",
+        "",
+        f"The first run (commit `{base['git_sha']}`) was fully held out. ADR-029 then changed "
+        "the parser's term selection and removed diversification because of it, so the rows "
+        "above are no longer strictly held out. Both are shown.",
+        "",
+        "| Row | R@20 held out | R@20 now | nDCG@10 held out | nDCG@10 now |",
+        "|---|---|---|---|---|",
+    ]
+    for name in ROWS:
+        if name in rows and name in base["rows"]:
+            b = base["rows"][name]["means"]
+            n = rows[name].means
+            out.append(
+                f"| {name} | {b['R@20']:.3f} | {n['R@20']:.3f} | "
+                f"{b['nDCG@10']:.3f} | {n['nDCG@10']:.3f} |"
+            )
+    return [*out, ""]
+
+
 def _stars(p: float) -> str:
     return "**" if p < 0.01 else "*" if p < 0.05 else ""
 
@@ -306,6 +335,7 @@ def write_report(
         "rejected before export, at gold R@20 0.399 against 0.475 for B1 at 8 probes "
         "(doc 04 §8.1).",
         "",
+        *_baseline_section(rows),
         "## Tokenizer ablation",
         "",
         "Exact float BM25F, every distinct query term (no 12-term cap), title and abstract "
@@ -349,7 +379,8 @@ def write_report(
         f"Per search: index reads p50 {prod['reads']['p50']}, p99 {prod['reads']['p99']}, "
         f"max {prod['reads']['max']} (budget 22); bytes p99 "
         f"{prod['bytes']['p99'] / 1024:.0f} KB, max {prod['bytes']['max'] / 1024:.0f} KB "
-        f"(budget 1,638 KB). Searches stopped by the read budget: {prod['partial']}. "
+        "(a soft budget of 1,638 KB: reads already in flight complete, so a search can end "
+        f"about one file over it). Searches stopped by the read budget: {prod['partial']}. "
         f"Lexical early terminations: {prod['lexical_early_stops']} of {n_q}. "
         f"Wall time p50 {prod['ms_node']['total']['p50']:.1f} ms, p99 "
         f"{prod['ms_node']['total']['p99']:.1f} ms on this PC (reads from disk included); "
@@ -357,7 +388,7 @@ def write_report(
         "",
     ]
     md = out_dir / "litsearch-sample.md"
-    md.write_text("\n".join(lines), "utf8")
+    md.write_text("\n".join(lines), "utf8", newline="\n")
     data = {
         "generated": datetime.now(UTC).isoformat(timespec="seconds"),
         "git_sha": _git_sha(),
@@ -367,7 +398,9 @@ def write_report(
         "litsearch_convention": {"columns": [c for c, *_ in PAPER_SLICES], **(slices or {})},
         "runs": runs_meta,
     }
-    (out_dir / "litsearch-sample.json").write_text(json.dumps(data, indent=1) + "\n", "utf8")
+    (out_dir / "litsearch-sample.json").write_text(
+        json.dumps(data, indent=1) + "\n", "utf8", newline="\n"
+    )
     return md
 
 
@@ -396,5 +429,5 @@ def litsearch(skip_embed: bool = False, skip_runner: bool = False) -> Path:
     rows = evaluate(runs, labels, qrels, qids)
     comparisons = compare(rows, COMPARISONS)
     runs_meta = json.loads((EVAL / "runs.json").read_text("utf8"))
-    slices = paper_slices(runs, qrels, queries, ["A3", "B", "B1", "C"])
+    slices = paper_slices(runs, qrels, queries, ["A3", "B", "B1", "C0"])
     return write_report(rows, comparisons, queries, runs_meta, slices)

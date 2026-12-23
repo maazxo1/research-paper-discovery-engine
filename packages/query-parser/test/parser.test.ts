@@ -129,6 +129,25 @@ describe("plan", () => {
     expect(p.weights).toEqual({ lexical: 1, dense: 0.6 });
   });
 
+  it("fills the term slots with every word before any bigram", () => {
+    // 13 distinct content words: 12 slots, all words, the shortest word dropped, no bigrams.
+    const q =
+      "are there methods compressing pretrained transformers using distillation pruning quantization sparsity adapters lowrank factorization efficiently";
+    const p = plan(q);
+    const terms = p.lexTerms.map((t) => t.term);
+    expect(terms).toHaveLength(MAX_LEX_TERMS);
+    expect(terms.some((t) => t.includes(" "))).toBe(false);
+    expect(p.warnings).toContain(`only ${MAX_LEX_TERMS} search terms are used`);
+    // A short query keeps all its words and adds bigrams after them.
+    const short = plan("graph neural networks").lexTerms.map((t) => t.term);
+    expect(short.slice(0, 3).every((t) => !t.includes(" "))).toBe(true);
+    expect(short.slice(3).every((t) => t.includes(" "))).toBe(true);
+    // Explicit clauses still come first.
+    expect(plan("author:lecun title:convolution deep learning networks").lexTerms[0]?.term).toBe(
+      "a:lecun",
+    );
+  });
+
   it("natural-language questions weight dense retrieval higher", () => {
     for (const q of [
       "how do transformers handle long context",

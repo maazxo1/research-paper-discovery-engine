@@ -42,6 +42,7 @@
 | 026 | Analyzer: Lucene-style English + own Snowball English port | Accepted |
 | 027 | IVF layout: full-dimension probing, sign codes only, 10@100 gate | Accepted (amends 025) |
 | 028 | No Cache API on workers.dev: query embeddings cached in isolate memory and D1 | Accepted |
+| 029 | Query terms: words before bigrams; no cluster diversification | Accepted |
 
 ---
 
@@ -195,6 +196,13 @@
 - **Decision:** query embeddings are cached in two tiers: an isolate LRU (512 entries) and a D1 table `query_embed_cache` (f16 vectors, 2 KB, 2-day TTL, pruned on every ~50th write). Delta results are not cached; the ADR-022 match guard and a new empty-delta skip (`delta_stats`, one row, cached per isolate) keep D1 reads in budget.
 - **Alternatives:** Workers KV (free plan allows 1,000 writes/day, far below the query rate); isolate memory only (lost on every isolate eviction, which we do not control); buying a domain (not $0).
 - **Consequences:** a cache lookup costs 1 D1 row read and a miss 1 row write. At the `embed_query` cap (~22k model calls/day) that is ≤ 22k writes and ≤ ~88 MB stored, within D1 Free (100k writes/day shared with ingest; 500 MB per database). If a custom domain is ever added, the Cache API can sit in front of D1 with no other change.
+
+## ADR-029: Query terms: words before bigrams; no cluster diversification
+- **Status:** Accepted · 2026-12-23
+- **Context:** The first LitSearch run (step 2.6, commit 727b111, [results](results/litsearch-sample.md)) found two served-path choices that cost quality. (1) The parser ranked every bigram above every plain word for the 12 lexical term slots, so long natural-language questions spent about half their slots on bigrams: production lexical reached R@20 0.444 while the same BM25F over all query terms reached 0.592, and bigrams themselves added nothing (T0 vs T1 not significant). (2) Cluster diversification of the first 20 lowered R@20 by 0.039 and nDCG@10 by 0.016 (p_Holm 0.042 and 0.002).
+- **Decision:** (1) term slots go to explicit clauses (fielded, then `title:`), then every plain word (longest first, a proxy for IDF), then bigrams in the slots left. This restores the design intent, "most informative first": the bag of words is the BM25 query, and a bigram is only a phrase boost on documents that already match both words (doc 04 §7.1). (2) Diversification is removed from the served path; `diversify()` stays in `@rpde/search`.
+- **Alternatives:** raising the 12-term cap (each term can cost a pack read, and the reads are shared with the dense probes: every LitSearch search already used all 22); keeping a lighter diversification (λ closer to 1): no metric we have rewards novelty, so there is no evidence for any λ.
+- **Consequences:** LitSearch informed this change, so the numbers after it are not strictly held out. The report keeps the held-out baseline beside them, and the decisions will be re-checked on the CitCtx dev set (Phase 3). How the 20 wave-A reads are split between lexical packs and dense probes is open for the same reason: it needs a dev set, not the test set. So are the RRF weights by query class: after this change production lexical (R@20 0.549) is stronger than production dense (0.481), yet natural-language questions weight dense 2:1, and RRF no longer beats lexical alone on R@20 (−0.016, not significant).
 
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).

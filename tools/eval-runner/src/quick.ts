@@ -31,9 +31,9 @@ export const WAVE_A_READS = 20;
 export interface QuickRun {
   readonly lex: LexicalResult | null;
   readonly dense: DenseResult | null;
-  /** RRF + diversification, as served (row C). */
+  /** RRF + cluster diversification (row C; removed from the served path by ADR-029). */
   readonly fused: readonly PoolEntry[];
-  /** RRF only (row C without diversification). */
+  /** RRF only, as served (row C0). */
   readonly fusedNoDiv: readonly PoolEntry[];
   readonly reads: number;
   readonly bytes: number;

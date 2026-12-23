@@ -4,7 +4,7 @@
  *   parse     params + query plan (pure, ~0.1 ms)
  *   wave A    lexical packs ∥ query embedding → dense clusters ∥ navigational id lookups
  *   delta     D1 FTS for new papers, after lexical (its match guard needs base df)
- *   shape     load the candidates' feature chunks, post-filter, RRF, diversify, sort, facets
+ *   shape     load the candidates' feature chunks, post-filter, RRF, sort, facets
  *
  * Every engine failure degrades instead of failing the search: the response lists what is
  * missing in `degraded` (doc 07 §2). Reads go through one per-request budget (doc 04 §2.1).
@@ -22,7 +22,6 @@ import type { RankedList } from "@rpde/ranking";
 import {
   DELTA_ID_BASE,
   type DenseResult,
-  diversify,
   facets,
   fuse,
   type LexicalResult,
@@ -195,10 +194,9 @@ export function searchRoute(deps: SearchDeps) {
     }
     if (p.mode === "standard" && handle.manifest.ltr === undefined) degraded.add("ltr");
 
+    // No cluster diversification: it cost recall and nDCG on LitSearch (ADR-029).
     let pool = fuse(lists, pins.filter(keep));
-    if (p.sort === "relevance")
-      pool = diversify(pool, hot.ready ? hot.centroids.firstDoc : new Uint32Array(1));
-    else pool = sortPool(pool, p.sort, hot);
+    if (p.sort !== "relevance") pool = sortPool(pool, p.sort, hot);
 
     const start = (p.page - 1) * p.size;
     const page = pool.slice(start, start + p.size);
