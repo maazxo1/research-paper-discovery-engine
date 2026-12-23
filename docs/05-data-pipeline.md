@@ -41,8 +41,20 @@ flowchart TB
 | **arXiv metadata (OAI-PMH bulk harvest)** | Bootstrap abstracts for arXiv papers | Free, no account; resumable harvest (~1 day at the polite rate) | CC0 metadata |
 | **Crossref Retraction Watch** | Retraction flags | Daily CSV (GitLab) / REST | Open, attribution requested |
 | **Semantic Scholar datasets** (optional) | Citation contexts and intents | Free API key | Attribution, licence check per dataset |
+| **LitSearch** (`princeton-nlp/LitSearch` on Hugging Face) | Evaluation queries with gold papers, and their corpus (~64k ML/NLP papers, title + abstract) for the Phase 1–2 sample | Free download, no account | Corpus derived from S2ORC: **ODC-By 1.0**, attribution required (shown in the site footer and on `/about/data`); queries from the LitSearch release (cite Ajith et al., 2024) |
 
 ## 2. Corpus selection (bootstrap)
+
+### 2.0 Phase 1–2 sample (built)
+Before the 1M build, Phases 1–2 run on a ~100k sample that contains every LitSearch gold paper, so search quality can be measured (08 §5). `uv run rpde sample corpus` builds it:
+1. LitSearch corpus (64,183 papers) with its S2ORC external ids (DOI, MAG, arXiv).
+2. Each LitSearch paper is matched to OpenAlex by MAG id, then DOI (`ids.mag` / `doi` filters, 100 ids per request), adding OpenAlex ids, venue, dates, citation counts and references.
+3. 40,000 more CS papers from the step B filter: the 20k most cited plus two seeded random samples of 10k.
+4. Deduplication (§4).
+
+Measured on 2026-12-23: **52,924 of 64,183 LitSearch papers (82.5%) matched** in OpenAlex; after merging 3,082 duplicates the sample has **98,821 papers**; it took **798 API requests** (8% of the free daily allowance) and ~27 min. Unmatched LitSearch papers keep their S2 corpus id as their public key (`s2:…`, 04 §10). Step A below is not needed for the sample and runs with the 1M build in Phase 3.
+
+### 2.1 Full corpus (Phase 3)
 Target: **~1M CS papers**. Measured in [spike 06](spikes/spike-06-openalex.md): the works snapshot is **744 GB** (1,898 Parquet files, ~465M works). Abstracts (216 GB), authorships (111 GB) and references (35 GB) dominate, and the selected papers are spread over every file, so reading heavy columns from S3 would download most of ~390 GB. Selection therefore runs in two steps (ADR-024).
 
 **Step A: select on light columns (S3 Parquet, ~11 GB, ~15 min).** Only small columns are read, via Parquet column pruning (measured 572k rows/s).
@@ -161,7 +173,7 @@ jobs:
   1. arXiv abstracts (CC0) are displayed and indexed.
   2. For non-arXiv papers, the abstract is **indexed** (used to build the search index) and **displayed with a link to the source**. The **HF dataset holding reconstructed abstracts is private**, and the public dataset contains IDs, metadata and vectors only.
   3. A config flag `PUBLIC_ABSTRACTS=arxiv_only` can remove non-arXiv abstracts from the doc store if required.
-- **Attribution page** (`/about/data`): OpenAlex (CC0, citation), arXiv, Crossref/Retraction Watch (citation requested), Semantic Scholar (if used).
+- **Attribution page** (`/about/data`): OpenAlex (CC0, citation), arXiv, Crossref/Retraction Watch (citation requested), Semantic Scholar (if used), and LitSearch/S2ORC (ODC-By 1.0: attribution required; the site footer carries it on every page).
 - **Lineage:** every built index records the HF revisions of its inputs and the git SHA in `manifest.json`.
 - **PII:** none in the corpus beyond public author names. User data lives only in D1 (§13 of [04](04-storage-and-index-format.md)).
 
