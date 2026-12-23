@@ -1,6 +1,9 @@
 /**
- * One search = one Worker call for ranked ids, then card blocks read from the static index
- * in parallel (each 512-doc block once). The result is what the page renders.
+ * One search = ranked ids from the search API (retrieval in the browser, ranking in the
+ * Worker; ADR-031), then card blocks read from the static index (each 512-doc block once).
+ * The result is what the page renders, and it is rendered progressively: an early
+ * keyword-only answer as soon as it arrives, then rows as their card blocks arrive (the block
+ * of the top result is read first), then the complete page.
  */
 import { type PaperSummary, summarize } from "@rpde/index-access";
 import type { Card } from "@rpde/index-format";
@@ -13,6 +16,7 @@ import {
   type SearchState,
   toApiQuery,
 } from "./search-api.js";
+import { yieldToMain } from "./yield.js";
 
 export interface Hit {
   readonly doc: number;
@@ -22,8 +26,10 @@ export interface Hit {
   readonly key: string | null;
   /** Source page, for new papers that have no page here yet. */
   readonly url: string | null;
-  /** Null when the card block could not be read. */
+  /** Null while the card is loading (`loading`) or when its block could not be read. */
   readonly paper: Omit<PaperSummary, "key"> | null;
+  /** The card block is still being read: the row is a placeholder. */
+  readonly loading: boolean;
   readonly snippet: string;
   readonly explain?: Explain;
 }
@@ -34,6 +40,8 @@ export interface SearchResult {
   readonly terms: ReadonlySet<string>;
   /** Some cards could not be read (their rows show a short notice). */
   readonly missingCards: boolean;
+  /** Some cards are still loading. */
+  readonly loading: boolean;
 }
 
 export async function runSearch(
@@ -41,30 +49,87 @@ export async function runSearch(
   getClient: () => Promise<IndexClient>,
   state: SearchState,
   signal?: AbortSignal,
+  onPartial?: (r: SearchResult) => void,
 ): Promise<SearchResult> {
-  // Open the index while the Worker ranks: both are needed, neither waits for the other.
-  const [response, client] = await Promise.all([api(toApiQuery(state), signal), getClient()]);
+  // A search starts from a submit or a navigation; let the browser render the page change
+  // first, so query parsing and the first index reads do not lengthen that event's task.
+  await yieldToMain();
+  if (signal?.aborted) throw signal.reason ?? new DOMException("aborted", "AbortError");
+  // Once the full answer is in, nothing from the early keyword-only answer may replace it.
+  let final = false;
+  const show = (r: SearchResult) => {
+    if (!signal?.aborted) onPartial?.(r);
+  };
+  const early =
+    onPartial === undefined
+      ? undefined
+      : (response: SearchResponse) => {
+          void getClient()
+            .then((client) =>
+              toResult(response, client, (r) => {
+                if (!final) show(r);
+              }),
+            )
+            .then((r) => {
+              if (!final) show(r);
+            })
+            .catch(() => {}); // the full answer reports failures
+        };
+  // Open the index while the search runs: both are needed, neither waits for the other.
+  const [response, client] = await Promise.all([
+    api(toApiQuery(state), signal, early),
+    getClient(),
+  ]);
+  final = true;
+  return toResult(response, client, onPartial === undefined ? undefined : show);
+}
+
+/**
+ * Reads the cards of a response's base-index results and builds the page's rows. With
+ * `onProgress`, rows are reported as they become displayable: first all placeholders, then
+ * after each card block.
+ */
+async function toResult(
+  response: SearchResponse,
+  client: IndexClient,
+  onProgress?: (r: SearchResult) => void,
+): Promise<SearchResult> {
   // Ids past the index (a response from a newer index version) have no card: skip them,
   // so one stale id cannot fail the whole block read.
   const nDocs = client.handle.manifest.corpus.n_docs;
   const baseDocs = response.results.filter((r) => !r.is_new && r.doc < nDocs).map((r) => r.doc);
-  let cards = new Map<number, Card>();
-  let missingCards = false;
-  if (baseDocs.length > 0) {
-    try {
-      const got = await client.papers.cardsOf(baseDocs);
-      cards = got.cards;
-      missingCards = got.partial;
-    } catch {
-      missingCards = true;
-    }
+  if (baseDocs.length === 0) return buildResult(response, new Map(), false, null);
+  const reading = new Set(baseDocs);
+  onProgress?.(buildResult(response, new Map(), false, reading));
+  try {
+    const got = await client.papers.cardsOf(
+      baseDocs,
+      onProgress === undefined
+        ? undefined
+        : (cards) => onProgress(buildResult(response, cards, false, reading)),
+    );
+    return buildResult(response, got.cards, got.partial, null);
+  } catch {
+    return buildResult(response, new Map(), true, null);
   }
+}
+
+function buildResult(
+  response: SearchResponse,
+  cards: ReadonlyMap<number, Card>,
+  partialRead: boolean,
+  /** The docs whose cards are being read now; null once reading is over. */
+  reading: ReadonlySet<number> | null,
+): SearchResult {
+  let missingCards = partialRead;
+  let stillLoading = false;
   const first = (response.page - 1) * response.size;
   const hits = response.results.map((r, i): Hit => {
     const base = {
       doc: r.doc,
       rank: first + i + 1,
       isNew: r.is_new,
+      loading: false,
       ...(r.explain ? { explain: r.explain } : {}),
     };
     if (r.is_new) {
@@ -91,13 +156,21 @@ export async function runSearch(
     }
     const card = cards.get(r.doc);
     if (card === undefined) {
-      missingCards = true;
-      return { ...base, key: null, url: null, snippet: "", paper: null };
+      const loading = reading?.has(r.doc) ?? false;
+      if (loading) stillLoading = true;
+      else missingCards = true;
+      return { ...base, key: null, url: null, snippet: "", paper: null, loading };
     }
     const { key, ...paper } = summarize(card);
-    return { ...base, key, url: null, snippet: card.snippet, paper };
+    return { ...base, key, url: null, snippet: card.snippet, paper, loading: false };
   });
-  return { response, hits, terms: new Set(response.query.terms), missingCards };
+  return {
+    response,
+    hits,
+    terms: new Set(response.query.terms),
+    missingCards,
+    loading: stillLoading,
+  };
 }
 
 export function searchQuery(
@@ -107,7 +180,10 @@ export function searchQuery(
 ) {
   return queryOptions({
     queryKey: ["search", toApiQuery(state)],
-    queryFn: ({ signal }) => runSearch(api, getClient, state, signal),
+    queryFn: ({ signal, client: queryClient, queryKey }) =>
+      runSearch(api, getClient, state, signal, (partial) =>
+        queryClient.setQueryData(queryKey, partial),
+      ),
     enabled: state.q.trim() !== "",
     // The index is immutable per version; a minute matches the API's cache-control.
     staleTime: 60_000,

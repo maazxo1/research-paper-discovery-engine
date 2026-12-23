@@ -61,11 +61,16 @@ export class HotSet {
   /**
    * Make sure stage 1 is loaded, then load up to the stage's quota of the chunks that
    * `docs` need. Call once per request with the request's candidate doc ids.
+   * `centroids: false` skips stage 1 for requests that only need features (the rank step of
+   * a search the browser retrieved, ADR-031).
    */
-  async prepare(docs: Iterable<number> = []): Promise<PrepareResult> {
+  async prepare(
+    docs: Iterable<number> = [],
+    opts: { readonly centroids?: boolean } = {},
+  ): Promise<PrepareResult> {
     const loaded: string[] = [];
-    const first = !this.ready;
-    if (first) {
+    const first = this.chunks.size === 0 && this.inflight.size === 0;
+    if (opts.centroids !== false && !this.ready) {
       this.stage1 ??= this.loadStage1(loaded).catch((e: unknown) => {
         this.stage1 = null; // allow a later request to retry
         throw e;

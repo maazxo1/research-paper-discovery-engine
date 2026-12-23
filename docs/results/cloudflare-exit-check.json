@@ -1,76 +1,173 @@
 {
  "base": "https://rpde.maazmalikmm7.workers.dev",
- "when": "2026-12-23T11:56:37.807Z",
+ "when": "2026-12-23T13:16:22.631Z",
  "searches": 400,
- "tail_events_matched": 95,
- "cpu_ms": {
-  "n": 95,
-  "p50": 20,
-  "p90": 30,
-  "p99": 66,
-  "max": 68
+ "endpoints": {
+  "/v1/search/embed": {
+   "requests": 400,
+   "tail_events": 390,
+   "cpu_ms": {
+    "n": 390,
+    "p50": 1,
+    "p90": 1,
+    "p99": 4,
+    "max": 13
+   },
+   "cpu_ms_fresh_isolate": {
+    "n": 1,
+    "p50": 13,
+    "p90": 13,
+    "p99": 13,
+    "max": 13
+   },
+   "cpu_ms_warm_isolate": {
+    "n": 389,
+    "p50": 1,
+    "p90": 1,
+    "p99": 4,
+    "max": 8
+   },
+   "outcomes": {
+    "ok": 390
+   }
+  },
+  "/v1/search/rank": {
+   "requests": 400,
+   "tail_events": 278,
+   "cpu_ms": {
+    "n": 278,
+    "p50": 1,
+    "p90": 2,
+    "p99": 5,
+    "max": 20
+   },
+   "cpu_ms_fresh_isolate": {
+    "n": 1,
+    "p50": 20,
+    "p90": 20,
+    "p99": 20,
+    "max": 20
+   },
+   "cpu_ms_warm_isolate": {
+    "n": 277,
+    "p50": 1,
+    "p90": 2,
+    "p99": 5,
+    "max": 8
+   },
+   "outcomes": {
+    "ok": 278
+   }
+  }
  },
- "reads": {
-  "n": 244,
+ "failures": {},
+ "errors": {},
+ "degraded": {
+  "warming": 2
+ },
+ "browser_reads": {
+  "n": 400,
   "p50": 22,
   "p90": 22,
   "p99": 22,
   "max": 22
  },
- "bytes": {
-  "n": 244,
-  "p50": 1439900,
-  "p90": 1712815,
+ "browser_bytes": {
+  "n": 400,
+  "p50": 1446518,
+  "p90": 1711796,
   "p99": 1770242,
   "max": 1802123
  },
- "bytes_over_soft_budget": 40,
- "server_total_ms": {
-  "n": 244,
-  "p50": 133,
-  "p90": 557,
-  "p99": 880,
-  "max": 1262
- },
- "client_ms_by_pass": {
+ "search_ms_by_pass": {
   "1": {
    "n": 200,
-   "p50": 217.72039999999834,
-   "p90": 705.3916000000027,
-   "p99": 1008.1733000000022,
-   "max": 1319.3197999999975
+   "p50": 248.3393999999971,
+   "p90": 318.1791000000085,
+   "p99": 452.3862000000081,
+   "max": 721.6916000000001
   },
   "2": {
-   "n": 44,
-   "p50": 120.23539999999048,
-   "p90": 230.90929999999935,
-   "p99": 293.3489000000118,
-   "max": 327.834400000007
+   "n": 200,
+   "p50": 128.85289999999804,
+   "p90": 273.61839999997756,
+   "p99": 393.45230000000447,
+   "max": 408.40950000006706
   }
  },
- "degraded": {},
- "failures": {
-  "503 ": 156
- },
- "tail_outcomes": {
-  "ok": 86,
-  "exceededCpu": 9
- },
- "gates": {
-  "cpu_p99": {
-   "value": 66,
-   "limit": 9,
-   "pass": false
+ "slowest": [
+  {
+   "pass": 1,
+   "q": "Are there any research papers on methods to compress large-scale language models using task-agnostic knowledge distillation techniques?",
+   "ms": 722,
+   "calls": [
+    "embed 200 264 ms",
+    "rank 200 170 ms"
+   ]
   },
-  "reads_max": {
-   "value": 22,
-   "limit": 22,
+  {
+   "pass": 1,
+   "q": "self-attention constituency improvements",
+   "ms": 525,
+   "calls": [
+    "embed 200 165 ms",
+    "rank 200 35 ms"
+   ]
+  },
+  {
+   "pass": 1,
+   "q": "micro-averaged performance literature",
+   "ms": 452,
+   "calls": [
+    "embed 200 163 ms",
+    "rank 200 33 ms"
+   ]
+  },
+  {
+   "pass": 1,
+   "q": "Are there any resources available for translating Tunisian Arabic dialect that contain both manually translated comments by native speakers and additional data augmented through methods like segmentation at stop words level?",
+   "ms": 451,
+   "calls": [
+    "embed 200 181 ms",
+    "rank 200 223 ms"
+   ]
+  },
+  {
+   "pass": 1,
+   "q": "Can you direct me to studies that explore techniques like question answering and passage retrieval for mitigating the effects of clickbait headlines?",
+   "ms": 439,
+   "calls": [
+    "embed 200 164 ms",
+    "rank 200 31 ms"
+   ]
+  }
+ ],
+ "gap_ms": 1500,
+ "gates": {
+  "embed_cpu_p99": {
+   "value": 4,
+   "limit": 9,
    "pass": true
   },
-  "errors": {
-   "value": 156,
+  "rank_cpu_p99": {
+   "value": 5,
+   "limit": 9,
+   "pass": true
+  },
+  "failed_requests": {
+   "value": 0,
    "limit": 0,
-   "pass": false
+   "pass": true
+  },
+  "failed_searches": {
+   "value": 0,
+   "limit": 0,
+   "pass": true
+  },
+  "non_ok_tail_outcomes": {
+   "value": 0,
+   "limit": 0,
+   "pass": true
   }
  }
 }

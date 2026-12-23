@@ -13,8 +13,8 @@ export default defineConfig({
   reporter: [["list"]],
   use: { baseURL: `http://localhost:${PORT}`, trace: "retain-on-failure" },
   projects: [
-    { name: "desktop", use: { ...devices["Desktop Chrome"] }, testIgnore: /perf\.spec/ },
-    { name: "mobile", use: { ...devices["Pixel 7"] }, testIgnore: /perf\.spec/ },
+    { name: "desktop", use: { ...devices["Desktop Chrome"] }, testIgnore: /(perf|live)\.spec/ },
+    { name: "mobile", use: { ...devices["Pixel 7"] }, testIgnore: /(perf|live)\.spec/ },
     {
       name: "perf",
       use: { ...devices["Desktop Chrome"] },

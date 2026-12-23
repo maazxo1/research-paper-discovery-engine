@@ -33,8 +33,10 @@
     background-color: var(--color-paper);
     color: var(--color-ink);
     font-family: var(--font-sans);
+    /* Kerning and ligatures without `text-rendering: optimizeLegibility`, which forces the
+       slow text-shaping path on every layout (measured: tens of ms per results render on a
+       4× slowed CPU). */
     font-feature-settings: "kern", "liga";
-    text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
   }
 
@@ -58,6 +60,14 @@
 }
 
 @layer components {
+  /* Result rows: the browser skips style, layout and paint for rows outside the viewport
+     until they are scrolled near (a 720 px window shows ~4 of 20). The reserved size keeps
+     the scrollbar steady; `auto` remembers each row's real size once it has rendered. */
+  .result-row {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 9rem;
+  }
+
   .display {
     font-family: var(--font-display);
     font-optical-sizing: auto;

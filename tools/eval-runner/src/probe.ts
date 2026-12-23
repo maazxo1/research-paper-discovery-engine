@@ -1,20 +1,27 @@
 /**
- * Phase 2 exit check on Cloudflare (step 2.8): replays LitSearch questions and short keyword
- * queries against the deployed `/v1/search`, while `wrangler tail` captures Cloudflare's own
- * per-request `cpuTime` (the 10 ms Workers Free limit is on CPU, not wall time).
+ * Cost of the server-side search `GET /v1/search` on Cloudflare: replays LitSearch questions
+ * and short keyword queries against the deployed Worker, while `wrangler tail` captures
+ * Cloudflare's own per-request `cpuTime` (the 10 ms Workers Free limit is on CPU).
+ *
+ * Since ADR-031 the web app retrieves in the browser, and the Phase 2 gate is measured by
+ * `apps/web/scripts/probe-split.ts`. This endpoint serves API clients and the web app's
+ * fallback with `SERVER_BUDGET`; its cost is reported here, against the same limits.
  *
  *   tsx src/probe.ts --base https://rpde.<account>.workers.dev [--n 200] [--passes 2]
  *
- * Gates (doc 10, Phase 2 exit): CPU p99 ≤ 9 ms; ≤ 22 index reads per search. Bytes are
- * reported against the soft 1.6 MB budget. Writes docs/results/cloudflare-exit-check.{md,json}.
+ * Limits checked: CPU p99 ≤ 9 ms; ≤ 22 index reads per search. Bytes are reported against
+ * the soft 1.6 MB budget. Writes docs/results/cloudflare-server-search.{md,json}.
  * Each search costs one query embedding (~0.03–0.05 neurons, ADR-030) unless it is cached.
  */
-import { type ChildProcess, spawn } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { type Dist, dist, splitJsonObjects } from "./json-stream.js";
-import type { PreparedQuery } from "./main.js";
+import { type Dist, dist } from "./json-stream.js";
+import { loadProbeQueries } from "./queries.js";
+import { failureOf, startTail, stopTail } from "./tail.js";
+
+export { keywordQuery } from "./queries.js";
+export { failureOf } from "./tail.js";
 
 const REPO = resolve(import.meta.dirname, "../../..");
 export const CPU_P99_GATE_MS = 9;
@@ -33,43 +40,6 @@ interface Sample {
   readonly requestId: string | null;
   /** Why a non-200 search failed: the problem type, or Cloudflare's error code (e.g. 1102). */
   readonly failure: string | null;
-}
-
-interface TailEvent {
-  readonly cpuTime?: number;
-  readonly wallTime?: number;
-  readonly outcome?: string;
-  readonly event?: { readonly request?: { readonly url?: string } };
-}
-
-/** Keyword-style queries: the three longest distinct words of a question. */
-export function keywordQuery(text: string): string {
-  const words = [...new Set(text.toLowerCase().match(/[a-z][a-z-]{3,}/g) ?? [])];
-  return words
-    .sort((a, b) => b.length - a.length || (a < b ? -1 : 1))
-    .slice(0, 3)
-    .join(" ");
-}
-
-function startTail(workerDir: string): { proc: ChildProcess; events: TailEvent[] } {
-  const events: TailEvent[] = [];
-  const proc = spawn("npx", ["wrangler", "tail", "rpde", "--format", "json"], {
-    cwd: workerDir,
-    shell: process.platform === "win32",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let buf = "";
-  proc.stdout?.setEncoding("utf8");
-  proc.stdout?.on("data", (chunk: string) => {
-    const { objects, rest } = splitJsonObjects(buf + chunk);
-    buf = rest;
-    for (const o of objects) events.push(o as TailEvent);
-  });
-  proc.stderr?.setEncoding("utf8");
-  proc.stderr?.on("data", (s: string) => {
-    if (/error/i.test(s)) console.error(`[tail] ${s.trim()}`);
-  });
-  return { proc, events };
 }
 
 async function search(base: string, q: string): Promise<Omit<Sample, "pass" | "kind">> {
@@ -102,23 +72,6 @@ async function search(base: string, q: string): Promise<Omit<Sample, "pass" | "k
   };
 }
 
-/** A short label for a failed search. */
-export function failureOf(status: number, body: { type?: string; title?: string }, text: string) {
-  if (body.type !== undefined) return `${status} ${body.type.split("/").pop() ?? body.type}`;
-  const cf = /error(?: code)?:? (1\d{3})/i.exec(text);
-  return cf ? `${status} cloudflare-${cf[1]}` : `${status}`;
-}
-
-/** Stops wrangler tail and its children (on Windows `kill` stops only the shell). */
-function stopTail(proc: ChildProcess): void {
-  if (proc.pid === undefined || proc.exitCode !== null) return;
-  if (process.platform === "win32") {
-    spawn("taskkill", ["/pid", String(proc.pid), "/T", "/F"], { stdio: "ignore" });
-  } else {
-    proc.kill();
-  }
-}
-
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function main(): Promise<void> {
@@ -134,15 +87,7 @@ async function main(): Promise<void> {
   if (!values.base) throw new Error("--base is required");
   const base = values.base.replace(/\/$/, "");
   const n = Number(values.n);
-  const queries = (await readFile(join(resolve(values.in), "eval/queries.jsonl"), "utf8"))
-    .split("\n")
-    .filter((l) => l.trim() !== "")
-    .map((l) => JSON.parse(l) as PreparedQuery)
-    .slice(0, Math.ceil(n / 2));
-  const work = queries.flatMap((q) => [
-    { kind: "question" as const, q: q.query },
-    { kind: "keyword" as const, q: keywordQuery(q.query) },
-  ]);
+  const work = await loadProbeQueries(resolve(values.in), n);
 
   const tail = startTail(join(REPO, "apps/worker"));
   await sleep(8000); // let the tail session connect before the first request
@@ -241,7 +186,7 @@ async function writeReport(s: {
   await mkdir(dir, { recursive: true });
   const mark = (b: boolean) => (b ? "pass" : "**FAIL**");
   const md = [
-    "# Phase 2 exit check on Cloudflare",
+    "# `GET /v1/search` (server-side search) on Cloudflare",
     "",
     `Generated by \`pnpm --filter @rpde/eval-runner probe\` on ${s.when.slice(0, 10)} against the deployed Worker (Workers Free). ` +
       `${s.searches} searches (LitSearch questions and three-word keyword versions of them, \`mode=quick\`), ` +
@@ -271,8 +216,8 @@ async function writeReport(s: {
     `- **Cloudflare outcomes (tail):** ${list(s.tail_outcomes)}`,
     "",
   ].join("\n");
-  await writeFile(join(dir, "cloudflare-exit-check.md"), md);
-  await writeFile(join(dir, "cloudflare-exit-check.json"), `${JSON.stringify(s, null, 1)}\n`);
+  await writeFile(join(dir, "cloudflare-server-search.md"), md);
+  await writeFile(join(dir, "cloudflare-server-search.json"), `${JSON.stringify(s, null, 1)}\n`);
 }
 
 if (process.argv[1]?.endsWith("probe.ts")) {

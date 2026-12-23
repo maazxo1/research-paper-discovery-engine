@@ -10,14 +10,18 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "probe:split": "tsx scripts/probe-split.ts"
   },
   "dependencies": {
     "@fontsource-variable/fraunces": "^5.3.2",
     "@fontsource/ibm-plex-mono": "^5.3.2",
     "@fontsource/ibm-plex-sans": "^5.3.1",
+    "@rpde/codecs": "workspace:*",
     "@rpde/index-access": "workspace:*",
     "@rpde/index-format": "workspace:*",
+    "@rpde/query-parser": "workspace:*",
+    "@rpde/search": "workspace:*",
     "@rpde/tokenizer": "workspace:*",
     "@tanstack/react-query": "^5.108.9",
     "@tanstack/react-router": "^1.171.0",
@@ -27,6 +31,7 @@
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.66.1",
+    "@rpde/eval-runner": "workspace:*",
     "@rpde/index-builder": "workspace:*",
     "@tailwindcss/vite": "^4.3.5",
     "@testing-library/dom": "^10.4.2",
@@ -37,6 +42,7 @@
     "@vitejs/plugin-react": "^6.3.1",
     "jsdom": "^31.3.0",
     "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vite": "^8.4.5",
     "vitest": "^5.1.2"

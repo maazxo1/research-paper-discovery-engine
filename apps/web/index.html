@@ -7,6 +7,20 @@
     <meta name="theme-color" content="#f3ede2" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <title>RPDE · Research Paper Discovery Engine</title>
+    <script>
+      // If the app's own script cannot load (e.g. a deploy is still reaching this edge),
+      // reload once. main.tsx clears the flag after a successful start, so this cannot loop.
+      addEventListener(
+        "error",
+        function (e) {
+          var t = e.target;
+          if (!t || t.tagName !== "SCRIPT" || sessionStorage.getItem("rpde-reload")) return;
+          sessionStorage.setItem("rpde-reload", "1");
+          location.reload();
+        },
+        true,
+      );
+    </script>
   </head>
   <body>
     <div id="root"></div>

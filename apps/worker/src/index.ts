@@ -3,11 +3,20 @@ import { workersAiEmbedder } from "./embed.js";
 import { ProblemError, problemResponse } from "./http/problem.js";
 import { tryGetIndex } from "./index-state.js";
 import { getPaper } from "./routes/papers.js";
+import { embedRoute } from "./search/embed-route.js";
+import { rankRoute } from "./search/rank-route.js";
 import { type SearchDeps, searchRoute } from "./search/route.js";
 
 export { BudgetDO } from "./budget.js";
 
 type AppEnv = { Bindings: Env; Variables: { requestId: string } };
+
+/**
+ * Requests this isolate has served. The first one also pays module start-up and the
+ * per-isolate index state, so it is logged: `wrangler tail` then tells fresh-isolate CPU
+ * apart from warm (doc 08: cold vs warm isolates).
+ */
+let served = 0;
 
 /** Production wiring; tests pass their own dependencies (e.g. a deterministic embedder). */
 export const PROD_DEPS: SearchDeps = { embedder: workersAiEmbedder };
@@ -20,6 +29,9 @@ export function createApp(deps: SearchDeps = PROD_DEPS): Hono<AppEnv> {
     const incoming = c.req.header("x-request-id");
     const requestId = incoming && /^[\w-]{8,64}$/.test(incoming) ? incoming : crypto.randomUUID();
     c.set("requestId", requestId);
+    if (served++ === 0) {
+      console.log(JSON.stringify({ msg: "isolate_start", request_id: requestId }));
+    }
     await next();
     c.res.headers.set("x-request-id", requestId);
   });
@@ -46,6 +58,9 @@ export function createApp(deps: SearchDeps = PROD_DEPS): Hono<AppEnv> {
 
   app.get("/v1/papers/*", getPaper);
   app.get("/v1/search", searchRoute(deps));
+  // The web app's search: retrieval runs in the browser (ADR-031).
+  app.get("/v1/search/embed", embedRoute(deps));
+  app.post("/v1/search/rank", rankRoute());
 
   app.notFound((c) =>
     problemResponse("not-found", { instance: c.req.path, requestId: c.get("requestId") }),

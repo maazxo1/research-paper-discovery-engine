@@ -3,7 +3,9 @@ import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import {
   type CSSProperties,
   type FormEvent,
+  memo,
   type ReactNode,
+  useDeferredValue,
   useEffect,
   useId,
   useRef,
@@ -57,6 +59,10 @@ export function SearchRoute() {
   const api = useSearchApi();
   const client = useIndexClient();
   const q = useQuery(searchQuery(api, client, state));
+  // Results arrive in steps (keyword answer, then rows as card blocks land). Rendering them
+  // from a deferred value lets React render each step interruptibly, yielding to the browser
+  // instead of blocking the main thread for the whole list.
+  const shown = useDeferredValue(q.data);
   const index = useQuery(indexQuery(client));
   const headingRef = useRef<HTMLHeadingElement>(null);
 
@@ -81,14 +87,14 @@ export function SearchRoute() {
       <h1 ref={headingRef} tabIndex={-1} className="sr-only">
         Results for {state.q}
       </h1>
-      <Filters state={state} result={q.data} fields={fields} />
+      <Filters state={state} result={shown} fields={fields} />
       <section aria-label="Results" className="min-w-0">
-        {q.isPending ? (
-          <ResultsSkeleton />
-        ) : q.isError ? (
+        {q.isError ? (
           <Failure error={q.error} />
+        ) : shown === undefined ? (
+          <ResultsSkeleton />
         ) : (
-          <Results state={state} result={q.data} stale={q.isPlaceholderData && q.isFetching} />
+          <Results state={state} result={shown} stale={q.isPlaceholderData && q.isFetching} />
         )}
       </section>
     </div>
@@ -203,13 +209,67 @@ function Marked({ text, terms }: { text: string; terms: ReadonlySet<string> }) {
   );
 }
 
-function ResultItem({ hit, terms, i }: { hit: Hit; terms: ReadonlySet<string>; i: number }) {
+/** A result whose card block is still on its way: same layout, no content yet. */
+function LoadingItem({ hit, i }: { hit: Hit; i: number }) {
+  return (
+    <li
+      className="result-row rise grid grid-cols-[2.25rem_1fr] gap-x-3 py-5 sm:grid-cols-[2.75rem_1fr_auto]"
+      style={stagger(i)}
+      aria-busy="true"
+    >
+      <span
+        className="display pt-0.5 text-right text-xl text-ink-faint tabular-nums"
+        aria-hidden="true"
+      >
+        {hit.rank}
+      </span>
+      <div className="min-w-0 space-y-2 pt-1">
+        <span className="sr-only">Result {hit.rank} is loading</span>
+        <div className="shimmer h-3 w-32" />
+        <div className="shimmer h-5 w-11/12" />
+        <div className="shimmer h-3 w-1/2" />
+        <div className="shimmer h-10 w-full" />
+      </div>
+    </li>
+  );
+}
+
+interface ResultItemProps {
+  readonly hit: Hit;
+  readonly terms: ReadonlySet<string>;
+  readonly i: number;
+}
+
+const termsKey = (t: ReadonlySet<string>) => [...t].join(" ");
+
+/**
+ * Whether a row would render the same. Each progressive update builds new hit objects, so
+ * identity says nothing; within one index version a doc's card never changes, so a row
+ * changes only when its rank, loading state, key, link, explain data or the query terms do.
+ */
+function sameRow(a: ResultItemProps, b: ResultItemProps): boolean {
+  return (
+    a.i === b.i &&
+    a.hit.doc === b.hit.doc &&
+    a.hit.rank === b.hit.rank &&
+    a.hit.loading === b.hit.loading &&
+    a.hit.key === b.hit.key &&
+    a.hit.url === b.hit.url &&
+    (a.hit.paper === null) === (b.hit.paper === null) &&
+    a.hit.explain === b.hit.explain &&
+    termsKey(a.terms) === termsKey(b.terms)
+  );
+}
+
+/** Rows re-render only when they change (see `sameRow`), not on every progressive update. */
+const ResultItem = memo(function ResultItem({ hit, terms, i }: ResultItemProps) {
+  if (hit.loading) return <LoadingItem hit={hit} i={i} />;
   const p = hit.paper;
   const title = p ? p.title || "Untitled" : "Details unavailable";
   const heading = <Marked text={title} terms={terms} />;
   return (
     <li
-      className="rise grid grid-cols-[2.25rem_1fr] gap-x-3 py-5 sm:grid-cols-[2.75rem_1fr_auto]"
+      className="result-row rise grid grid-cols-[2.25rem_1fr] gap-x-3 py-5 sm:grid-cols-[2.75rem_1fr_auto]"
       style={stagger(i)}
     >
       <span
@@ -275,7 +335,7 @@ function ResultItem({ hit, terms, i }: { hit: Hit; terms: ReadonlySet<string>; i
       )}
     </li>
   );
-}
+}, sameRow);
 
 function ExplainLine({ e }: { e: NonNullable<Hit["explain"]> }) {
   const rank = (label: string, r: number | null) => (

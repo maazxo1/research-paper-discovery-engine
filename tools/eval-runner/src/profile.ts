@@ -21,10 +21,17 @@ import {
 } from "@rpde/index-access";
 import type { LexTerm } from "@rpde/query-parser";
 import type { RankedList } from "@rpde/ranking";
-import { Accumulator, facets, fuse, packPaths, searchDense, searchLexical } from "@rpde/search";
+import {
+  Accumulator,
+  BROWSER_BUDGET,
+  facets,
+  fuse,
+  packPaths,
+  searchDense,
+  searchLexical,
+} from "@rpde/search";
 import { dirSource, parseNpyF32 } from "./disk.js";
 import type { PreparedQuery } from "./main.js";
-import { WAVE_A_READS } from "./quick.js";
 
 /** Reads each file from disk once, then serves it from memory (a copy, like a fetch). */
 function memoized(inner: AssetSource): AssetSource {
@@ -127,7 +134,7 @@ async function main(): Promise<void> {
           });
     lap("lex");
     const dense = await searchDense(source, handle, hotSet.centroids, vec, {
-      maxReads: Math.max(0, WAVE_A_READS - packCount),
+      maxReads: Math.max(0, BROWSER_BUDGET.waveReads - packCount),
     });
     lap("dense");
     await hotSet.prepare(new Set([...(lex?.ids ?? []), ...dense.ids]));

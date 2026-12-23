@@ -205,6 +205,39 @@ describe("HotSet", () => {
 describe("PaperReader", () => {
   const reader = () => new PaperReader(index, memorySource(files));
 
+  it("reads the top result's card block first when cards are shown progressively", async () => {
+    const src = counting(memorySource(files));
+    let inFlight = 0;
+    let maxInFlightBeforeFirst = 0;
+    let firstDone = false;
+    const tracked: AssetSource = {
+      get: async (p) => {
+        inFlight++;
+        if (!firstDone) maxInFlightBeforeFirst = Math.max(maxInFlightBeforeFirst, inFlight);
+        try {
+          return await src.get(p);
+        } finally {
+          inFlight--;
+        }
+      },
+    };
+    const seen: number[][] = [];
+    // Display order: the top result (550) is in block 1, the second (3) in block 0.
+    const got = await new PaperReader(index, tracked).cardsOf([550, 3, 560], (cards) => {
+      firstDone = true;
+      seen.push([...cards.keys()].sort((a, b) => a - b));
+    });
+    const cardReads = src.reads.filter((p) => p.includes("/card/"));
+    expect(cardReads).toEqual([paths.card(index.v, 1), paths.card(index.v, 0)]);
+    expect(maxInFlightBeforeFirst).toBe(1); // the lead block is read on its own
+    expect(seen).toEqual([
+      [550, 560],
+      [3, 550, 560],
+    ]);
+    expect([...got.cards.keys()].sort((a, b) => a - b)).toEqual([3, 550, 560]);
+    expect(got.partial).toBe(false);
+  });
+
   it("resolves every paper by its public key and its other ids", async () => {
     const r = reader();
     for (const d of corpus.docs) {

@@ -1,32 +1,22 @@
 /**
- * The production `mode=quick` path for one query, as apps/worker/src/search/route.ts runs it
- * (wave A and the shape step), minus what an offline benchmark has no use for: filters,
- * the D1 delta segment, navigational pins and the HTTP layer. Same engines, same per-search
- * read budget, same RRF weights by query class, same diversification.
+ * The production `mode=quick` path for one query, as the web app runs it (ADR-031):
+ * `retrieve()` with `BROWSER_BUDGET`, then weighted RRF. The same function and budget the
+ * browser uses, so the evaluated rows are the served ones. Filters, the D1 delta segment and
+ * navigational pins are left out: the LitSearch queries use none of them.
  */
-import {
-  type AssetSource,
-  BudgetedSource,
-  type HotSet,
-  type IndexHandle,
-  ReadBudgetError,
-  SEARCH_READ_LIMITS,
-} from "@rpde/index-access";
+import type { AssetSource, HotSet, IndexHandle } from "@rpde/index-access";
 import type { Plan } from "@rpde/query-parser";
 import type { RankedList } from "@rpde/ranking";
 import {
+  type AccumulatorPool,
+  BROWSER_BUDGET,
   type DenseResult,
   diversify,
   fuse,
   type LexicalResult,
   type PoolEntry,
-  packPaths,
-  searchDense,
-  searchLexical,
+  retrieve,
 } from "@rpde/search";
-
-/** apps/worker/src/search/route.ts WAVE_A_READS. */
-export const WAVE_A_READS = 20;
 
 export interface QuickRun {
   readonly lex: LexicalResult | null;
@@ -38,7 +28,7 @@ export interface QuickRun {
   readonly reads: number;
   readonly bytes: number;
   readonly partial: boolean;
-  readonly ms: { readonly lex: number; readonly dense: number; readonly total: number };
+  readonly ms: number;
 }
 
 export async function quickSearch(
@@ -47,58 +37,34 @@ export async function quickSearch(
   hot: HotSet,
   plan: Plan,
   vector: Float32Array | null,
+  pool: AccumulatorPool,
 ): Promise<QuickRun> {
   const t0 = performance.now();
-  const source = new BudgetedSource(base, SEARCH_READ_LIMITS);
-  let partial = false;
-  const soft = <T>(p: Promise<T>): Promise<T | null> =>
-    p.catch((e: unknown) => {
-      if (!(e instanceof ReadBudgetError)) throw e;
-      partial = true;
-      return null;
-    });
-  const timed = async <T>(p: Promise<T>): Promise<[T, number]> => {
-    const t = performance.now();
-    const v = await p;
-    return [v, performance.now() - t];
-  };
-
-  const lexTerms = plan.lexTerms;
-  const packCount =
-    lexTerms.length === 0
-      ? 0
-      : packPaths(handle, [...lexTerms.map((t) => t.term), ...plan.excludeTerms]).length;
-  const [[lex, lexMs], [dense, denseMs]] = await Promise.all([
-    timed(
-      lexTerms.length === 0
-        ? Promise.resolve(null)
-        : soft(searchLexical(source, handle, lexTerms, { excludeTerms: plan.excludeTerms })),
-    ),
-    timed(
-      vector === null || plan.denseText.length === 0
-        ? Promise.resolve(null)
-        : soft(
-            searchDense(source, handle, hot.centroids, vector, {
-              maxReads: Math.max(0, WAVE_A_READS - packCount),
-            }),
-          ),
-    ),
-  ]);
+  const accumulator = pool.acquire();
+  const r = await retrieve(base, handle, plan, {
+    budget: BROWSER_BUDGET,
+    vector: Promise.resolve(plan.denseText.length === 0 ? null : vector),
+    centroids: async () => hot.centroids,
+    accumulator,
+  }).finally(() => pool.release(accumulator));
+  if (r.errors.length > 0) throw r.errors[0]?.error;
 
   const lists: RankedList[] = [];
-  if (lex !== null) lists.push({ name: "lex", ids: [...lex.ids], weight: plan.weights.lexical });
-  if (dense !== null)
-    lists.push({ name: "dense", ids: [...dense.ids], weight: plan.weights.dense });
+  if (r.lex !== null)
+    lists.push({ name: "lex", ids: [...r.lex.ids], weight: plan.weights.lexical });
+  if (r.dense !== null) {
+    lists.push({ name: "dense", ids: [...r.dense.ids], weight: plan.weights.dense });
+  }
   const fusedNoDiv = fuse(lists, []);
   const fused = diversify([...fusedNoDiv], hot.centroids.firstDoc);
   return {
-    lex,
-    dense,
+    lex: r.lex,
+    dense: r.dense,
     fused,
     fusedNoDiv,
-    reads: source.reads,
-    bytes: source.bytes,
-    partial,
-    ms: { lex: lexMs, dense: denseMs, total: performance.now() - t0 },
+    reads: r.reads,
+    bytes: r.bytes,
+    partial: r.partial,
+    ms: performance.now() - t0,
   };
 }

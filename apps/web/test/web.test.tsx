@@ -338,6 +338,34 @@ describe("search page", () => {
     expect(r.missingCards).toBe(true);
   });
 
+  it("shows rows as their cards arrive, and never lets the early answer replace the final", async () => {
+    const { api: base } = await fakeApi();
+    // The early keyword-only answer arrives just before the final one.
+    const api: SearchApi = async (query, signal, onPartial) => {
+      const final = await base(query, signal);
+      onPartial?.({ ...final, degraded: ["dense_pending"] });
+      return final;
+    };
+    const seen: { early: boolean; loading: boolean; rows: (string | null)[] }[] = [];
+    const r = await runSearch(api, indexClient, { q: "x" }, undefined, (p) =>
+      seen.push({
+        early: p.response.degraded.includes("dense_pending"),
+        loading: p.loading,
+        rows: p.hits.map((h) => (h.loading ? "…" : (h.paper?.title ?? null))),
+      }),
+    );
+    // Final answer: placeholders first (the new paper's card is inline; a doc id past the
+    // index is never read, so it is unavailable at once, not loading), then the cards.
+    const finals = seen.filter((s) => !s.early);
+    expect(finals[0]).toMatchObject({ loading: true, rows: ["…", "…", "A brand new paper", null] });
+    expect(finals.at(-1)?.loading).toBe(false);
+    // Nothing from the early answer is shown once the final one has started.
+    const firstFinal = seen.findIndex((s) => !s.early);
+    expect(seen.slice(firstFinal).every((s) => !s.early)).toBe(true);
+    expect(r.loading).toBe(false);
+    expect(r.hits.every((h) => !h.loading)).toBe(true);
+  });
+
   it("renders results with highlights, notes, filters and pages", async () => {
     const { api, calls } = await fakeApi();
     const { router } = renderAt(`/search?q=${encodeURIComponent(p42.title)}&explain=true`, api);

@@ -1,5 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
-import { type FormEvent, useEffect, useId, useState } from "react";
+import { type FormEvent, startTransition, useEffect, useId, useState } from "react";
 import { toPaperKey } from "../lib/paper-key.js";
 
 /**
@@ -28,8 +28,12 @@ export function SearchBox({
     const q = value.trim();
     if (q === "") return;
     const key = toPaperKey(q);
-    if (key !== null) void navigate({ to: "/p/$", params: { _splat: key } });
-    else void navigate({ to: "/search", search: { q } });
+    // A transition: React renders the next page interruptibly instead of inside this event
+    // (updates from discrete events like submit are otherwise rendered synchronously).
+    startTransition(() => {
+      if (key !== null) void navigate({ to: "/p/$", params: { _splat: key } });
+      else void navigate({ to: "/search", search: { q } });
+    });
   };
 
   const hero = variant === "hero";

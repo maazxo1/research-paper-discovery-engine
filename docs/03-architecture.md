@@ -80,8 +80,8 @@ flowchart TB
   end
 
   SPA --> RL
-  RL -->|paper, graph, suggest| AS
-  SPA -->|/v1/search, /v1/deep, /v1/me| W
+  RL -->|search retrieval, cards, paper, graph, suggest| AS
+  SPA -->|/v1/search/embed, /v1/search/rank, /v1/deep, /v1/me| W
   W -->|ASSETS binding| AS
   W --> D1 & AI & KV & BDO & DDO & EDO
   CR --> W
@@ -89,8 +89,8 @@ flowchart TB
 
 | Container | Tech | Responsibility |
 |---|---|---|
-| **SPA** | React 19, Vite, TanStack Router/Query, Tailwind | UI. Calls the Worker only for search, auth, user data and Deep Search. |
-| **index-reader** | TS package `@rpde/index-format` (shared with the Worker) | Decodes doc blocks, columns, CSR graph and suggest files in the browser |
+| **SPA** | React 19, Vite, TanStack Router/Query, Tailwind | UI. Runs search **retrieval** itself (ADR-031) and calls the Worker only for the query embedding, ranking, auth, user data and Deep Search. |
+| **index-reader** | TS packages `@rpde/index-format`, `@rpde/index-access`, `@rpde/search` (shared with the Worker) | Decodes the index files in the browser and runs the lexical and dense engines over them |
 | **rpde-worker** | Hono, Zod, `@hono/zod-openapi` | `/v1/*` API, cron handler, Durable Object classes |
 | **BudgetDO** | SQLite DO, single global instance | Atomic daily budgets (neurons per feature, per-user quotas, IP rate limits) |
 | **DeepSearchDO** | SQLite DO, one per run | Agentic search state machine driven by alarms. WebSocket progress (hibernation API). |
@@ -106,20 +106,20 @@ The full specification is in [04](04-storage-and-index-format.md). In summary:
 |---|---|---|
 | `manifest.json` | Version, build stats (N, avgdl, model IDs), file list + hashes | Worker, browser |
 | Feature store (12 B/doc, columnar) | year, field, flags, impact metrics for filters + LTR | Worker (hot set, in isolate memory) |
-| Inverted index | Hashed postings packs (term directory + impact-ordered heads), pruned tails, bigram phrases, title bits | Worker |
-| IVF vector index | Projection + centroids (hot set), clusters with binary codes + int8 vectors | Worker |
+| Inverted index | Hashed postings packs (term directory + impact-ordered heads), pruned tails, bigram phrases, title bits | Browser (search retrieval, ADR-031); Worker for `GET /v1/search` API clients |
+| IVF vector index | Projection + centroids, clusters with binary codes + int8 vectors | Browser (search retrieval, ADR-031); Worker for `GET /v1/search` API clients |
 | Card store (blocks of 512) | Title, first authors, venue, year, snippet | Browser (result cards), Worker (separate rerank call) |
 | Doc store (blocks of 512) | Full record: abstract, authors, IDs, links | Browser (paper page) |
 | CSR graph (out/in) + similar | Citations, references, neighbours | Browser (graph, paper page), DeepSearchDO (citation expansion) |
 | ID map, suggest, authors, topics | Lookups and autocomplete | Browser |
 
-**Read-path rule (ADR-025, measured in spike 02):** asset reads count toward the 50-subrequest cap, `Range` is ignored, and receiving data costs ~1.5–2 ms CPU per MB. The Worker therefore reads ≤ 22 files and ≤ 1.6 MB per search in ≤ 2 waves; everything used only for display is read by the browser, for free.
+**Read-path rule (ADR-025, measured in spikes 02 and 08):** asset reads count toward the 50-subrequest cap, `Range` is ignored, and receiving data costs ~3.5–4 ms CPU per MB on Cloudflare. Retrieval over ~1.2 MB plus scoring came to ~15–20 ms of Worker CPU (spike 08), over the 10 ms Workers Free limit. So **retrieval runs in the browser** (ADR-031), where static reads are free and there is no CPU limit; the Worker only embeds the query and ranks the candidate ids. Everything used only for display is also read by the browser.
 
 **Versioning:** every weekly build produces `idx/` contents for version `vN`, deployed with the Worker in one `wrangler deploy`. Code and index are therefore always consistent, and rollback is a single `wrangler rollback`.
 
 ## 7. Request flows
 
-### 7.1 Search (step 1, one Worker invocation; step 2 is an optional rerank call)
+### 7.1 Search (split search, ADR-031: retrieval in the browser, two small Worker calls)
 
 ```mermaid
 sequenceDiagram
@@ -130,33 +130,41 @@ sequenceDiagram
   participant AI as Workers AI
   participant A as Static index
   participant D as D1 delta
-  B->>W: GET /v1/search?q=...
-  W->>W: parse + classify (query-parser)
-  W->>BD: reserve(embed, rerank) + rate-limit check
-  par wave A (lexical + dense)
-    W->>A: hashed postings packs (≤ 12) + cluster files (8)
-  and query embedding
-    W->>AI: embed(query)
-  and delta
+  B->>B: parse + classify (query-parser, same code as the Worker)
+  par query embedding
+    B->>W: GET /v1/search/embed?q=...
+    W->>BD: reserve(embed_query)
+    W->>AI: embed(query) (memory → D1 cache → model)
+    W-->>B: float16 vector (2 KiB) + model id
+  and lexical retrieval (free static reads)
+    B->>A: hashed postings packs (≤ 12), then ≤ 2 tails if needed
+  end
+  B->>A: centroids (once per page load) + 8 cluster files
+  B->>B: lexical top 300 + dense top 100 (@rpde/search)
+  B->>W: POST /v1/search/rank?q=... {v, lex ids, dense ids, df}
+  par
     W->>D: FTS5 MATCH + packed delta vectors (1–2 rows)
   end
-  opt wave B, only if a tail can change the top 300
-    W->>A: ≤ 2 long-list tails
-  end
-  W->>W: RRF → top 150 → feature store → GBDT LTR → top 20
-  W-->>B: JSON (doc ids, scores, rerank_token?, server-timing)
+  W->>W: feature store → filters → RRF → sort → facets → page
+  W-->>B: JSON (doc ids, scores, facets, rerank_token?)
   B->>A: card blocks for the visible results (free, HTTP-cached)
   opt rerank_token present
     B->>W: POST /v1/search/rerank (separate invocation)
-    W->>A: card blocks of the top 25
     W->>AI: bge-reranker(query, title + snippet)
     W-->>B: new order (browser reorders, marks "refined")
   end
   W--)BD: reconcile actual usage (waitUntil)
-  W--)EDO: impression event (waitUntil, sampled)
 ```
 
-**In the browser.** The index opens in parallel with the `/v1/search` call, so the card reads start as soon as the ids arrive. Each 512-doc card block is read once, and ids past the index's `n_docs` are skipped, so a stale id cannot fail a whole block. Query terms are highlighted by running `@rpde/tokenizer` over the title and snippet and marking every token whose term is in `query.terms`. That marks exactly the words the index matched (`retrieval`, `Retrieving`, `retrievers` for one query word), with no server work. All search state (query, filters, sort, page, explain) lives in the URL, so every results page can be linked and the back button works. New papers (`is_new`) link to their source page (`card.url`) until the weekly merge gives them a page here.
+**Why it is split (ADR-031).** On Workers Free a request gets 10 ms of CPU. Spike 08 measured the full search inside the Worker at ~15–20 ms on Cloudflare, mostly receiving ~1.2 MB of index files and scoring them. The browser does that part instead: the files are static assets (free, unlimited, HTTP-cached and immutable per version), and the scoring code is the same `@rpde/search` package, so the results are the same. The Worker keeps what needs a server: Workers AI and its neuron budget, the D1 delta, the feature store and the rank logic.
+
+**Progressive results.** If the vector is not back within 800 ms of the keyword list being ready, the browser ranks the keyword list alone (`degraded: ["dense_pending"]`), shows it, and replaces it when the full ranking arrives.
+
+**Fallbacks.** If the browser cannot open the index or both engines fail, it calls `GET /v1/search`, which runs retrieval in the Worker with a smaller budget (`SERVER_BUDGET`, doc 06 §9). That endpoint also serves API clients that do not run JavaScript. If a new index is deployed between retrieval and ranking, `/rank` answers 409 `index-version-mismatch` and the browser reloads the manifest and retries once.
+
+**Trust.** The candidate ids in the `/rank` body come from the client. They are bounded (≤ 1,000 lexical, ≤ 400 dense, ids < `n_docs`, body ≤ 32 KB) and checked against the live index version; query terms are taken from the server's own parse of `q`. A client that sends other ids can only change its own results.
+
+**In the browser.** The index manifest and centroids are prefetched when the page is idle, so the first search starts with them in memory. Each 512-doc card block is read once, and ids past the index's `n_docs` are skipped, so a stale id cannot fail a whole block. Query terms are highlighted by running `@rpde/tokenizer` over the title and snippet and marking every token whose term is in `query.terms`. That marks exactly the words the index matched (`retrieval`, `Retrieving`, `retrievers` for one query word), with no server work. All search state (query, filters, sort, page, explain) lives in the URL, so every results page can be linked and the back button works. New papers (`is_new`) link to their source page (`card.url`) until the weekly merge gives them a page here.
 
 ### 7.2 Paper page (zero Worker invocations)
 Browser: `idmap/{hash}.bin` (only for external IDs) → `docs/b{id>>9}.bin` → `graph/g{id>>9}.bin` (out, in, sim) → neighbour titles from card blocks (deduplicated by block). Typically 5–10 static fetches, all edge-cached.
@@ -194,7 +202,7 @@ Export the delta from D1 → merge into the corpus on HF → recompute graph met
 ### 8.1 Caching hierarchy
 | Layer | What | Notes |
 |---|---|---|
-| Browser HTTP cache | Index files (`Cache-Control: public, max-age=31536000, immutable`, version in the path) | Content never changes for a given version |
+| Browser HTTP cache | Index files (`Cache-Control: public, max-age=31536000, immutable`, version in the path, set by `_headers`); `/idx/manifest.json` `max-age=60, must-revalidate`; query vectors (`private, max-age=86400`) | Content never changes for a given version; the deploy step refuses to reuse a version number for different files |
 | CDN edge | Static assets | Automatic |
 | Isolate memory (LRU, ≤ 64 MB) | Dictionary root, centroids, LTR model, hot column chunks and postings packs | Warm isolates skip most fetches |
 | Query result cache | None server-side (KV write quota is too small) | The browser caches the last 50 result pages in IndexedDB |
@@ -208,7 +216,11 @@ Export the delta from D1 → merge into the corpus on HF → recompute graph met
 ### 8.3 Degradation matrix
 | Failure / exhaustion | Behaviour | Response flag |
 |---|---|---|
-| Embed budget exhausted or AI error | Lexical + delta only | `degraded:["dense"]` |
+| Embed budget exhausted or AI error | Lexical + delta only | `degraded:["dense"]` / `["dense_budget"]` |
+| One static index file stalls (browser) | Hedged read: a second request after 1.5 s, first answer wins; after 8 s the read fails | `partial:true` if it fails |
+| Query vector slow (> 800 ms after the keyword list) | Keyword ranking shown first, replaced by the full ranking | `degraded:["dense_pending"]` |
+| Browser cannot open the index, or both engines fail | Falls back to `GET /v1/search` (server retrieval, smaller budget) | as that response |
+| New index deployed mid-search | `/rank` → 409; the browser reloads the manifest and retries once | — |
 | Rerank budget exhausted | LTR order | `degraded:["rerank"]` |
 | D1 error/timeout (300 ms) | Base index only | `degraded:["delta"]` |
 | Asset fetch failure (single file) | Skip that cluster/pack, log it | `partial:true` |
@@ -226,7 +238,7 @@ Structured JSON logs with `request_id`, `index_version`, per-stage timing, `work
 | Dimension | v1 | Ceiling on Free | Scale-up path |
 |---|---|---|---|
 | Papers | ~1M | ~1.1–1.2M (file-count bound) | Merge structures into fewer files (doc blocks embed CSR/sim), 1024-doc blocks → ~2M. Beyond that, see [14](14-appendix-scale-up-variant.md). |
-| Searches/day | — | ~60k (request cap), ~1k reranked (neurons) | Rerank only when the QPP predicts benefit ([06](06-search-ranking.md) §7) |
+| Searches/day | — | ~45k (request cap; two Worker requests per search, ADR-031), ~1k reranked (neurons) | Rerank only when the QPP predicts benefit ([06](06-search-ranking.md) §7) |
 | Deep runs/day | — | ~7 (gpt-oss-20b) to ~30 (3B model) shared | BYOK unlimited |
 | New papers/day | ~1.5k | ~5k (D1 write budget) | Twice-weekly compaction |
 

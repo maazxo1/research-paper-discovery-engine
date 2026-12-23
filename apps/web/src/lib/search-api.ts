@@ -156,14 +156,28 @@ export class SearchError extends Error {
   }
 }
 
-export type SearchApi = (query: string, signal?: AbortSignal) => Promise<SearchResponse>;
+/**
+ * Runs a search given its API query string. `onPartial` may be called with an earlier,
+ * incomplete answer (keyword results while meaning-based matching is still running).
+ */
+export type SearchApi = (
+  query: string,
+  signal?: AbortSignal,
+  onPartial?: (r: SearchResponse) => void,
+) => Promise<SearchResponse>;
 
+/** The whole search on the server (`GET /v1/search`): API clients and the fallback. */
 export const httpSearchApi: SearchApi = async (query, signal) => {
   const res = await fetch(`/v1/search?${query}`, {
     headers: { accept: "application/json" },
     ...(signal ? { signal } : {}),
   });
   if (res.ok) return (await res.json()) as SearchResponse;
+  throw await problemOf(res);
+};
+
+/** The RFC 9457 problem a failed Worker response carries, as a SearchError. */
+export async function problemOf(res: Response): Promise<SearchError> {
   let title = res.statusText || "Search failed";
   let detail: string | null = null;
   try {
@@ -173,8 +187,8 @@ export const httpSearchApi: SearchApi = async (query, signal) => {
   } catch {
     // Not a problem document (a proxy error page, say): keep the status text.
   }
-  throw new SearchError(res.status, title, detail);
-};
+  return new SearchError(res.status, title, detail);
+}
 
 /**
  * Plain-language notes for `degraded` values (doc 07 §2). Values that change nothing the
@@ -182,6 +196,7 @@ export const httpSearchApi: SearchApi = async (query, signal) => {
  */
 export const DEGRADED_NOTES: Readonly<Record<string, string>> = {
   dense: "Meaning-based matching timed out, so these results match your words only.",
+  dense_pending: "Showing keyword matches while meaning-based matching finishes…",
   dense_budget:
     "Meaning-based matching has reached today's free limit, so these results match your words only.",
   lexical: "Keyword matching failed, so these results are matched by meaning only.",

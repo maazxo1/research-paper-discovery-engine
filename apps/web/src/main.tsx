@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { defaultIndexClient, prefetchSearchIndex } from "./lib/index-client.js";
 import { makeRouter } from "./router.js";
 
 const queryClient = new QueryClient({
@@ -19,3 +20,8 @@ createRoot(el).render(
     </QueryClientProvider>
   </StrictMode>,
 );
+
+// The app started: allow index.html's one-time reload on a failed script load again.
+sessionStorage.removeItem("rpde-reload");
+
+prefetchSearchIndex(defaultIndexClient);

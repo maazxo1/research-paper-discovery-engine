@@ -25,6 +25,7 @@ function prepareSite(): void {
       "test/build-fixture-index.ts",
       join(site),
       join(here, ".fixture-expect.json"),
+      "--foreign-model",
     ],
     { cwd: join(here, "../../worker"), stdio: "inherit" },
   );

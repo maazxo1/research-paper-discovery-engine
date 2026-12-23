@@ -1,0 +1,14 @@
+# Workers static assets: response headers (https://developers.cloudflare.com/workers/static-assets/headers/).
+# Index files never change within an index version (ADR-031): a rebuild with different bytes
+# gets a new /idx/v{N}/ (checked by apps/worker/scripts/assemble-site.mjs). Browsers keep them
+# for a year without revalidating, so repeat searches read them from the local cache.
+/idx/:version/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# The manifest names the current version: short-lived, always revalidated.
+/idx/manifest.json
+  Cache-Control: public, max-age=60, must-revalidate
+
+# Vite's content-hashed bundles.
+/app/*
+  Cache-Control: public, max-age=31536000, immutable

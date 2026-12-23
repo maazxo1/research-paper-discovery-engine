@@ -14,6 +14,7 @@ import { HotSet, openIndex } from "@rpde/index-access";
 import { computeImpacts, DEFAULT_LEXICAL } from "@rpde/index-builder/lexical";
 import { loadSample, type SampleDoc } from "@rpde/index-builder/load";
 import { type LexTerm, plan as makePlan, type Plan } from "@rpde/query-parser";
+import { AccumulatorPool } from "@rpde/search";
 import { analyze, identityStem, sStem, type Token } from "@rpde/tokenizer";
 import { dirSource, parseNpyF32 } from "./disk.js";
 import { ExactLexical, type Ranked } from "./exact.js";
@@ -151,15 +152,23 @@ async function run(inDir: string, siteDir: string): Promise<void> {
   };
   const reads: number[] = [];
   const bytes: number[] = [];
-  const ms = { lex: [] as number[], dense: [] as number[], total: [] as number[] };
+  const ms: number[] = [];
+  const pool = new AccumulatorPool();
   let partial = 0;
   let earlyStops = 0;
   // Warm the JIT and the OS file cache, so timings measure the engines, not the first reads.
   for (const q of queries.slice(0, 20)) {
-    await quickSearch(source, handle, hot, plans.get(q.qid) as Plan, vectors.row(0));
+    await quickSearch(source, handle, hot, plans.get(q.qid) as Plan, vectors.row(0), pool);
   }
   for (const [i, q] of queries.entries()) {
-    const r = await quickSearch(source, handle, hot, plans.get(q.qid) as Plan, vectors.row(i));
+    const r = await quickSearch(
+      source,
+      handle,
+      hot,
+      plans.get(q.qid) as Plan,
+      vectors.row(i),
+      pool,
+    );
     if (r.lex) w.A3.add(q.qid, r.lex.ids, r.lex.scores);
     if (r.dense) w.B1.add(q.qid, r.dense.ids, r.dense.scores);
     w.C.add(
@@ -174,16 +183,14 @@ async function run(inDir: string, siteDir: string): Promise<void> {
     );
     reads.push(r.reads);
     bytes.push(r.bytes);
-    ms.lex.push(r.ms.lex);
-    ms.dense.push(r.ms.dense);
-    ms.total.push(r.ms.total);
+    ms.push(r.ms);
     if (r.partial) partial++;
     if (r.lex?.stats.earlyStop) earlyStops++;
   }
   for (const x of Object.values(w)) await x.write(runsDir);
   console.log(
     `production rows: reads p99 ${pct(reads, 0.99)}, bytes p99 ${(pct(bytes, 0.99) / 1024).toFixed(0)} KB, ` +
-      `total p50 ${pct(ms.total, 0.5).toFixed(1)} ms, partial ${partial}, early stops ${earlyStops}`,
+      `total p50 ${pct(ms, 0.5).toFixed(1)} ms, partial ${partial}, early stops ${earlyStops}`,
   );
 
   // ---- exact references (A, A1, A2) --------------------------------------------------------
@@ -225,7 +232,7 @@ async function run(inDir: string, siteDir: string): Promise<void> {
     production: {
       reads: dist(reads),
       bytes: dist(bytes),
-      ms_node: { lex: dist(ms.lex), dense: dist(ms.dense), total: dist(ms.total) },
+      ms_node: { total: dist(ms) },
       partial,
       lexical_early_stops: earlyStops,
     },

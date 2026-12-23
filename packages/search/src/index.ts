@@ -34,3 +34,12 @@ export {
   packPaths,
   searchLexical,
 } from "./lexical.js";
+export {
+  BROWSER_BUDGET,
+  BROWSER_FILTERED_BUDGET,
+  type RetrievalBudget,
+  type RetrieveOptions,
+  type RetrieveResult,
+  retrieve,
+  SERVER_BUDGET,
+} from "./retrieve.js";

@@ -37,7 +37,8 @@ Two kinds of claims need evidence:
 | Significance | Paired randomisation test (10k permutations) between adjacent rows. 95% bootstrap CIs. Holm correction across the table. |
 | Index | Bytes per structure, bits/posting, compression ratio vs raw, build time, file count |
 | ANN | Recall@10/100 vs exact, vectors scanned, CPU µs/query |
-| Serving | Server-Timing p50/p95/p99 per stage, `cpuTime` p50/p99 (production logs), work units, subrequests/search |
+| Serving | Server-Timing p50/p95/p99 per stage, `cpuTime` p50/p99 per endpoint (`/v1/search/embed`, `/v1/search/rank`, `GET /v1/search`; production logs), work units, subrequests/search |
+| Browser (ADR-031) | time to first results and to final results in a fresh and a warm browser (Playwright, 4G throttling), bytes downloaded per search, longest main-thread task on a 4× slowed CPU |
 | Budget | Neurons/search by bucket, requests/day headroom, D1 rows written/day |
 | Deep/Ask | Recall@50 vs standard, judge precision vs human, citation-support rate, unsupported-sentence rate, neurons/run |
 

@@ -16,11 +16,13 @@ flowchart LR
   OUT -. browser renders cards, then .-> RR[POST /v1/search/rerank\nseparate invocation]
   RR --> CE[Cross-encoder on card text → blend → reorder]
 ```
+**Where each stage runs (ADR-031).** Parsing, lexical retrieval and dense retrieval run **in the browser** over the static index files, with the same `@rpde/search` code the Worker has. The Worker embeds the query (`GET /v1/search/embed`) and ranks the candidate ids (`POST /v1/search/rank`: feature store, filters, delta, RRF, LTR, sort, facets). `GET /v1/search` still runs the whole cascade in the Worker, with a smaller retrieval budget (§9), for API clients and as the browser's fallback.
+
 Search is **two-step** (ADR-025). Step 1 returns a ranked list as soon as LTR finishes, and the browser renders it from the card store. Step 2, only when query performance prediction says reranking will help, is a separate request that reranks the top 25. It gets its own CPU and subrequest budget, and the first results never wait for it.
 
 | Mode | Stages | Server CPU target | Neurons/search |
 |---|---|---|---|
-| `quick` | parse → lexical + dense + delta → RRF → LTR | ≤ 8 ms | ~0.02 |
+| `quick` | parse → lexical + dense (browser) → delta → RRF → LTR (Worker) | embed ≤ 9 ms, rank ≤ 9 ms (two invocations) | ~0.03 |
 | `standard` (default) | quick + adaptive rerank call (separate invocation) | ≤ 8 ms + ≤ 6 ms | ~0.9 when reranked |
 | `deep` / `ask` | DeepSearchDO state machine (§8) | per-step ≤ 8 ms | ~600–800 per run (shared budget) or BYOK |
 
@@ -143,26 +145,31 @@ Rerank only when it is likely to help **and** budget remains:
 - Guards: Turnstile + login, ≤ 3 runs/user/day, a global bucket of ~5,500 neurons/day, and a per-run hard cap. Abstracts are wrapped as delimited data, never as instructions. Output schemas are fixed with Zod.
 - Results are persisted to `deep_runs`. Judgements are kept, de-identified, for LTR training.
 
-## 9. CPU and I/O budget per search (measured in Phase 0, re-verified in Phase 1)
-**Step 1, `GET /v1/search`:**
-| Step | CPU | I/O |
+## 9. CPU and I/O budget per search (measured in Phase 0, re-measured on Cloudflare in spike 08)
+Spike 08 measured the full in-Worker search on Cloudflare at ~15–20 ms CPU p50 (receiving ~1.2 MB of index files ≈ 5 ms, lexical scoring ≈ 11 ms, both engines ≈ 15 ms; Cloudflare's machines ran the same code ~3× slower than the dev PC). Cutting the work to fit 10 ms lowered nDCG@10 from 0.442 to 0.404 and still did not fit. So retrieval moved to the browser (ADR-031), and the Worker's search work is split into two small requests.
+
+**Retrieval budgets** (`@rpde/search` `retrieve()`; the same code runs in the browser, the Worker and the evaluation):
+| Budget | Used by | Terms | Lexical top | Work units | Tails | Dense top | Reads | Dense bytes |
+|---|---|---|---|---|---|---|---|---|
+| `BROWSER_BUDGET` | web app, evaluation row C0 | 12 | 300 | 200,000 | 2 | 100 | 20 | 750 KB |
+| `BROWSER_FILTERED_BUDGET` | web app, when a filter is set (over-fetch, so filters still leave a full page) | 12 | 1,000 | 200,000 | 2 | 400 | 20 | 750 KB |
+| `SERVER_BUDGET` | `GET /v1/search` (API clients, browser fallback) | 6 | 300 | 20,000 | 0 | 100 | 12 | 400 KB |
+
+The browser budget is exactly the configuration evaluated on LitSearch (row C0), so moving retrieval did not change result quality: the evaluation runner calls the same `retrieve()` with `BROWSER_BUDGET` and its rankings are identical. `SERVER_BUDGET` is smaller because `GET /v1/search` still runs under the 10 ms limit; its cost is measured and reported, not gated.
+
+**Worker CPU per search (ADR-031 gate: p99 ≤ 9 ms each, zero failures over 400 searches):**
+| Request | Work | I/O |
 |---|---|---|
-| Parse, classify, plan | 0.3 ms | — |
-| BudgetDO reserve | 0.1 ms | 1 DO call |
-| Wave A reads: ≤ 12 packs + 8–12 clusters (~1.1–1.3 MB) | ~3.5 ms | ≤ 20 asset reads |
-| Wave B reads: ≤ 2 tails (≤ 256 KB), only if needed | ~0.5 ms | ≤ 2 asset reads |
-| Lexical scoring (≤ 200k postings) | 0.8–2.2 ms | — |
-| Dense (centroid probe + asymmetric code scan, ~4–6k candidates) | 0.6–0.9 ms at 100k papers; ~2.2 ms at 1M until the two-level probe ([04](04-storage-and-index-format.md) §8) | 1 AI call |
-| Delta | 0.3 ms | 1 D1 batch |
-| RRF + features + LTR | ~0.8 ms | — |
-| Diversify + JSON | 0.3 ms | — |
-| **Total** | **~7–8 ms p50, ≤ 9 ms target p99** | **≤ 25 subrequests** |
+| `GET /v1/search/embed` | parse, BudgetDO reserve, cache lookup, base64 encode | 1 AI call or 1 D1 read, 1 DO call |
+| `POST /v1/search/rank` | validate ≤ 32 KB body, feature-store lookups (hot set), delta, RRF, sort, facets, JSON | ≤ 4 feature chunks on a cold isolate, 1 D1 batch |
 
-Read costs measured on Cloudflare (spike 02b: waves A + B = 4 ms p50, 5 ms max); compute measured locally (spike 01). A cold isolate adds the staged hot-set load ([04](04-storage-and-index-format.md) §2.3), bounded to ~2–4 MB.
+Measured results are in [results/cloudflare-exit-check.md](results/cloudflare-exit-check.md).
 
-**Step 2, `POST /v1/search/rerank` (only when QPP says so):** verify token, ≤ 25 card reads (~2 MB worst case, ~4 ms), inflate 25 records, 1 AI call, blend: **≤ 6 ms CPU, ≤ 27 subrequests**.
+**In the browser:** retrieval reads ~0.7 MB (lexical) + ~0.5 MB (dense) on a cold cache, and nothing for files already cached. Scoring takes a few ms on a laptop and tens of ms on a mid-range phone.
 
-**Latency:** waves of uncached reads cost ~300–600 ms each, warm reads ~5–10 ms (spike 02). Step 1 is one wave in most searches, so cold-cache p50 is ~400–700 ms and warm-cache p50 ~150–250 ms (bounded by the query embedding). NFR-2 (p95 ≤ 600 ms) is measured on warm caches, and cold-cache latency is reported separately. A warm-up script (`tools/warm`) fetches the hot files before demos and evaluation runs; static-asset requests are free.
+**Step 2, `POST /v1/search/rerank` (only when QPP says so):** verify token, ≤ 25 card reads, inflate 25 records, 1 AI call, blend: **≤ 6 ms CPU, ≤ 27 subrequests** (target; Phase 3). Spike 08 measured reads at ~3.5–4 ms per MB, so ~2 MB of card blocks would not fit. If the measured cost is over budget, the browser, which already holds the cards it displays, sends the top-25 titles and snippets in the request body, and the token binds their hash.
+
+**Latency:** uncached edge reads cost ~300–600 ms per wave, cached ones ~5–10 ms (spike 02), and files already in the browser's HTTP cache cost nothing. The query embedding runs in parallel with lexical retrieval, so a search is bounded by the slower of the two, plus the `/rank` round trip. ADR-031 gate, measured in a real browser with 4G throttling (`apps/web/e2e/live.spec.ts`): first search in a fresh browser ≤ 1.5 s median, repeat search ≤ 400 ms median, and no frame with over 50 ms of script on a 4× slowed CPU (Long Animation Frames; rendering time is reported separately). Measured: 1.04 s, 182–190 ms and 29–35 ms ([results/split-search-live.md](results/split-search-live.md)). NFR-2 (p95 ≤ 600 ms) is measured on warm caches, and cold-cache latency is reported separately. A warm-up script (`tools/warm`) fetches the hot files before demos and evaluation runs; static-asset requests are free.
 
 A **work-unit governor** (postings decoded + vectors scanned + tree nodes visited + bytes read) stops expansion when a configurable limit is reached. Work units are deterministic, so CI can assert them, unlike wall-clock CPU time.
 

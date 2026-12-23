@@ -12,7 +12,7 @@ Two surfaces:
 | Paper keys | Stable external keys: `oa:W2741809807`, `arxiv:1706.03762`, `doi:10.48550/arxiv.1706.03762`, `s2:13756489` (Semantic Scholar corpus id, for papers with no other id). A paper's canonical key is the first of these it has, in that order, and is stored on its card (04 §5.1). Lookups also accept bare `W…` ids, DOIs and DOI URLs. Internal doc IDs are never exposed in URLs (they change per index version). |
 | Pagination | `page` + `size` (≤ 50), served from the top-200 pool for search. Cursor-based for library lists. |
 | Headers (response) | `X-Request-Id`, `X-Index-Version`, `Server-Timing` (`parse;dur=…, lex;dur=…, dense;dur=…, delta;dur=…, ltr;dur=…, ce;dur=…`) |
-| Caching | Search responses `Cache-Control: private, max-age=60`. Feeds `public, max-age=21600`. Static index `public, max-age=31536000, immutable`. |
+| Caching | `GET /v1/search` `Cache-Control: private, max-age=60`; `/v1/search/embed` `private, max-age=86400` (`no-store` when there is no vector); `/v1/search/rank` `private, no-store`. `/idx/manifest.json` `public, max-age=60, must-revalidate`. Feeds `public, max-age=21600`. Static index `public, max-age=31536000, immutable`. |
 | Auth | Session cookie `rpde_session` (HttpOnly, Secure, SameSite=Lax). Mutating requests need the `Origin` header to match. |
 | Idempotency | `PUT` and `DELETE` are idempotent. `POST /deep` accepts an `Idempotency-Key`. |
 
@@ -22,9 +22,11 @@ Two surfaces:
   "status": 429, "detail": "Deep Search budget resets at 00:00 UTC.", "instance": "/v1/deep",
   "request_id": "01JF…", "retry_after_s": 14400 }
 ```
-Problem types: `validation-error` (400), `unauthenticated` (401), `forbidden` (403), `not-found` (404), `rate-limited` (429), `budget-exhausted` (429), `upstream-unavailable` (503), `internal` (500).
+Problem types: `validation-error` (400), `unauthenticated` (401), `forbidden` (403), `not-found` (404), `index-version-mismatch` (409, carries `index_version`: the live version), `rate-limited` (429), `budget-exhausted` (429), `upstream-unavailable` (503), `internal` (500).
 
 ## 2. Search
+The web app searches in two calls around retrieval it runs itself (ADR-031, doc 03 §7.1): `GET /v1/search/embed` (§2.1), then `POST /v1/search/rank` (§2.2). `GET /v1/search` runs the whole search in the Worker. It is the API for clients that do not run JavaScript and the web app's fallback; to stay within Workers Free CPU it retrieves with a smaller budget (`SERVER_BUDGET`: 6 query terms, no long-list tails; doc 06 §9), so long queries can rank slightly differently from the web app.
+
 ### `GET /v1/search`
 | Param | Type | Default | Constraints |
 |---|---|---|---|
@@ -60,7 +62,8 @@ Result cards are **not** in the response for base-index papers (ADR-025): the br
 **`degraded` values** (the search still answers; each names what is missing):
 | Value | Meaning |
 |---|---|
-| `dense` | the query embedding failed or timed out (1.5 s); results are lexical only |
+| `dense` | the query embedding failed or timed out (1.5 s), or the index was built with another embedding model (ADR-030); results are lexical only |
+| `dense_pending` | web app only: the keyword ranking shown while the vector side finishes; replaced by the full ranking |
 | `dense_budget` | the daily `embed_query` neuron bucket is empty; results are lexical only |
 | `lexical`, `delta`, `navigational` | that candidate source failed (logged with the request id) |
 | `delta_lexical` | the match guard skipped new papers' full-text search (the query is too common, ADR-022) |
@@ -69,6 +72,32 @@ Result cards are **not** in the response for base-index papers (ADR-025): the br
 | `ltr` | `mode=standard` was asked for but the index has no LTR model yet; the fused order is returned |
 
 `partial: true` means the per-search read budget (doc 04 §2.1) stopped a candidate source early. `query.warnings` lists filters that could not be applied exactly: `type=proceedings` is approximated as "not a preprint", and `min_citations` compares quantised log counts, so papers up to one quantisation step below the threshold can pass. `cites:`/`citedby:` clauses are only evaluated by Deep Search. With `explain=true` the response also carries per-result ranks and RRF scores, and a `stats` object (asset reads and bytes, engine counters, delta rows read).
+
+### 2.1 `GET /v1/search/embed`
+`q` as in `GET /v1/search` (required, ≤ 500 characters). Returns the query vector for retrieval in the browser:
+```json
+{ "model": "@cf/qwen/qwen3-embedding-0.6b", "dim": 1024,
+  "query_instruction": "Given a web search query, retrieve relevant passages that answer the query",
+  "vector": "Xyf3pTag…", "degraded": [] }
+```
+`vector` is base64 of `dim` little-endian float16 values (2 KiB for 1,024 dimensions), embedded from the dense text of the parsed query. The browser uses it only if `model`, `dim` and `query_instruction` match its index manifest. Failures are values: `vector: null` with `degraded` `["dense_budget"]` (neuron bucket empty) or `["dense"]` (AI error, or the deployed index uses another model, in which case no neurons are spent). Header `X-Embed-Source: memory | d1 | ai | none`.
+
+### 2.2 `POST /v1/search/rank`
+The query string is exactly `GET /v1/search`'s (same parameters, validation and response shape). The JSON body (≤ 32 KB) carries the browser's candidates:
+```json
+{ "v": 13, "lex": [731845, 98120], "dense": [120334, 731845], "pins": [],
+  "df": { "retriev": 8123 }, "degraded": [], "partial": false, "reads": 14, "bytes": 1187000 }
+```
+| Field | Rule |
+|---|---|
+| `v` | the index version the ids come from; if it is not the live version the answer is 409 `index-version-mismatch` (the browser reloads the manifest and retries once) |
+| `lex`, `dense` | ids in engine order, or null when that engine did not run; ≤ 1,000 and ≤ 400 ids, each < `n_docs` |
+| `pins` | ≤ 3 ids resolved from pasted DOIs / arXiv / OpenAlex ids |
+| `df` | base-index document frequency of the query terms (the delta match guard, ADR-022); terms the server's parse of `q` does not contain are ignored |
+| `degraded` | the browser's own retrieval flags: `lexical`, `dense`, `dense_budget`, `dense_pending`, `partial-exclusion`, `navigational` |
+| `partial`, `reads`, `bytes` | read-budget outcome; `reads`/`bytes` are echoed in `stats` with `explain=true` |
+
+Unknown fields are rejected (400). The server applies the feature-store filters, merges the D1 delta, fuses, sorts and pages exactly as `GET /v1/search` does; `stats.retrieval` is `"browser"`.
 
 ### `POST /v1/search/rerank`
 Body `{ "rerank_token": string }`. The token is an HMAC over the query, the top-25 doc ids, `index_version` and a 2-minute expiry, so it can only rerank that result list, once. Response `200 { "order": [doc, …], "ce": [score, …] }`; `409` for an expired or reused token; `429` (`budget-exhausted`) when the rerank bucket is empty. The browser keeps the original order on any error.
@@ -132,7 +161,7 @@ The CI token is an HMAC-signed bearer token (secret `CI_TOKEN_SECRET`), with a n
 ## 7. Rate limits (enforced in BudgetDO)
 | Class | Anonymous (per IP) | Signed-in (per user) |
 |---|---|---|
-| `/v1/search` | 30/min, 1,000/day | 90/min, 3,000/day |
+| `/v1/search`, and one search = one `/v1/search/embed` + one `/v1/search/rank` | 30/min, 1,000/day | 90/min, 3,000/day |
 | `/v1/search/rerank` | 1 per `rerank_token` (tokens are only issued with searches) | same |
 | `/v1/papers/*` (API) | 30/min | 60/min |
 | `/v1/deep` | not allowed | 3 runs/day (unlimited with BYOK, still 20/day) |

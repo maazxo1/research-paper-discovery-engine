@@ -1,4 +1,12 @@
 export {
+  type AbortableFetch,
+  type AbortSignalLike,
+  AssetTimeoutError,
+  BROWSER_HEDGE,
+  type HedgeOptions,
+  hedgedFetcher,
+} from "./hedged.js";
+export {
   FIRST_REQUEST_CHUNKS,
   HotSet,
   LATER_REQUEST_CHUNKS,

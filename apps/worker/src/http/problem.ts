@@ -11,6 +11,7 @@ export type ProblemType =
   | "budget-exhausted"
   | "upstream-unavailable"
   | "index-unavailable"
+  | "index-version-mismatch"
   | "internal";
 
 const STATUS: Record<ProblemType, number> = {
@@ -22,6 +23,7 @@ const STATUS: Record<ProblemType, number> = {
   "budget-exhausted": 429,
   "upstream-unavailable": 503,
   "index-unavailable": 503,
+  "index-version-mismatch": 409,
   internal: 500,
 };
 
@@ -34,6 +36,7 @@ const TITLE: Record<ProblemType, string> = {
   "budget-exhausted": "Daily AI budget exhausted",
   "upstream-unavailable": "Upstream service unavailable",
   "index-unavailable": "Search index unavailable",
+  "index-version-mismatch": "Index version changed",
   internal: "Internal error",
 };
 

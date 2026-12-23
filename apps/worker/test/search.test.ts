@@ -1,5 +1,5 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
-import { DELTA_ID_BASE } from "@rpde/search";
+import { DELTA_ID_BASE, SERVER_BUDGET } from "@rpde/search";
 import { beforeEach, describe, expect, it } from "vitest";
 import { BUCKETS, budget, validReservation } from "../src/budget.js";
 import {
@@ -234,7 +234,7 @@ describe("GET /v1/search", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("x-index-version")).toBe("1");
     expect(res.headers.get("cache-control")).toBe("private, max-age=60");
-    expect(res.headers.get("server-timing")).toMatch(/lex;dur=[\d.]+.*total;dur=[\d.]+/);
+    expect(res.headers.get("server-timing")).toMatch(/retrieve;dur=[\d.]+.*total;dur=[\d.]+/);
     expect(body.index_version).toBe(1);
     expect(body.partial).toBe(false);
     expect(body.degraded).toEqual(["dense_budget"]);
@@ -293,6 +293,14 @@ describe("GET /v1/search", () => {
     expect(body.degraded).toContain("dense_budget");
     expect(body.results.length).toBeGreaterThan(0);
     for (const r of body.results) expect(r.explain?.dense_rank).toBeNull();
+  });
+
+  it("names its own smaller term cap when a long query is cut (SERVER_BUDGET)", async () => {
+    const long = "graph neural networks for molecular property prediction with attention";
+    const { body } = await search(`q=${q(long)}&mode=quick`, lexicalOnly);
+    expect(body.query.terms).toHaveLength(SERVER_BUDGET.maxTerms);
+    expect(body.query.warnings).toContain(`only ${SERVER_BUDGET.maxTerms} search terms are used`);
+    expect(body.query.warnings.filter((w) => w.includes("search terms"))).toHaveLength(1);
   });
 
   it("standard mode reports the missing LTR model instead of failing", async () => {

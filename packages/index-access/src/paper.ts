@@ -174,23 +174,39 @@ export class PaperReader {
     return (await this.cardBlock(doc)).card(doc & ((1 << BLOCK_SHIFT) - 1));
   }
 
-  /** Cards for many docs, reading each block once. Missing reads (budget) are skipped. */
-  async cardsOf(docs: readonly number[]): Promise<{ cards: Map<number, Card>; partial: boolean }> {
+  /**
+   * Cards for many docs, reading each block once. Missing reads (budget) are skipped.
+   *
+   * With `onBlock`, the docs are taken to be in display order: the block holding the first
+   * doc is read on its own first, so the top results can be shown before the other blocks
+   * (which then load in parallel) have shared its bandwidth. `onBlock` is called with the
+   * cards read so far after each block.
+   */
+  async cardsOf(
+    docs: readonly number[],
+    onBlock?: (cards: ReadonlyMap<number, Card>) => void,
+  ): Promise<{ cards: Map<number, Card>; partial: boolean }> {
     const cards = new Map<number, Card>();
     let partial = false;
     const blocks = [...new Set(docs.map((d) => d >>> BLOCK_SHIFT))];
-    await Promise.all(
-      blocks.map(async (b) => {
-        try {
-          const r = await this.cardBlock(b << BLOCK_SHIFT);
-          for (const d of docs)
-            if (d >>> BLOCK_SHIFT === b) cards.set(d, r.card(d & ((1 << BLOCK_SHIFT) - 1)));
-        } catch (e) {
-          if (!(e instanceof ReadBudgetError)) throw e;
-          partial = true;
-        }
-      }),
-    );
+    const read = async (b: number) => {
+      try {
+        const r = await this.cardBlock(b << BLOCK_SHIFT);
+        for (const d of docs)
+          if (d >>> BLOCK_SHIFT === b) cards.set(d, r.card(d & ((1 << BLOCK_SHIFT) - 1)));
+        onBlock?.(cards);
+      } catch (e) {
+        if (!(e instanceof ReadBudgetError)) throw e;
+        partial = true;
+      }
+    };
+    const [lead, ...rest] = blocks;
+    if (onBlock !== undefined && lead !== undefined) {
+      await read(lead);
+      await Promise.all(rest.map(read));
+    } else {
+      await Promise.all(blocks.map(read));
+    }
     return { cards, partial };
   }
 

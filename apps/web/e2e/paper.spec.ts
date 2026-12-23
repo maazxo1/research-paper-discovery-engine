@@ -80,9 +80,7 @@ test("lookup by keyboard, and not-found for unknown ids", async ({ page }) => {
   await expect(page.getByText("We couldn't find that paper.")).toBeVisible();
 });
 
-test("search by keyboard: results come from the Worker, cards from static files", async ({
-  page,
-}) => {
+test("search by keyboard: retrieval in the browser, ranking in the Worker", async ({ page }) => {
   const { paper42 } = fixture();
   const searches: string[] = [];
   page.on("request", (r) => {
@@ -106,7 +104,8 @@ test("search by keyboard: results come from the Worker, cards from static files"
     path: `test-results/search-${test.info().project.name}.png`,
     fullPage: true,
   });
-  expect(searches).toEqual(["/v1/search"]);
+  // ADR-031: the browser reads the index itself; the Worker only embeds and ranks.
+  expect([...new Set(searches)].sort()).toEqual(["/v1/search/embed", "/v1/search/rank"]);
 
   await hit.click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(paper42.title);

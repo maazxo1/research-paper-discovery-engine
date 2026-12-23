@@ -1,0 +1,344 @@
+/**
+ * ADR-031 gate on Cloudflare: the web app's split search, measured where the 10 ms Workers
+ * Free CPU limit applies. Each search runs the web app's real search module
+ * (`browserSearchApi`) from Node: retrieval over the deployed static index, then
+ * `GET /v1/search/embed` and `POST /v1/search/rank`, exactly the requests a browser makes.
+ * `wrangler tail` records Cloudflare's own `cpuTime` and outcome for each of them.
+ *
+ *   pnpm --filter @rpde/web probe:split --base https://rpde.<account>.workers.dev
+ *     [--n 200] [--passes 2] [--in out/sample]
+ *
+ * Gates (doc 10, Phase 2 exit as amended by ADR-031): embed and rank `cpuTime` p99 ≤ 9 ms
+ * each; zero failed requests, zero non-ok tail outcomes, no fallback to `GET /v1/search`.
+ * Writes docs/results/cloudflare-exit-check.{md,json}. Cost: one query embedding per new query
+ * (~0.03–0.05 neurons; repeats are served from the Worker's embedding cache).
+ */
+import { mkdir, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { type Dist, dist } from "@rpde/eval-runner/json-stream";
+import { loadProbeQueries, type ProbeQuery } from "@rpde/eval-runner/queries";
+import {
+  failureOf,
+  isFreshIsolate,
+  startTail,
+  stopTail,
+  type TailEvent,
+  tailPath,
+} from "@rpde/eval-runner/tail";
+import { browserSearchApi } from "../src/lib/browser-search.js";
+import { browserIndexSource, createIndexClient } from "../src/lib/index-client.js";
+import type { SearchResponse } from "../src/lib/search-api.js";
+
+const REPO = resolve(import.meta.dirname, "../../..");
+export const CPU_P99_GATE_MS = 9;
+const ENDPOINTS = ["/v1/search/embed", "/v1/search/rank"] as const;
+type Endpoint = (typeof ENDPOINTS)[number];
+
+interface Call {
+  readonly path: string;
+  readonly status: number;
+  readonly failure: string | null;
+  /** Wall time of the request as seen from this PC. */
+  readonly ms: number;
+}
+
+interface Sample {
+  readonly pass: number;
+  readonly kind: ProbeQuery["kind"];
+  readonly q: string;
+  readonly ms: number;
+  readonly calls: readonly Call[];
+  readonly degraded: readonly string[];
+  readonly reads: number | null;
+  readonly bytes: number | null;
+  readonly fallback: boolean;
+  readonly error: string | null;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function main(): Promise<void> {
+  const { values } = parseArgs({
+    options: {
+      base: { type: "string" },
+      n: { type: "string", default: "200" },
+      passes: { type: "string", default: "2" },
+      in: { type: "string", default: join(REPO, "out/sample") },
+      /** Pause between searches: wrangler tail samples events when requests come back to back. */
+      "gap-ms": { type: "string", default: "0" },
+    },
+  });
+  if (!values.base) throw new Error("--base is required");
+  const base = values.base.replace(/\/$/, "");
+  const passes = Number(values.passes);
+  const gap = Number(values["gap-ms"]);
+  const work = await loadProbeQueries(resolve(values.in), Number(values.n));
+
+  // One index client for the whole run, as in one browser tab (manifest and centroids are
+  // read once). Node has no HTTP cache, so every search downloads its packs and clusters.
+  const getClient = createIndexClient(browserIndexSource(base));
+  let calls: Call[] = [];
+  let fallback = false;
+  const api = browserSearchApi({
+    getClient,
+    fetch: async (input, init) => {
+      const path = String(input);
+      const t0 = performance.now();
+      const res = await fetch(base + path, init);
+      let failure: string | null = null;
+      if (!res.ok) {
+        const text = await res.clone().text();
+        let body: { type?: string } = {};
+        try {
+          body = JSON.parse(text) as typeof body;
+        } catch {
+          // Cloudflare's own error pages are text, e.g. "error code: 1102".
+        }
+        failure = failureOf(res.status, body, text);
+      }
+      calls.push({
+        path: new URL(path, base).pathname,
+        status: res.status,
+        failure,
+        ms: performance.now() - t0,
+      });
+      return res;
+    },
+    fallback: async () => {
+      fallback = true;
+      throw new Error("the browser search fell back to GET /v1/search");
+    },
+  });
+
+  const tail = startTail(join(REPO, "apps/worker"));
+  await sleep(8000); // let the tail session connect before the first request
+  const samples: Sample[] = [];
+  for (let pass = 1; pass <= passes; pass++) {
+    for (const w of work) {
+      calls = [];
+      fallback = false;
+      const query = new URLSearchParams({ q: w.q, mode: "quick", explain: "true" }).toString();
+      const t0 = performance.now();
+      let r: SearchResponse | null = null;
+      let error: string | null = null;
+      try {
+        r = await api(query, undefined, undefined);
+      } catch (e) {
+        error = e instanceof Error ? e.message : String(e);
+      }
+      const stats = (r as { stats?: { reads?: number; bytes?: number } } | null)?.stats;
+      samples.push({
+        pass,
+        kind: w.kind,
+        q: w.q,
+        ms: performance.now() - t0,
+        calls,
+        degraded: r?.degraded ?? [],
+        reads: stats?.reads ?? null,
+        bytes: stats?.bytes ?? null,
+        fallback,
+        error,
+      });
+      if (gap > 0) await sleep(gap);
+    }
+    console.log(`pass ${pass}: ${work.length} searches`);
+  }
+  await sleep(10_000); // tail events arrive a few seconds after the response
+  stopTail(tail.proc);
+
+  const summary = summarize(base, samples, tail.events, passes, gap);
+  await writeReport(summary);
+  console.log(JSON.stringify(summary.gates));
+  if (!Object.values(summary.gates).every((g) => g.pass)) process.exitCode = 1;
+}
+
+type Summary = ReturnType<typeof summarize>;
+
+function count<T>(xs: Iterable<T>, key: (x: T) => string | null): Record<string, number> {
+  const m: Record<string, number> = {};
+  for (const x of xs) {
+    const k = key(x);
+    if (k !== null) m[k] = (m[k] ?? 0) + 1;
+  }
+  return m;
+}
+
+function summarize(
+  base: string,
+  samples: readonly Sample[],
+  events: readonly TailEvent[],
+  passes: number,
+  gap: number,
+) {
+  const perEndpoint = Object.fromEntries(
+    ENDPOINTS.map((p) => {
+      const evs = events.filter((e) => tailPath(e) === p);
+      const cpu = evs.map((e) => e.cpuTime).filter((x): x is number => typeof x === "number");
+      const requests = samples.flatMap((s) => s.calls).filter((c) => c.path === p).length;
+      return [
+        p,
+        {
+          requests,
+          tail_events: evs.length,
+          cpu_ms: dist(cpu),
+          cpu_ms_fresh_isolate: dist(
+            evs
+              .filter(isFreshIsolate)
+              .map((e) => e.cpuTime)
+              .filter((x): x is number => typeof x === "number"),
+          ),
+          cpu_ms_warm_isolate: dist(
+            evs
+              .filter((e) => !isFreshIsolate(e))
+              .map((e) => e.cpuTime)
+              .filter((x): x is number => typeof x === "number"),
+          ),
+          outcomes: count(evs, (e) => e.outcome ?? "unknown"),
+        },
+      ];
+    }),
+  ) as Record<
+    Endpoint,
+    {
+      requests: number;
+      tail_events: number;
+      cpu_ms: Dist;
+      cpu_ms_fresh_isolate: Dist;
+      cpu_ms_warm_isolate: Dist;
+      outcomes: Record<string, number>;
+    }
+  >;
+
+  const allCalls = samples.flatMap((s) => s.calls);
+  const failedCalls = allCalls.filter((c) => c.failure !== null);
+  const failedSearches = samples.filter((s) => s.error !== null || s.fallback);
+  const notOk = ENDPOINTS.reduce(
+    (n, p) =>
+      n +
+      Object.entries(perEndpoint[p].outcomes)
+        .filter(([o]) => o !== "ok")
+        .reduce((a, [, v]) => a + v, 0),
+    0,
+  );
+  const ok = samples.filter((s) => s.error === null);
+  const embedCpu = perEndpoint["/v1/search/embed"].cpu_ms;
+  const rankCpu = perEndpoint["/v1/search/rank"].cpu_ms;
+  const gates = {
+    embed_cpu_p99: {
+      value: embedCpu.p99,
+      limit: CPU_P99_GATE_MS,
+      pass: embedCpu.n > 0 && embedCpu.p99 <= CPU_P99_GATE_MS,
+    },
+    rank_cpu_p99: {
+      value: rankCpu.p99,
+      limit: CPU_P99_GATE_MS,
+      pass: rankCpu.n > 0 && rankCpu.p99 <= CPU_P99_GATE_MS,
+    },
+    failed_requests: { value: failedCalls.length, limit: 0, pass: failedCalls.length === 0 },
+    failed_searches: {
+      value: failedSearches.length,
+      limit: 0,
+      pass: failedSearches.length === 0,
+    },
+    non_ok_tail_outcomes: { value: notOk, limit: 0, pass: notOk === 0 },
+  };
+  return {
+    base,
+    when: new Date().toISOString(),
+    searches: samples.length,
+    endpoints: perEndpoint,
+    failures: count(failedCalls, (c) => `${c.path} ${c.failure}`),
+    errors: count(failedSearches, (s) => s.error ?? "fallback"),
+    degraded: count(
+      ok.flatMap((s) => s.degraded),
+      (d) => d,
+    ),
+    browser_reads: dist(ok.map((s) => s.reads).filter((x): x is number => x !== null)),
+    browser_bytes: dist(ok.map((s) => s.bytes).filter((x): x is number => x !== null)),
+    search_ms_by_pass: Object.fromEntries(
+      Array.from({ length: passes }, (_, i) => [
+        i + 1,
+        dist(ok.filter((s) => s.pass === i + 1).map((s) => s.ms)),
+      ]),
+    ),
+    /** The slowest searches, with where their time went. */
+    slowest: [...samples]
+      .sort((a, b) => b.ms - a.ms)
+      .slice(0, 5)
+      .map((x) => ({
+        pass: x.pass,
+        q: x.q,
+        ms: Math.round(x.ms),
+        calls: x.calls.map((c) => `${c.path.split("/").pop()} ${c.status} ${Math.round(c.ms)} ms`),
+      })),
+    gap_ms: gap,
+    gates,
+  };
+}
+
+const fmt = (d: Dist, unit = "", scale = 1) =>
+  d.n === 0
+    ? "no data"
+    : `p50 ${(d.p50 / scale).toFixed(1)}${unit}, p90 ${(d.p90 / scale).toFixed(1)}${unit}, ` +
+      `p99 ${(d.p99 / scale).toFixed(1)}${unit}, max ${(d.max / scale).toFixed(1)}${unit} (n = ${d.n})`;
+
+const list = (m: Record<string, number>): string =>
+  Object.keys(m).length === 0
+    ? "none"
+    : Object.entries(m)
+        .map(([k, v]) => `${k} ${v}`)
+        .join(", ");
+
+async function writeReport(s: Summary): Promise<void> {
+  const dir = join(REPO, "docs/results");
+  await mkdir(dir, { recursive: true });
+  const mark = (b: boolean) => (b ? "pass" : "**FAIL**");
+  const g = s.gates;
+  const md = [
+    "# Phase 2 exit check on Cloudflare (split search, ADR-031)",
+    "",
+    `Generated by \`pnpm --filter @rpde/web probe:split\` on ${s.when.slice(0, 10)} against the deployed Worker (Workers Free). ` +
+      `${s.searches} searches, ${s.gap_ms} ms apart (LitSearch questions and three-word keyword versions of them, \`mode=quick\`), each run by the web app's own ` +
+      "search module: retrieval over the static index, then `GET /v1/search/embed` and `POST /v1/search/rank`. " +
+      "CPU and outcomes are Cloudflare's own, from `wrangler tail`.",
+    "",
+    "| Gate | Measured | Limit | Result |",
+    "|---|---|---|---|",
+    `| \`/v1/search/embed\` CPU p99 | ${g.embed_cpu_p99.value.toFixed(1)} ms | ≤ ${CPU_P99_GATE_MS} ms | ${mark(g.embed_cpu_p99.pass)} |`,
+    `| \`/v1/search/rank\` CPU p99 | ${g.rank_cpu_p99.value.toFixed(1)} ms | ≤ ${CPU_P99_GATE_MS} ms | ${mark(g.rank_cpu_p99.pass)} |`,
+    `| Failed Worker requests | ${g.failed_requests.value} | 0 | ${mark(g.failed_requests.pass)} |`,
+    `| Failed searches or fallbacks | ${g.failed_searches.value} | 0 | ${mark(g.failed_searches.pass)} |`,
+    `| Non-ok tail outcomes (e.g. exceededCpu) | ${g.non_ok_tail_outcomes.value} | 0 | ${mark(g.non_ok_tail_outcomes.pass)} |`,
+    "",
+    ...ENDPOINTS.flatMap((p) => {
+      const e = s.endpoints[p as Endpoint];
+      return [
+        `- **\`${p}\`:** CPU ${fmt(e.cpu_ms, " ms")}; ${e.requests} requests, ${e.tail_events} tail events; outcomes: ${list(e.outcomes)}`,
+        `  - fresh isolates: ${fmt(e.cpu_ms_fresh_isolate, " ms")}; warm isolates: ${fmt(e.cpu_ms_warm_isolate, " ms")}`,
+      ];
+    }),
+    `- **Browser-side reads per search:** ${fmt(s.browser_reads)}`,
+    `- **Browser-side bytes per search:** ${fmt(s.browser_bytes, " KB", 1024)} (Node has no HTTP cache; a browser re-reads nothing it already holds)`,
+    ...Object.entries(s.search_ms_by_pass).map(
+      ([p, d]) => `- **Search time from this PC, pass ${p}:** ${fmt(d, " ms")}`,
+    ),
+    `- **Degraded flags:** ${list(s.degraded)}`,
+    `- **Failures:** ${list(s.failures)}; **errors:** ${list(s.errors)}`,
+    `- **Slowest searches:** ${s.slowest.map((x) => `${x.ms} ms (pass ${x.pass}; ${x.calls.join(", ")})`).join("; ")}`,
+    "",
+    "The previous run of this check measured the whole search inside the Worker and failed (CPU p99 66 ms, 156 of 400 searches stopped with error 1102). " +
+      "Spike 08 ([spike-08-search-cpu-on-cloudflare.md](../spikes/spike-08-search-cpu-on-cloudflare.md)) found why, and ADR-031 moved retrieval to the browser. " +
+      "The server-side `GET /v1/search`, kept for API clients and as the fallback, is measured separately in [cloudflare-server-search.md](cloudflare-server-search.md).",
+    "",
+  ].join("\n");
+  await writeFile(join(dir, "cloudflare-exit-check.md"), md);
+  await writeFile(join(dir, "cloudflare-exit-check.json"), `${JSON.stringify(s, null, 1)}\n`);
+}
+
+main()
+  .then(() => process.exit(process.exitCode ?? 0))
+  .catch((e: unknown) => {
+    console.error(e);
+    process.exit(1);
+  });
