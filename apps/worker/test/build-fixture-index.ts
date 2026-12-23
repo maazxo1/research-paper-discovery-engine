@@ -17,7 +17,7 @@ const { files, manifest } = buildIndex(corpus, {
   builtAt: "2026-12-23T00:00:00Z",
   gitSha: "test",
   snapshot: "fixture",
-  skipRecallGate: true,
+  skipAnnGate: true,
 });
 for (const f of [
   ...files,

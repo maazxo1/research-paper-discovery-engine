@@ -6,7 +6,7 @@ out/sample/
   arrays/*.bin            little-endian raw arrays, described by arrays.json
   arrays.json             {name: {dtype, shape, file}}
   litsearch-queries.json  evaluation queries with gold doc ids
-  meta.json               counts, dictionaries, recall gate value
+  meta.json               counts, dictionaries, ANN quality (gate value)
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ import pyarrow.parquet as pq
 from rpde_pipeline.config import RAW_LITSEARCH
 from rpde_pipeline.features import FeatureTable
 from rpde_pipeline.normalize import Paper
-from rpde_pipeline.vectors import Ivf, Pca
+from rpde_pipeline.vectors import NPROBE, NPROBE_MAX, AnnQuality, Ivf
 
 log = logging.getLogger(__name__)
 
@@ -45,9 +45,8 @@ def export(
     papers: Sequence[Paper],
     feats: FeatureTable,
     edges: tuple[npt.NDArray[np.int64], npt.NDArray[np.int64]],
-    pca: Pca,
     ivf: Ivf,
-    recall: float,
+    ann: AnnQuality,
     out: Path,
     model: str,
 ) -> dict[str, Any]:
@@ -103,14 +102,13 @@ def export(
     )
 
     arrays: dict[str, Any] = {}
-    _write_array(arrays, out, "proj_mean", pca.mean.astype(np.float32))
-    _write_array(arrays, out, "proj_w", pca.w.astype(np.float32))
+    # Arrays of an earlier layout must not linger next to the new ones.
+    for stale in (out / "arrays").glob("*.bin"):
+        stale.unlink()
     _write_array(arrays, out, "centroids_q", ivf.centroids_q)
     _write_array(arrays, out, "centroids_scale", ivf.centroids_scale.astype(np.float32))
     _write_array(arrays, out, "first_doc", ivf.first_doc.astype(np.uint32))
     _write_array(arrays, out, "codes", ivf.codes)
-    _write_array(arrays, out, "v_q", ivf.v_q)
-    _write_array(arrays, out, "v_scale", ivf.v_scale.astype(np.float32))
     (out / "arrays.json").write_text(json.dumps(arrays, indent=1))
 
     queries = _litsearch_queries(papers, doc_of_row)
@@ -120,10 +118,16 @@ def export(
     meta = {
         "n_docs": len(papers),
         "k": len(ivf.first_doc) - 1,
-        "dim": int(pca.w.shape[0]),
-        "proj_dim": int(pca.w.shape[1]),
+        "dim": int(ivf.centroids_q.shape[1]),
         "model": model,
-        "recall_at_100": recall,
+        "nprobe_default": NPROBE,
+        "nprobe_max": NPROBE_MAX,
+        "ann": {
+            "at_10_in_100": ann.at_10_in_100,
+            "at_100_in_100": ann.at_100_in_100,
+            "nprobe": ann.nprobe,
+            "n_queries": ann.n_queries,
+        },
         "fields": feats.fields,
         "subfields": feats.subfields,
         "in_corpus_edges": feats.in_corpus_edges,
@@ -142,7 +146,8 @@ def export(
 def _litsearch_queries(
     papers: Sequence[Paper], doc_of_row: npt.NDArray[np.int64]
 ) -> list[dict[str, Any]]:
-    by_s2 = {p.s2_corpus_id: i for i, p in enumerate(papers) if p.s2_corpus_id}
+    by_s2 = {a: i for i, p in enumerate(papers) for a in p.s2_aliases}
+    by_s2.update({p.s2_corpus_id: i for i, p in enumerate(papers) if p.s2_corpus_id})
     con = duckdb.connect()
     rows = con.execute(
         f"SELECT query_set, query, specificity, quality, corpusids "

@@ -11,7 +11,6 @@ import {
   writeGraphBlock,
   writeIdMap,
   writePack,
-  writeProjection,
   writeSuggest,
 } from "../src/index.js";
 
@@ -42,11 +41,12 @@ export function sampleManifest() {
     vector: {
       model: "@cf/baai/bge-m3",
       dim: 4,
-      proj_dim: 2,
       k: 2,
       code_bits: 1024,
       nprobe_default: 8,
-      recall_at_100: 0.95,
+      nprobe_max: 12,
+      ann_10_in_100: 0.84,
+      ann_100_in_100: 0.59,
     },
     features: {
       chunk_docs: 32768,
@@ -146,25 +146,14 @@ export function sampleFiles(): Record<string, Uint8Array> {
       { hash: termHash("dens passag"), df: 1, maxImpact: small.maxImpact, head: small.head },
     ]),
     tail: tails.finish(),
-    proj: writeProjection({
-      dim: 4,
-      projDim: 2,
-      mean: Float32Array.from([0.1, -0.2, 0.3, 0]),
-      w: Float32Array.from([1, 0, 0, 1, 0.5, 0.5, -1, 0.25]),
-    }),
     centroids: writeCentroids({
       k: 2,
-      projDim: 2,
+      dim: 4,
       scale: Float32Array.from([0.01, 0.02]),
-      c: Int8Array.from([127, -127, 5, 9]),
+      c: Int8Array.from([127, -127, 5, 9, -3, 0, 64, -64]),
       firstDoc: Uint32Array.from([0, 2, 3]),
     }),
-    cluster: writeCluster({
-      projDim: 2,
-      codes: Uint8Array.from({ length: 256 }, (_, i) => i),
-      v: Int8Array.from([1, -1, 100, -100]),
-      scale: [0.5, 0.25],
-    }),
+    cluster: writeCluster(Uint8Array.from({ length: 256 }, (_, i) => i)),
     graph: writeGraphBlock([
       {
         out: [1, 2, 900],

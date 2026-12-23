@@ -139,7 +139,7 @@ Sources: [D1 limits](https://developers.cloudflare.com/d1/platform/limits), [D1 
 ## 7. What makes this "advanced" (contribution summary)
 
 1. **Three-stage ranking cascade** (hybrid RRF → GBDT LTR evaluated inside a Worker → adaptive cross-encoder), as used by production engines, instead of "embed + cosine".
-2. **A custom storage engine served from a CDN:** an impact-ordered inverted index with quantisation and static pruning, an IVF vector index with binary codes + int8 rescoring, a columnar attribute store, a CSR citation graph, and an LSM-style delta + compaction. All of it runs under hard free-tier budgets (10 ms CPU, 20k files, 10k neurons/day).
+2. **A custom storage engine served from a CDN:** an impact-ordered inverted index with quantisation and static pruning, an IVF vector index with binary codes scored asymmetrically against the float query, a columnar attribute store, a CSR citation graph, and an LSM-style delta + compaction. All of it runs under hard free-tier budgets (10 ms CPU, 20k files, 10k neurons/day).
 3. **Citation-graph analytics** (PageRank, CiteRank, co-citation, coupling) computed offline with DuckDB and sparse linear algebra, then served as features.
 4. **Agentic Deep Search** on durable workflows, with LLM relevance judgements and explanations.
 5. **Rigorous evaluation:** LitSearch plus a self-generated citation-context benchmark, ablations for every stage, and latency SLOs.

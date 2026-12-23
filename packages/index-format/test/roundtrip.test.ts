@@ -6,6 +6,7 @@ import {
   type Card,
   CardBlockReader,
   ClusterReader,
+  clusterFileBytes,
   clusterOf,
   DocBlockReader,
   type DocRecord,
@@ -25,7 +26,6 @@ import {
   parseManifest,
   quantizeLogCount,
   readCentroids,
-  readProjection,
   readSuggest,
   splitPostings,
   TailFileReader,
@@ -38,7 +38,6 @@ import {
   writeGraphBlock,
   writeIdMap,
   writePack,
-  writeProjection,
   writeSuggest,
 } from "../src/index.js";
 import { sampleManifest } from "./samples.js";
@@ -310,27 +309,22 @@ describe("packs and tails", () => {
 });
 
 describe("vectors", () => {
-  it("round-trip the projection and centroids within f16 precision", () => {
+  it("round-trip the centroids (int8 values exact, scales within f16 precision)", () => {
     const dim = 16;
-    const projDim = 4;
-    const mean = Float32Array.from({ length: dim }, (_, i) => (i - 8) / 10);
-    const w = Float32Array.from({ length: dim * projDim }, (_, i) => Math.sin(i));
-    const p = readProjection(writeProjection({ dim, projDim, mean, w }), verify);
-    expect(p.dim).toBe(dim);
-    p.w.forEach((x, i) => {
-      expect(Math.abs(x - (w[i] as number))).toBeLessThan(1e-3);
-    });
     const k = 5;
+    const c = Int8Array.from({ length: k * dim }, (_, i) => (i % 255) - 127);
     const cs = readCentroids(
       writeCentroids({
         k,
-        projDim,
+        dim,
         scale: Float32Array.from([0.5, 0.25, 1, 2, 0.125]),
-        c: Int8Array.from({ length: k * projDim }, (_, i) => (i % 255) - 127),
+        c,
         firstDoc: Uint32Array.from([0, 10, 10, 25, 40, 41]),
       }),
       verify,
     );
+    expect(cs.dim).toBe(dim);
+    expect(cs.c).toEqual(c);
     expect([...cs.firstDoc]).toEqual([0, 10, 10, 25, 40, 41]);
     expect([...cs.scale]).toEqual([0.5, 0.25, 1, 2, 0.125]);
     expect(clusterOf(cs.firstDoc, 0)).toBe(0);
@@ -339,23 +333,21 @@ describe("vectors", () => {
     expect(clusterOf(cs.firstDoc, 41)).toBe(-1);
   });
 
-  it("serves cluster codes and vectors as aligned views", () => {
+  it("serves cluster codes as an aligned view, sized as clusterFileBytes says", () => {
     const n = 7;
-    const projDim = 128;
     const codes = Uint8Array.from({ length: n * 128 }, (_, i) => (i * 31) & 0xff);
-    const v = Int8Array.from({ length: n * projDim }, (_, i) => ((i * 7) % 255) - 127);
-    const scale = Array.from({ length: n }, (_, i) => 0.001 * (i + 1));
-    const file = writeCluster({ projDim, codes, v, scale });
-    const r = new ClusterReader(file, projDim, verify);
+    const file = writeCluster(codes);
+    expect(file.length).toBe(clusterFileBytes(n));
+    const r = new ClusterReader(file, verify);
     expect(r.n).toBe(n);
     expect(new Uint8Array(r.codes.buffer, r.codes.byteOffset, r.codes.byteLength)).toEqual(codes);
-    expect(r.v).toEqual(v);
-    for (let i = 0; i < n; i++)
-      expect(Math.abs(r.scale(i) / (scale[i] as number) - 1)).toBeLessThan(1e-3); // f16: ~11 bits
+    expect(r.codeBytes(3)).toEqual(codes.subarray(3 * 128, 4 * 128));
+    expect(() => r.codeBytes(n)).toThrow();
+    expect(() => writeCluster(new Uint8Array(100))).toThrow(RangeError);
     // misaligned input still works (copy path)
     const shifted = new Uint8Array(file.length + 1);
     shifted.set(file, 1);
-    const r2 = new ClusterReader(shifted.subarray(1), projDim);
+    const r2 = new ClusterReader(shifted.subarray(1));
     expect(r2.codes).toEqual(r.codes);
   });
 });

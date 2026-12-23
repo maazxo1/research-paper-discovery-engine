@@ -39,7 +39,12 @@ def _id_keys(p: Paper) -> list[str]:
 
 
 def merge_into(keep: Paper, dup: Paper) -> None:
-    """Fill gaps in `keep` from `dup`; never overwrite what `keep` already has."""
+    """Fill gaps in `keep` from `dup`; never overwrite what `keep` already has. The S2 ids
+    `keep` does not take over are kept as aliases, so labels on either record still resolve."""
+    aliases = {*keep.s2_aliases, *dup.s2_aliases}
+    if dup.s2_corpus_id and keep.s2_corpus_id and dup.s2_corpus_id != keep.s2_corpus_id:
+        aliases.add(dup.s2_corpus_id)
+    keep.s2_aliases = sorted(aliases - {keep.s2_corpus_id or dup.s2_corpus_id})
     for name in ("openalex_id", "s2_corpus_id", "year", "mag_id", "cited_by", "cites_last_2y"):
         if not getattr(keep, name):
             setattr(keep, name, getattr(dup, name))

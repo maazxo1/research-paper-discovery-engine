@@ -100,3 +100,25 @@ def test_dedup_does_not_merge_short_titles_or_distant_years() -> None:
     d = Paper(source="openalex", openalex_id=4, title="A long enough title for matching", year=2020)
     out, removed = deduplicate([a, b, c, d])
     assert removed == 0 and len(out) == 4
+
+
+def test_dedup_keeps_merged_s2_ids_as_aliases() -> None:
+    a = Paper(
+        source="litsearch",
+        s2_corpus_id=1,
+        title="A study of things and other things",
+        year=2023,
+        arxiv_id="2301.00001",
+    )
+    b = Paper(
+        source="litsearch", s2_corpus_id=2, title="A Study of Things and Other Things", year=2024
+    )
+    c = Paper(source="openalex", openalex_id=9, arxiv_id="2301.00001", title="x")
+    d = Paper(
+        source="litsearch", s2_corpus_id=3, title="Unrelated paper about something else", year=2020
+    )
+    out, removed = deduplicate([a, b, c, d])
+    assert removed == 2
+    assert out[0].s2_corpus_id == 1 and out[0].s2_aliases == [2]
+    assert out[0].openalex_id == 9
+    assert out[1].s2_aliases == []

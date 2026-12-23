@@ -79,15 +79,12 @@ export {
 export {
   assertLittleEndian,
   type Centroids,
-  type ClusterData,
   ClusterReader,
   CODE_BYTES,
   CODE_WORDS,
+  clusterFileBytes,
   clusterOf,
-  type Projection,
   readCentroids,
-  readProjection,
   writeCentroids,
   writeCluster,
-  writeProjection,
 } from "./vectors.js";

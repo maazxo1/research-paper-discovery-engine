@@ -30,7 +30,7 @@ const built = buildIndex(corpus, {
   builtAt: "2026-12-23T00:00:00Z",
   gitSha: "test",
   snapshot: "fixture",
-  skipRecallGate: true,
+  skipAnnGate: true,
 });
 const enc = (o: unknown): Uint8Array => new TextEncoder().encode(JSON.stringify(o));
 const files = [...built.files, { path: paths.manifest, bytes: enc(built.manifest) }];
@@ -148,12 +148,7 @@ describe("HotSet", () => {
 
     const r1 = await hot.prepare(all);
     expect(r1.warming).toBe(true);
-    expect(r1.loaded).toEqual([
-      paths.proj(1),
-      paths.centroids(1),
-      paths.feature(1, 0),
-      paths.feature(1, 1),
-    ]);
+    expect(r1.loaded).toEqual([paths.centroids(1), paths.feature(1, 0), paths.feature(1, 1)]);
     expect(hot.ready).toBe(true);
     expect(hot.centroids.k).toBe(5);
 
@@ -165,8 +160,8 @@ describe("HotSet", () => {
     expect(r3.warming).toBe(false);
     expect((await hot.prepare(all)).loaded).toEqual([]);
     expect(hot.chunkOf(3 * FEATURE_CHUNK_DOCS + 1)?.citesLog(1)).toBe(3);
-    expect(src.reads).toHaveLength(10); // proj, centroids, 8 chunks: each read exactly once
-    expect(new Set(src.reads).size).toBe(10);
+    expect(src.reads).toHaveLength(9); // centroids, 8 chunks: each read exactly once
+    expect(new Set(src.reads).size).toBe(9);
   });
 
   it("only loads chunks the request needs, and ignores ids past the last chunk", async () => {
@@ -188,7 +183,7 @@ describe("HotSet", () => {
     ]);
     const after = src.reads.slice(before);
     expect(after.sort()).toEqual(
-      [paths.centroids(1), paths.feature(1, 0), paths.feature(1, 1), paths.proj(1)].sort(),
+      [paths.centroids(1), paths.feature(1, 0), paths.feature(1, 1)].sort(),
     );
   });
 
@@ -197,7 +192,7 @@ describe("HotSet", () => {
     const inner = memorySource(files);
     const flaky: AssetSource = {
       get: (p) =>
-        fail && p === paths.proj(1) ? Promise.reject(new Error("network")) : inner.get(p),
+        fail && p === paths.centroids(1) ? Promise.reject(new Error("network")) : inner.get(p),
     };
     const hot = new HotSet(index, flaky);
     await expect(hot.prepare()).rejects.toThrow("network");

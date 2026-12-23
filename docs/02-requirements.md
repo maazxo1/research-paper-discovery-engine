@@ -83,7 +83,7 @@ Full-text indexing beyond a small optional subset, non-English UI, user-uploaded
 | NFR-4 | CPU | Worker `cpuTime` p99 ≤ 9 ms (Free limit 10 ms) |
 | NFR-5 | Deep Search | First results streamed ≤ 8 s, complete ≤ 60 s |
 | NFR-6 | Quality | Hybrid + LTR beats the BM25F baseline on LitSearch Recall@20 and nDCG@10 by a statistically significant margin (target ≥ +15 pts R@20) |
-| NFR-7 | ANN quality | IVF Recall@100 ≥ 0.93 vs exact search |
+| NFR-7 | ANN quality | IVF 10@100 ≥ 0.80 vs exact search (held-out paper queries); gold-paper recall vs exact dense search reported on LitSearch (ADR-027) |
 | NFR-8 | Freshness | New arXiv papers searchable ≤ 24 h after announcement |
 | NFR-9 | Capacity | ≥ 40k searches/day and ≥ 1,000 reranked searches/day within the free limits |
 | NFR-10 | Availability | Search 99.5% (7-day). Static browsing keeps working when the Worker quota is exhausted. |

@@ -194,7 +194,7 @@ Export the delta from D1 → merge into the corpus on HF → recompute graph met
 |---|---|---|
 | Browser HTTP cache | Index files (`Cache-Control: public, max-age=31536000, immutable`, version in the path) | Content never changes for a given version |
 | CDN edge | Static assets | Automatic |
-| Isolate memory (LRU, ≤ 64 MB) | Dictionary root, centroids, projection matrix, LTR model, hot column chunks and postings packs | Warm isolates skip most fetches |
+| Isolate memory (LRU, ≤ 64 MB) | Dictionary root, centroids, LTR model, hot column chunks and postings packs | Warm isolates skip most fetches |
 | Query result cache | None server-side (KV write quota is too small) | The browser caches the last 50 result pages in IndexedDB |
 
 ### 8.2 Consistency
@@ -234,7 +234,7 @@ Structured JSON logs with `request_id`, `index_version`, per-stage timing, `work
 | Language (edge, web, index builder) | TypeScript 5.x, `strict` | One language for the format writers and readers. No tokenizer skew. |
 | Edge framework | Hono + Zod + `@hono/zod-openapi` | Small, fast, OpenAPI generated from schemas |
 | Frontend | React 19 + Vite + TanStack Router/Query + Tailwind + sigma.js | Mature, static-hostable |
-| Data/ML (offline) | Python 3.12, uv, DuckDB, Polars, NumPy/SciPy, faiss-cpu (k-means/PCA), LightGBM, sentence-transformers | Best ecosystem for batch data + ML |
+| Data/ML (offline) | Python 3.12, uv, DuckDB, Polars, NumPy/SciPy, faiss-cpu (k-means), LightGBM, sentence-transformers | Best ecosystem for batch data + ML |
 | Monorepo | pnpm workspaces + Turborepo | Cached builds, task graph |
 | Quality | Biome (lint+format), tsc, Vitest + `@cloudflare/vitest-pool-workers`, fast-check, Playwright; ruff, mypy, pytest | See [13](13-engineering-standards.md) |
 | CI/CD | GitHub Actions | Free on public repos |

@@ -35,23 +35,21 @@ export interface SampleDoc {
 }
 
 export interface SampleArrays {
-  readonly projMean: Float32Array;
-  readonly projW: Float32Array;
   readonly centroidsQ: Int8Array;
   readonly centroidsScale: Float32Array;
   readonly firstDoc: Uint32Array;
   readonly codes: Uint8Array;
-  readonly vQ: Int8Array;
-  readonly vScale: Float32Array;
 }
 
 export interface SampleMeta {
   readonly n_docs: number;
   readonly k: number;
   readonly dim: number;
-  readonly proj_dim: number;
   readonly model: string;
-  readonly recall_at_100: number;
+  readonly nprobe_default: number;
+  readonly nprobe_max: number;
+  /** ANN quality measured by the pipeline (vectors.ann_quality). */
+  readonly ann: { readonly at_10_in_100: number; readonly at_100_in_100: number };
   readonly fields: string[];
   readonly subfields: string[];
   readonly litsearch_gold_missing: number;
@@ -127,14 +125,10 @@ export async function loadSample(dir: string): Promise<SampleInput> {
   };
   const spec = JSON.parse(await readFile(join(dir, "arrays.json"), "utf8"));
   const arrays: SampleArrays = {
-    projMean: await readArray(dir, spec, "proj_mean", Float32Array, "float32"),
-    projW: await readArray(dir, spec, "proj_w", Float32Array, "float32"),
     centroidsQ: await readArray(dir, spec, "centroids_q", Int8Array, "int8"),
     centroidsScale: await readArray(dir, spec, "centroids_scale", Float32Array, "float32"),
     firstDoc: await readArray(dir, spec, "first_doc", Uint32Array, "uint32"),
     codes: await readArray(dir, spec, "codes", Uint8Array, "uint8"),
-    vQ: await readArray(dir, spec, "v_q", Int8Array, "int8"),
-    vScale: await readArray(dir, spec, "v_scale", Float32Array, "float32"),
   };
   const meta = JSON.parse(await readFile(join(dir, "meta.json"), "utf8")) as SampleMeta;
   if (meta.n_docs !== docs.length) throw new Error("meta.n_docs does not match docs.parquet");

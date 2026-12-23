@@ -18,7 +18,6 @@ import {
   paths,
   readCentroids,
   readHeader,
-  readProjection,
 } from "@rpde/index-format";
 import { TOKENIZER_VERSION } from "@rpde/tokenizer";
 import { buildLexical, DEFAULT_LEXICAL, type LexicalParams, type LexicalStats } from "./lexical.js";
@@ -34,10 +33,9 @@ import {
 } from "./stores.js";
 import { buildVectors } from "./vectors.js";
 
-/** ANN Recall@100 the pipeline must reach before an index is published (doc 08 §6). */
-export const MIN_RECALL_AT_100 = 0.93;
+/** ANN 10@100 the pipeline must reach before an index is published (doc 04 §8, ADR-027). */
+export const MIN_ANN_10_IN_100 = 0.8;
 export const CODE_BITS = 1024;
-export const NPROBE_DEFAULT = 8;
 
 export interface EvalQuery {
   readonly qid: number;
@@ -55,7 +53,7 @@ export interface BuildOptions {
   /** LitSearch queries: every gold paper must be in the index. */
   readonly evalQueries?: readonly EvalQuery[];
   /** Tests build tiny corpora whose IVF cannot be meaningful; never set it for real builds. */
-  readonly skipRecallGate?: boolean;
+  readonly skipAnnGate?: boolean;
 }
 
 export interface BuildReport {
@@ -138,11 +136,12 @@ export function buildIndex(input: SampleInput, opts: BuildOptions): BuildResult 
     vector: {
       model: meta.model,
       dim: meta.dim,
-      proj_dim: meta.proj_dim,
       k: meta.k,
       code_bits: CODE_BITS,
-      nprobe_default: NPROBE_DEFAULT,
-      recall_at_100: meta.recall_at_100,
+      nprobe_default: meta.nprobe_default,
+      nprobe_max: meta.nprobe_max,
+      ann_10_in_100: meta.ann.at_10_in_100,
+      ann_100_in_100: meta.ann.at_100_in_100,
     },
     features: {
       chunk_docs: FEATURE_CHUNK_DOCS,
@@ -199,21 +198,21 @@ function checkGates(files: readonly OutFile[], input: SampleInput, opts: BuildOp
 
   const v = opts.indexVersion;
   const get = (p: string): Uint8Array | undefined => files.find((f) => f.path === p)?.bytes;
-  const proj = get(paths.proj(v));
   const cents = get(paths.centroids(v));
-  if (proj === undefined || cents === undefined) fail.push("missing proj.bin or centroids.bin");
+  if (meta.dim !== CODE_BITS)
+    fail.push(`vector dim ${meta.dim} != ${CODE_BITS} (one code bit per dim)`);
+  if (cents === undefined) fail.push("missing centroids.bin");
   else {
-    const p = readProjection(proj, { verify: true });
     const c = readCentroids(cents, { verify: true });
-    if (p.dim !== meta.dim || p.projDim !== meta.proj_dim) fail.push("projection dims != meta");
+    if (c.dim !== meta.dim || c.k !== meta.k) fail.push("centroid shape != meta");
     if (c.firstDoc[c.k] !== docs.length) fail.push("centroids do not cover every doc");
   }
 
   if (meta.n_docs !== docs.length) fail.push("meta.n_docs != docs");
   const keyless = docs.filter((d) => paperKey(d) === "").length;
   if (keyless > 0) fail.push(`${keyless} papers have no OpenAlex, arXiv, DOI or S2 id`);
-  if (!opts.skipRecallGate && !(meta.recall_at_100 >= MIN_RECALL_AT_100)) {
-    fail.push(`ANN Recall@100 ${meta.recall_at_100} < ${MIN_RECALL_AT_100}`);
+  if (!opts.skipAnnGate && !(meta.ann.at_10_in_100 >= MIN_ANN_10_IN_100)) {
+    fail.push(`ANN 10@100 ${meta.ann.at_10_in_100} < ${MIN_ANN_10_IN_100}`);
   }
   if (opts.evalQueries !== undefined) {
     let missing = 0;

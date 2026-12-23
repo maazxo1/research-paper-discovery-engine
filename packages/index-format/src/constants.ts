@@ -4,10 +4,10 @@ export const MAGIC = Uint8Array.of(0x52, 0x50, 0x44, 0x45); // "RPDE"
 export const FORMAT_VERSION = 2;
 export const HEADER_BYTES = 32;
 
-/** File kinds (§3.1). 2–6 were v1 kinds and are retired; 13 and 14 arrive in Phase 3. */
+/** File kinds (§3.1). 2–6 were v1 kinds and 7 (projection) was retired by ADR-027; 13 and 14
+ * arrive in Phase 3. Retired numbers are never reused. */
 export const Kind = {
   doc: 1,
-  proj: 7,
   centroids: 8,
   cluster: 9,
   graph: 10,
@@ -46,7 +46,6 @@ const pad = (n: number, width: number): string => String(n).padStart(width, "0")
 /** Served paths of index files (§2), relative to the site root. */
 export const paths = {
   manifest: "idx/manifest.json",
-  proj: (v: number) => `idx/v${v}/vec/proj.bin`,
   centroids: (v: number) => `idx/v${v}/vec/centroids.bin`,
   cluster: (v: number, c: number) => `idx/v${v}/vec/k${pad(c, 4)}.bin`,
   model: (v: number) => `idx/v${v}/model/ltr.bin`,

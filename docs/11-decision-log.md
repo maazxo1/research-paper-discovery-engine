@@ -40,6 +40,7 @@
 | 024 | Two-step OpenAlex bootstrap: select on S3 light columns, fetch records via the API | Accepted |
 | 025 | Index format v2: hashed packs, hot set, browser-side display data, two-step search | Accepted |
 | 026 | Analyzer: Lucene-style English + own Snowball English port | Accepted |
+| 027 | IVF layout: full-dimension probing, sign codes only, 10@100 gate | Accepted (amends 025) |
 
 ---
 
@@ -153,7 +154,7 @@
 - **Context:** [Spike 02](spikes/spike-02-static-assets.md): asset reads count toward the 50-subrequest cap, `Range` is ignored, receiving data costs ~1.5–2 ms CPU per MB, and the v1 layout read ~12 MB in 44 files per search (Cloudflare-measured CPU p50 24 ms vs the 10 ms limit). Uncached read waves cost ~300–600 ms each.
 - **Decision:** Format v2 ([04](04-storage-and-index-format.md) §2):
   1. **Hashed postings packs** (term → `xxhash64 mod n_packs`) carrying their own term directory and 8 KB impact-ordered heads, so there is no dictionary wave; ≤ 2 long-list tails in an optional second wave.
-  2. **Cluster files** of ~62 KB (1024-bit codes + int8-128 vectors), `nprobe` 8.
+  2. **Cluster files** of ~62 KB (1024-bit codes + int8-128 vectors), `nprobe` 8. *(Vector layout amended by ADR-027: codes only, ~488 docs per file, full-dim probing.)*
   3. A **hot set** in isolate memory (projection, centroids, LTR model, 12-byte-per-doc feature store), loaded in stages so a cold isolate stays inside one request's budget.
   4. **Display data moves to the browser:** card store, doc store and graph are read directly by the SPA (free, HTTP-cached). Title features come from title bits in the postings.
   5. **Two-step search:** step 1 returns the LTR ranking; an optional `POST /v1/search/rerank` (separate invocation, HMAC token) reranks the top 25 on card text.
@@ -168,6 +169,24 @@
 - **Decision:** `@rpde/tokenizer`: a Lucene-style English analyzer (doc 04 §7.1) with a **TypeScript port of the current official Snowball English algorithm** (`english.sbl`), accepted only because it matches the official snowball-data vocabulary on **42,650 / 42,650** words in CI. Scientific-text rules on top: hyphen compounds indexed joined and as parts, decimals kept whole, all-caps and plural acronyms (`ROUGE`, `LLMs`), bigrams that never span stopwords or punctuation.
 - **Alternatives:** npm `porter2` (implements an older Snowball revision: 57 vocabulary mismatches, e.g. `geologist`, `added`, `evening`); original Porter (1980; Snowball English is its documented successor); Krovetz / s-stemmer (mixed or weaker results; measured anyway in the Phase 2 tokenizer ablation); `Intl.Segmenter` (output depends on each runtime's ICU data); a WordPiece/SentencePiece tokenizer (hurts BM25; still used for embeddings, inside bge-m3).
 - **Consequences:** we own ~400 lines of stemmer code, guarded by the official vocabulary test and a 200-abstract golden snapshot that forces a `TOKENIZER_VERSION` bump on any output change. Measured: ~760k words/s on the build path (1M papers ≈ 5 min), 0.006 ms p50 per query.
+
+## ADR-027: IVF layout: full-dimension probing, sign codes only, 10@100 gate
+- **Status:** Accepted · 2026-12-23 (measured on the 98,821-paper sample; amends ADR-025 item 2 and doc 04 §8 before any deployment)
+- **Context:** The first sample build failed the ANN gate: Recall@100 = 0.55 against 0.93. A stage-by-stage diagnosis ([04](04-storage-and-index-format.md) §8.1) showed (a) the PCA-128 projection keeps only 67% of bge-m3's variance, so both probing and int8 rescoring in 128-d lose neighbours; (b) no compact code reproduces the exact top 100, because near-ties around rank 100 reorder under any 1- or 2-bit code, while the same codes keep 10@100 within 0.003 of exact rescoring; (c) on the 597 LitSearch text queries the first layout reached gold Recall@20 = 0.399 against 0.618 for exact dense search.
+- **Decision:**
+  1. Cluster with balanced spherical k-means on the **full** 1024-d vectors, ~488 docs per cluster.
+  2. Probe with the float query against **full-dimension int8 centroids**. The projection file (kind 7) is retired.
+  3. Cluster files hold **only the 1024-bit sign codes** (same ~62 KB per file, twice the docs). Candidates are scored **asymmetrically** (float query against the ±1 code, by per-byte lookup tables); the Hamming shortlist and int8-128 vectors are dropped.
+  4. Probe the top 8 clusters, and up to 12 while wave A stays within 20 reads and 0.75 MB of cluster files.
+  5. The build gate becomes **10@100 ≥ 0.80** on 1,000 held-out paper queries. 100@100 is reported, not gated.
+- **Evidence:** 10@100 = **0.837**, 100@100 = 0.59 (8 probes). LitSearch gold R@20 = **0.475** with 8 probes and 0.502 with 12, up from 0.399; exact dense search is 0.618. Measured alternatives: 2-bit codes (+0.006 over 1-bit even without IVF), PCA-256 probing (worse than full-dim), more probes (+0.03 at 32, over the read budget).
+- **Alternatives:** keeping the 0.93 Recall@100 gate (unreachable by any compact code); full-precision rescoring (1 KB per paper, ~8× the read budget); int8 vectors in D1 (500 MB per free database, 1 row read per candidate); an in-memory scan of compact codes (≥ 16 MB and several ms of CPU per query at 1M papers).
+- **Consequences:**
+  - The hot set gets bigger: centroids are ~2.1 MB at 1M papers (213 KB for the sample).
+  - Probing costs ~2M int8 multiply-adds per query at 1M papers. That must be measured in Phase 3, with a two-level probe as the documented lever.
+  - The index gets smaller: ~2,050 cluster files and ~128 MB at 1M, instead of 4,096 files and ~250 MB.
+  - Dense candidate quality is the measured trade-off of the $0 read budget. ADR-025's dense numbers are superseded by these.
+  - Format v2 is amended in place, which the freeze rule in doc 04 §3.1 allows before the first deployment.
 
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).

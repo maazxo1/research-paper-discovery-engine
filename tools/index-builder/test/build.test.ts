@@ -49,7 +49,7 @@ const OPTS = {
   gitSha: "test",
   snapshot: "fixture",
   lexical: LEX,
-  skipRecallGate: true,
+  skipAnnGate: true,
 };
 
 let input: SampleInput;
@@ -306,13 +306,12 @@ describe("stores", () => {
     expect([...c.firstDoc]).toEqual([...input.arrays.firstDoc]);
     for (let k = 0; k < c.k; k++) {
       const lo = c.firstDoc[k] as number;
-      const r = new ClusterReader(file(paths.cluster(3, k)), 8, { verify: true });
+      const r = new ClusterReader(file(paths.cluster(3, k)), { verify: true });
       expect(r.n).toBe((c.firstDoc[k + 1] as number) - lo);
       const codeBytes = new Uint8Array(r.codes.buffer, r.codes.byteOffset, r.codes.byteLength);
       expect([...codeBytes]).toEqual([
         ...input.arrays.codes.subarray(lo * CODE_BYTES, (lo + r.n) * CODE_BYTES),
       ]);
-      expect([...r.v]).toEqual([...input.arrays.vQ.subarray(lo * 8, (lo + r.n) * 8)]);
     }
   });
 });
@@ -334,14 +333,14 @@ describe("manifest and gates", () => {
     expect(again.manifest).toEqual(out.manifest);
   });
 
-  it("fails when ANN recall is under 0.93", () => {
+  it("fails when ANN 10@100 is under 0.8", () => {
     const low = fixtureCorpus();
     expect(() =>
       buildIndex(
-        { ...low, meta: { ...low.meta, recall_at_100: 0.9 } },
-        { ...OPTS, skipRecallGate: false },
+        { ...low, meta: { ...low.meta, ann: { at_10_in_100: 0.7, at_100_in_100: 0.5 } } },
+        { ...OPTS, skipAnnGate: false },
       ),
-    ).toThrow(/Recall@100 0.9 < 0.93/);
+    ).toThrow(/10@100 0.7 < 0.8/);
   });
 
   it("fails when a LitSearch gold paper is missing, reporting every problem", () => {

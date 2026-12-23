@@ -128,7 +128,7 @@ SCHEMA = pa.schema(
         (
             f.name,
             pa.list_(pa.int64())
-            if f.name in ("author_ids", "references_oa", "references_s2")
+            if f.name in ("author_ids", "references_oa", "references_s2", "s2_aliases")
             else pa.list_(pa.string())
             if f.name == "authors"
             else pa.bool_()

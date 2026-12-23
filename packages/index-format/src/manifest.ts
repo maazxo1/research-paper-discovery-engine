@@ -35,11 +35,13 @@ export const ManifestSchema = z
     vector: z.object({
       model: z.string(),
       dim: z.number().int().positive(),
-      proj_dim: z.number().int().positive(),
       k: z.number().int().positive(),
       code_bits: z.number().int().positive(),
       nprobe_default: z.number().int().positive(),
-      recall_at_100: z.number().min(0).max(1),
+      nprobe_max: z.number().int().positive(),
+      /** Held-out paper queries: share of the exact top 10 / top 100 in the ANN top 100. */
+      ann_10_in_100: z.number().min(0).max(1),
+      ann_100_in_100: z.number().min(0).max(1),
     }),
     features: z.object({
       chunk_docs: z.number().int().positive(),

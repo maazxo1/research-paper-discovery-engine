@@ -25,15 +25,10 @@ const block = Array.from(
 );
 
 describe("size budgets (doc 04 §2)", () => {
-  it("a cluster file of 244 docs is ~62 KB", () => {
-    const n = 244;
-    const file = writeCluster({
-      projDim: 128,
-      codes: new Uint8Array(n * 128),
-      v: new Int8Array(n * 128),
-      scale: new Array<number>(n).fill(0.01),
-    });
-    expect(file.length).toBe(32 + 4 + n * (128 + 128 + 2));
+  it("a cluster file of 488 docs (the target size) is ~62 KB", () => {
+    const n = 488;
+    const file = writeCluster(new Uint8Array(n * 128));
+    expect(file.length).toBe(32 + 4 + n * 128);
     expect(file.length).toBeLessThan(64 * 1024);
   });
 

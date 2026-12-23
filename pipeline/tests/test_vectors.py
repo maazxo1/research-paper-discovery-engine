@@ -4,11 +4,11 @@ from pathlib import Path
 import numpy as np
 
 from rpde_pipeline.vectors import (
+    ann_quality,
     balanced_kmeans,
     build_ivf,
-    fit_pca,
+    ivf_search,
     quantize_i8,
-    recall_at_100,
     sign_codes,
 )
 
@@ -49,8 +49,7 @@ def test_balanced_kmeans_caps_cluster_size() -> None:
 def test_ivf_layout_and_recall_on_clustered_data() -> None:
     x = clustered(6000, 256, 40)
     years = np.random.default_rng(2).integers(2000, 2026, size=len(x)).astype(np.int64)
-    pca = fit_pca(x, dim=32)
-    ivf = build_ivf(x, pca, years)
+    ivf = build_ivf(x, years)
     assert sorted(ivf.order.tolist()) == list(range(len(x)))  # a permutation
     assert ivf.first_doc[0] == 0 and ivf.first_doc[-1] == len(x)
     assert np.all(np.diff(ivf.first_doc.astype(np.int64)) >= 0)
@@ -59,4 +58,20 @@ def test_ivf_layout_and_recall_on_clustered_data() -> None:
         ys = years[ivf.order[ivf.first_doc[c] : ivf.first_doc[c + 1]]]
         assert np.all(np.diff(ys) <= 0)
     assert ivf.codes.shape == (len(x), 32)
-    assert recall_at_100(ivf, pca, x, n_queries=50) > 0.6
+    assert ivf.centroids_q.shape[1] == 256  # centroids live in the full space
+    q = ann_quality(ivf, x, n_queries=50)
+    assert q.at_10_in_100 > 0.8
+    assert 0 < q.at_100_in_100 <= q.at_10_in_100 + 0.2
+
+
+def test_asymmetric_rescoring_ranks_like_the_signed_dot_product() -> None:
+    # Σ q_i over set bits = (q · sign(x) + Σ q_i) / 2: the same order as q · sign(x).
+    x = clustered(2000, 64, 4, seed=3)
+    years = np.zeros(len(x), dtype=np.int64)
+    ivf = build_ivf(x, years)
+    q = x[17]
+    k = len(ivf.first_doc) - 1
+    got = ivf_search(ivf, q, nprobe=k, top=50)  # probe everything: pure rescoring
+    signs = np.where(np.unpackbits(ivf.codes, axis=1, bitorder="little")[:, :64] > 0, 1.0, -1.0)
+    want = np.argsort(-(signs @ q), kind="stable")[:50]
+    assert got.tolist() == want.tolist()

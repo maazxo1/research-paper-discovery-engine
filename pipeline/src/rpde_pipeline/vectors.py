@@ -1,4 +1,9 @@
-"""IVF index construction (doc 04 §8).
+"""IVF index construction (doc 04 §8, ADR-027).
+
+Layout: spherical k-means on the full 1024-d vectors; int8 centroids in the full space (hot
+set); per cluster, only the 1024-bit sign codes. A query is probed against the centroids with
+its float vector and the candidates are rescored asymmetrically (float query · ±1 code). The
+measurements behind this layout are in doc 04 §8.1.
 
 All encodings match `@rpde/codecs` bit for bit, verified by tests/test_vectors.py against
 values the TypeScript functions produce:
@@ -23,12 +28,12 @@ F32 = npt.NDArray[np.float32]
 I8 = npt.NDArray[np.int8]
 I64 = npt.NDArray[np.int64]
 
-PROJ_DIM = 128
-DOCS_PER_CLUSTER = 244  # ~62 KB cluster files (doc 04 §2)
-BALANCE_FACTOR = 2.0  # split clusters larger than 2 x the mean (doc 04 §8)
-NPROBE = 8
-HAMMING_KEEP = 400
+DOCS_PER_CLUSTER = 488  # 488 x 128 B of codes ~ 62 KB per cluster file (doc 04 §2)
+BALANCE_FACTOR = 2.0  # split clusters larger than 2 x the mean size (doc 04 §8)
+NPROBE = 8  # the minimum the Worker probes; it probes up to NPROBE_MAX when packs leave room
+NPROBE_MAX = 12
 TOP = 100
+MIN_ANN_10_AT_100 = 0.80  # build gate (doc 04 §8)
 
 
 def sign_codes(x: F32) -> npt.NDArray[np.uint8]:
@@ -47,36 +52,6 @@ def quantize_i8(x: F32) -> tuple[I8, F32]:
 def l2n(x: F32) -> F32:
     n = np.linalg.norm(x, axis=1, keepdims=True)
     return (x / np.maximum(n, 1e-12)).astype(np.float32)
-
-
-@dataclass
-class Pca:
-    mean: F32  # D
-    w: F32  # D x PROJ_DIM, row-major (doc 04 §8 projection layout)
-
-    def project(self, x: F32) -> F32:
-        """Project and L2-normalise (what the Worker does to a query)."""
-        return l2n(((x - self.mean) @ self.w).astype(np.float32))
-
-
-def fit_pca(x: F32, dim: int = PROJ_DIM, sample: int = 200_000, seed: int = 0) -> Pca:
-    rng = np.random.default_rng(seed)
-    idx = rng.choice(len(x), size=min(sample, len(x)), replace=False)
-    xs = x[np.sort(idx)].astype(np.float64)
-    mean = xs.mean(axis=0)
-    cov = np.cov(xs - mean, rowvar=False)
-    vals, vecs = np.linalg.eigh(cov)
-    top = vecs[:, np.argsort(vals)[::-1][:dim]]
-    # Deterministic sign: largest-magnitude loading of each component is positive.
-    signs = np.sign(top[np.abs(top).argmax(axis=0), np.arange(dim)])
-    top = top * np.where(signs == 0, 1, signs)
-    kept = vals[np.argsort(vals)[::-1][:dim]].sum() / vals.sum()
-    log.info("PCA %d → %d keeps %.1f%% of variance", x.shape[1], dim, 100 * kept)
-    # Store what the Worker will use (f16) so the build simulates the served index exactly.
-    return Pca(
-        mean=mean.astype(np.float16).astype(np.float32),
-        w=top.astype(np.float16).astype(np.float32),
-    )
 
 
 def _kmeans(p: F32, k: int, seed: int) -> tuple[F32, I64]:
@@ -127,20 +102,19 @@ class Ivf:
 
     order: I64  # doc id → corpus row
     first_doc: npt.NDArray[np.uint32]  # K + 1
-    centroids_q: I8  # K x D'
-    centroids_scale: F32  # K
-    codes: npt.NDArray[np.uint8]  # N x 128 (doc-id order)
-    v_q: I8  # N x D' (doc-id order)
-    v_scale: F32  # N
+    centroids_q: I8  # K x D (full dimension)
+    centroids_scale: F32  # K (f16-rounded, as served)
+    codes: npt.NDArray[np.uint8]  # N x D/8 (doc-id order)
 
 
-def build_ivf(x: F32, pca: Pca, years: npt.NDArray[np.int64], seed: int = 1234) -> Ivf:
-    """Cluster, order docs cluster-major (year descending inside a cluster), encode."""
-    p = pca.project(x)
+def build_ivf(x: F32, years: npt.NDArray[np.int64], seed: int = 1234) -> Ivf:
+    """Cluster in the full space, order docs cluster-major (year descending inside a cluster),
+    encode."""
+    x = l2n(x)
     k = max(1, round(len(x) / DOCS_PER_CLUSTER))
-    assign = balanced_kmeans(p, k, seed)
+    assign = balanced_kmeans(x, k, seed)
     n_k = int(assign.max()) + 1
-    cents = l2n(np.stack([p[assign == c].mean(axis=0) for c in range(n_k)]).astype(np.float32))
+    cents = l2n(np.stack([x[assign == c].mean(axis=0) for c in range(n_k)]).astype(np.float32))
     # Neighbouring clusters get neighbouring ids: order clusters along the first principal
     # direction of the centroids, so similar papers share card/doc/graph blocks.
     centred = cents - cents.mean(axis=0)
@@ -155,56 +129,60 @@ def build_ivf(x: F32, pca: Pca, years: npt.NDArray[np.int64], seed: int = 1234) 
     sizes = np.bincount(new_assign, minlength=n_k)
     first_doc = np.concatenate([[0], np.cumsum(sizes)]).astype(np.uint32)
     cq, cs = quantize_i8(cents)
-    vq, vs = quantize_i8(p[order])
     return Ivf(
         order=order,
         first_doc=first_doc,
         centroids_q=cq,
         centroids_scale=cs.astype(np.float16).astype(np.float32),
         codes=sign_codes(x[order]),
-        v_q=vq,
-        v_scale=vs.astype(np.float16).astype(np.float32),
     )
 
 
-_POP8 = np.array([bin(i).count("1") for i in range(256)], dtype=np.uint16)
-
-
-def ivf_search(ivf: Ivf, pca: Pca, q: F32, nprobe: int = NPROBE, top: int = TOP) -> I64:
-    """The Worker's query path (doc 04 §8), returning doc ids: project → nprobe centroids by
-    int8 dot → Hamming top-400 over sign codes → int8 rescoring in 128-d → top `top`."""
-    pq_ = pca.project(q[None, :])
-    qq, _ = quantize_i8(pq_)
-    cent = ivf.centroids_q.astype(np.int32) @ qq[0].astype(np.int32)
-    probes = np.argsort(-cent * ivf.centroids_scale, kind="stable")[:nprobe]
+def ivf_search(ivf: Ivf, q: F32, nprobe: int = NPROBE, top: int = TOP) -> I64:
+    """The Worker's query path (doc 04 §8), returning doc ids: float query · int8 centroids →
+    top `nprobe` clusters → asymmetric score Σ q_i over the set code bits of every candidate
+    (rank-equivalent to q · sign(x)) → top `top`."""
+    cent = (ivf.centroids_q.astype(np.float32) @ q) * ivf.centroids_scale
+    probes = np.argsort(-cent, kind="stable")[:nprobe]
     cand = np.concatenate(
         [np.arange(ivf.first_doc[c], ivf.first_doc[c + 1]) for c in probes]
     ).astype(np.int64)
     if len(cand) == 0:
         return cand
-    qcode = sign_codes(q[None, :])[0]
-    ham = _POP8[np.bitwise_xor(ivf.codes[cand], qcode)].sum(axis=1)
-    keep = cand[np.argsort(ham, kind="stable")[:HAMMING_KEEP]]
-    score = (ivf.v_q[keep].astype(np.int32) @ qq[0].astype(np.int32)) * ivf.v_scale[keep]
-    return keep[np.argsort(-score, kind="stable")[:top]]
+    bits = np.unpackbits(ivf.codes[cand], axis=1, bitorder="little").astype(np.float32)
+    score = bits @ q.astype(np.float32)
+    return cand[np.argsort(-score, kind="stable")[:top]]
 
 
-def recall_at_100(ivf: Ivf, pca: Pca, x: F32, n_queries: int = 1000, seed: int = 7) -> float:
-    """Build gate (doc 04 §8): Recall@100 of `ivf_search` vs exact cosine, using held-out
-    paper vectors as queries (the query paper itself excluded from both lists)."""
+@dataclass(frozen=True)
+class AnnQuality:
+    """Neighbour recall of `ivf_search` against exact cosine (held-out paper queries)."""
+
+    at_10_in_100: float  # share of the exact top 10 found in the ANN top 100 (the gate)
+    at_100_in_100: float  # share of the exact top 100 found in the ANN top 100 (reported)
+    nprobe: int
+    n_queries: int
+
+
+def ann_quality(
+    ivf: Ivf, x: F32, nprobe: int = NPROBE, n_queries: int = 1000, seed: int = 7
+) -> AnnQuality:
+    """Build gate (doc 04 §8). Each query is a held-out paper's vector; the paper itself is
+    excluded from both lists. 10@100 is the standard measure for a candidate generator whose
+    output a ranker reorders; exact top-100 overlap is reported but not gated, because no
+    compact code preserves the order of near-ties at rank 100 (doc 04 §8.1)."""
+    x = l2n(x)
     rng = np.random.default_rng(seed)
     rows = rng.choice(len(x), size=min(n_queries, len(x)), replace=False)
     doc_of_row = np.empty(len(x), dtype=np.int64)
     doc_of_row[ivf.order] = np.arange(len(x))
-    xf = x.astype(np.float32)
-    hits = 0
-    total = 0
+    hit10 = hit100 = 0
     for r in rows:
-        q = xf[r]
-        exact = np.argsort(-(xf @ q), kind="stable")
-        exact_docs = set(doc_of_row[exact[exact != r][:TOP]].tolist())
-        got = ivf_search(ivf, pca, q, top=TOP + 1)
-        got_docs = [d for d in got.tolist() if d != doc_of_row[r]][:TOP]
-        hits += len(exact_docs.intersection(got_docs))
-        total += TOP
-    return hits / total
+        exact = np.argsort(-(x @ x[r]), kind="stable")
+        exact_docs = doc_of_row[exact[exact != r][:TOP]]
+        got = [d for d in ivf_search(ivf, x[r], nprobe, TOP + 1).tolist() if d != doc_of_row[r]]
+        got_set = set(got[:TOP])
+        hit10 += sum(1 for d in exact_docs[:10].tolist() if d in got_set)
+        hit100 += sum(1 for d in exact_docs.tolist() if d in got_set)
+    n = len(rows)
+    return AnnQuality(hit10 / (10 * n), hit100 / (TOP * n), nprobe, n)

@@ -52,7 +52,7 @@ Before the 1M build, Phases 1–2 run on a ~100k sample that contains every LitS
 3. 40,000 more CS papers from the step B filter: the 20k most cited plus two seeded random samples of 10k.
 4. Deduplication (§4).
 
-Measured on 2026-12-23: **52,924 of 64,183 LitSearch papers (82.5%) matched** in OpenAlex; after merging 3,082 duplicates the sample has **98,821 papers**; it took **798 API requests** (8% of the free daily allowance) and ~27 min. Unmatched LitSearch papers keep their S2 corpus id as their public key (`s2:…`, 04 §10). Step A below is not needed for the sample and runs with the 1M build in Phase 3.
+Measured on 2026-12-23: **52,924 of 64,183 LitSearch papers (82.5%) matched** in OpenAlex; after merging 3,082 duplicates the sample has **98,821 papers**; it took **798 API requests** (8% of the free daily allowance) and ~27 min. Unmatched LitSearch papers keep their S2 corpus id as their public key (`s2:…`, 04 §10). S2 sometimes lists a preprint and its published version as two records; dedup merges them and keeps the dropped S2 ids as **aliases** (`s2_aliases`), so LitSearch gold labels on either record resolve. 535 papers carry 775 aliases, and **all LitSearch gold papers are in the index** (before aliases, 3 were lost to merges). Step A below is not needed for the sample and runs with the 1M build in Phase 3.
 
 ### 2.1 Full corpus (Phase 3)
 Target: **~1M CS papers**. Measured in [spike 06](spikes/spike-06-openalex.md): the works snapshot is **744 GB** (1,898 Parquet files, ~465M works). Abstracts (216 GB), authorships (111 GB) and references (35 GB) dominate, and the selected papers are spread over every file, so reading heavy columns from S3 would download most of ~390 GB. Selection therefore runs in two steps (ADR-024).
@@ -121,12 +121,12 @@ Stages (each emits counters to `build-report.json`):
 2. **Doc store** blocks, then **column** chunks.
 3. **Tokenise** (`@rpde/tokenizer`), compute global stats (N, df, avgdl per field), **impacts**, quantisation scale.
 4. **Bigram selection** (df ≥ 10), **dictionary** (front-coded blocks + root), **postings packs**, **pruned long lists**.
-5. **Vectors:** PCA/MRL projection fit (faiss, run in the Python step) → balanced spherical k-means (K = 4,096) → binary codes + int8 → cluster files.
+5. **Vectors** (Python step, ADR-027): balanced spherical k-means on the full 1024-d vectors (faiss, ~488 docs per cluster) → int8 centroids + 1024-bit sign codes → cluster files.
 6. **Graph blocks** (OUT/IN/SIM), **ID map**, **entities**, **suggest**, **LTR model** (flattened).
 7. **Validation (hard gates):**
    - file count ≤ 19,000 and max file ≤ 20 MiB
    - every file's checksum and header verified by re-reading with the **production reader code**
-   - ANN Recall@100 ≥ 0.93 vs exact search on 1,000 dev queries
+   - ANN 10@100 ≥ 0.80 vs exact search on 1,000 held-out paper queries (doc 04 §8)
    - lexical golden queries return their expected top doc
    - round-trip test: 10k random docs decode identically to the source rows
    - `Σ OUT edges == Σ IN edges`
@@ -182,7 +182,7 @@ jobs:
 |---|---|
 | % docs with abstract | ≥ 85% |
 | Duplicate DOI/arXiv across docs | 0 |
-| ANN recall@100 | ≥ 0.93 |
+| ANN 10@100 | ≥ 0.80 |
 | Edge symmetry | exact |
 | Canary Recall@20 vs previous version | drop ≤ 2 points |
 | Retraction flags applied | count matches `retractions` ∩ corpus |

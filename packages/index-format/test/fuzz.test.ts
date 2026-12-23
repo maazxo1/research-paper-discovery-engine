@@ -12,7 +12,6 @@ import {
   PackReader,
   type ReadOptions,
   readCentroids,
-  readProjection,
   readSuggest,
   TailFileReader,
 } from "../src/index.js";
@@ -37,11 +36,10 @@ const decoders: Record<string, (b: Uint8Array, o: ReadOptions) => unknown> = {
     for (let i = 0; i < r.nTerms; i++) decodePostingList(r.head(r.entry(i)));
   },
   tail: (b, o) => new TailFileReader(b, o),
-  proj: (b, o) => readProjection(b, o),
   centroids: (b, o) => readCentroids(b, o),
   cluster: (b, o) => {
-    const r = new ClusterReader(b, 2, o);
-    for (let i = 0; i < r.n; i++) r.scale(i);
+    const r = new ClusterReader(b, o);
+    for (let i = 0; i < r.n; i++) r.codeBytes(i);
   },
   graph: (b, o) => {
     const r = new GraphBlockReader(b, o);

@@ -7,7 +7,7 @@ flowchart LR
   Q[query] --> P[Parse + classify]
   P --> N[Navigational: idmap / exact title]
   P --> L[Lexical: hashed packs, impact-ordered BM25F\ntop 300]
-  P --> D[Dense: IVF nprobe 8, binary + int8\ntop 100]
+  P --> D[Dense: IVF nprobe 8-12, sign codes\ntop 100]
   P --> X[Delta: D1 FTS5 + packed vectors\ntop 50 + 50]
   N & L & D & X --> F[Weighted RRF → 150]
   F --> R[GBDT LTR on feature store → 30]
@@ -58,14 +58,14 @@ LLM query rewriting is used **only in Deep/Ask** (neuron budget).
 Score-at-a-time over the heads in hashed packs, plus at most 2 tails ([04](04-storage-and-index-format.md) §7.6), with a work-unit budget of 200k postings and top 300 returned. IDF is **global**, because there is one index (no shard-local statistics).
 
 ### 3.2 Dense (base index)
-Query embedding (Workers AI, budget bucket `embed_query`) → projection → `nprobe` (default 8) centroids → Hamming top-400 → int8 rescoring → top 100 ([04](04-storage-and-index-format.md) §8). The cluster files are read in wave A, in parallel with the lexical packs; the query embedding (~155 ms) overlaps with that wave.
-- **Filters:** applied *after* rescoring via feature-store predicates. If fewer than 40 survive, increase `nprobe` to 16 once (8 more reads, still under the subrequest cap). If still too few, return what we have with `partial:true`.
+Query embedding (Workers AI, budget bucket `embed_query`) → float query against the full-dimension int8 centroids → top 8 clusters (up to 12 while the read and byte budgets allow) → asymmetric scoring of every candidate's 1024-bit sign code → top 100 ([04](04-storage-and-index-format.md) §8, ADR-027). The cluster files are read in wave A, in parallel with the lexical packs; the query embedding (~155 ms) overlaps with that wave.
+- **Filters:** applied *after* scoring via feature-store predicates. If fewer than 40 survive, probe 8 more clusters once (still under the subrequest cap). If still too few, return what we have with `partial:true`.
 - **Fallback:** embed budget exhausted or AI error → skip with `degraded:["dense"]`.
 
 ### 3.3 Delta segment (D1)
 One D1 round trip using `db.batch`:
 1. `SELECT rowid, bm25(delta_fts, 3.0, 1.0, 0.5) FROM delta_fts WHERE delta_fts MATCH ?1 ORDER BY 2 LIMIT 50`
-2. `SELECT ids, bins FROM delta_vec_pack` (1–2 rows: packed binary codes, rebuilt by the daily cron). The Hamming scan happens in the Worker (~0.3 ms), and the top 50 get int8 rescoring from a follow-up `SELECT id, vec_i8 FROM delta_papers WHERE id IN (…)` (50 rows).
+2. `SELECT ids, bins FROM delta_vec_pack` (1–2 rows: packed binary codes, rebuilt by the daily cron). The asymmetric code scan (§3.2) happens in the Worker (~0.3 ms), and the top 50 get int8 rescoring from a follow-up `SELECT id, vec_i8 FROM delta_papers WHERE id IN (…)` (50 rows).
 
 **Read budget (ADR-022).** D1 Free allows 5M rows read/day, and D1 counts every row a query touches. Target: **≤ 60 rows read per search on average** (60k searches ≈ 3.6M). Measured in [spike 03](spikes/spike-03-d1-fts5.md): an FTS5 MATCH reads about 2 rows per matching paper. Controls:
 - **Match guard:** before step 1, estimate delta matches as `df_base(term) / N_base × N_delta` using the base index statistics (free, already loaded). If the estimate exceeds 150, skip delta lexical for that query (`degraded:["delta_lexical"]`) and rely on delta dense.
@@ -148,10 +148,10 @@ Rerank only when it is likely to help **and** budget remains:
 |---|---|---|
 | Parse, classify, plan | 0.3 ms | — |
 | BudgetDO reserve | 0.1 ms | 1 DO call |
-| Wave A reads: ≤ 12 packs + 8 clusters (~1.1–1.3 MB) | ~3.5 ms | ≤ 20 asset reads |
+| Wave A reads: ≤ 12 packs + 8–12 clusters (~1.1–1.3 MB) | ~3.5 ms | ≤ 20 asset reads |
 | Wave B reads: ≤ 2 tails (≤ 256 KB), only if needed | ~0.5 ms | ≤ 2 asset reads |
 | Lexical scoring (≤ 200k postings) | 0.8–2.2 ms | — |
-| Dense (projection + Hamming + rescore) | ~1.0 ms | 1 AI call |
+| Dense (centroid probe + asymmetric code scan, ~4–6k candidates) | ~1.0 ms (to be measured in step 2.3) | 1 AI call |
 | Delta | 0.3 ms | 1 D1 batch |
 | RRF + features + LTR | ~0.8 ms | — |
 | Diversify + JSON | 0.3 ms | — |

@@ -1,8 +1,8 @@
 /**
- * The hot set (doc 04 §2.3, normative): projection, centroids and feature chunks, kept in
+ * The hot set (doc 04 §2.3, normative): centroids and feature chunks, kept in
  * isolate memory once loaded. Loading it all at once costs ~20–27 ms CPU, so it is staged:
  *
- *   1. The first request loads proj + centroids (+ the LTR model, once it exists) and at most
+ *   1. The first request loads the centroids (+ the LTR model, once it exists) and at most
  *      2 feature chunks its candidates need.
  *   2. Each later request loads at most 4 more missing chunks that its candidates need.
  *
@@ -13,10 +13,8 @@ import {
   type Centroids,
   FEATURE_SHIFT,
   FeatureChunk,
-  type Projection,
   paths,
   readCentroids,
-  readProjection,
 } from "@rpde/index-format";
 import type { IndexHandle } from "./open.js";
 import type { AssetSource } from "./source.js";
@@ -32,7 +30,6 @@ export interface PrepareResult {
 }
 
 export class HotSet {
-  private projection: Projection | null = null;
   private cents: Centroids | null = null;
   private stage1: Promise<void> | null = null;
   private readonly chunks = new Map<number, FeatureChunk>();
@@ -44,12 +41,7 @@ export class HotSet {
   ) {}
 
   get ready(): boolean {
-    return this.projection !== null && this.cents !== null;
-  }
-
-  get proj(): Projection {
-    if (this.projection === null) throw new Error("hot set: projection not loaded");
-    return this.projection;
+    return this.cents !== null;
   }
 
   get centroids(): Centroids {
@@ -94,17 +86,13 @@ export class HotSet {
 
   private async loadStage1(loaded: string[]): Promise<void> {
     const v = this.index.v;
-    const [p, c] = await Promise.all([
-      this.required(paths.proj(v)),
-      this.required(paths.centroids(v)),
-    ]);
-    this.projection = readProjection(p);
-    this.cents = readCentroids(c);
-    loaded.push(paths.proj(v), paths.centroids(v));
+    const cents = readCentroids(await this.required(paths.centroids(v)));
+    loaded.push(paths.centroids(v));
     const m = this.index.manifest;
-    if (this.cents.k !== m.vector.k || this.projection.projDim !== m.vector.proj_dim) {
+    if (cents.k !== m.vector.k || cents.dim !== m.vector.dim) {
       throw new Error("hot set: vector files do not match the manifest");
     }
+    this.cents = cents;
   }
 
   private loadChunk(c: number, loaded: string[]): Promise<void> {

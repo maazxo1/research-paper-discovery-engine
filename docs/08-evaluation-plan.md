@@ -11,7 +11,7 @@ Two kinds of claims need evidence:
 | RQ2 | Does GBDT LTR with graph/impact features beat RRF, and which feature groups matter? |
 | RQ3 | Does the cross-encoder add quality worth its neurons? Does adaptive (QPP) reranking keep most of the gain at a fraction of the cost? |
 | RQ4 | What do **impact quantisation** and **static index pruning** cost in quality, and what do they save in space and CPU? |
-| RQ5 | What recall does **IVF + binary codes + int8 rescoring** achieve vs exact search, as a function of `nprobe` and CPU? |
+| RQ5 | What recall does **IVF with sign codes and asymmetric scoring** achieve vs exact search, as a function of `nprobe`, cluster size and CPU, on paper queries and on real text queries? |
 | RQ6 | Do citation expansion and Deep Search improve recall on complex questions? With what judge reliability? |
 | RQ7 | Can the full system meet its latency SLOs within Workers Free limits (10 ms CPU, 100k requests, 10k neurons)? |
 
@@ -49,7 +49,8 @@ Two kinds of claims need evidence:
 | A2 | A1 + static pruning (df > 20k → top 20k) | | | | | | 0 |
 | A3 | A2 + score-at-a-time early termination over 8 KB heads + ≤ 2 tails (production lexical) | | | | | | 0 |
 | B | Dense exact float (offline reference) | | | | | — | |
-| B1 | Dense IVF nprobe 8 + binary + int8-128 (production dense) | | | | | | |
+| B1 | Dense IVF, 8–12 probes + 1-bit asymmetric scoring (production dense, ADR-027) | | | | | | |
+| B2 | First IVF layout: PCA-128 probing + Hamming + int8-128 (rejected; doc 04 §8.1) | | | | | | |
 | C | RRF(A3, B1) | | | | | | |
 | D | C + LTR (text features) | | | | | | |
 | E | C + LTR (+ graph/impact features) | | | | | | |
@@ -73,7 +74,7 @@ Candidates available both on Workers AI and as open weights: `bge-m3`, `qwen3-em
 | Impact quantisation | 6/8/10-bit | nDCG delta vs float, size |
 | Static pruning | prune df threshold {5k, 20k, 50k, ∞}, keep {5k, 20k} | nDCG vs size vs work units |
 | Early termination | work-unit budget {50k … 400k} | nDCG vs CPU curve |
-| IVF | K {1k, 4k, 16k}, nprobe {4 … 32}, code bits {256, 512, 1024}, rescoring dim {128, 256} | Recall@100 vs CPU vs bytes (Pareto plot) |
+| IVF | docs per cluster {244, 488, 976}, nprobe {8 … 32}, probe space {PCA-128, PCA-256, full}, code {1-bit, 2-bit} | 10@100, 100@100 and LitSearch gold R@20 vs CPU vs bytes (Pareto plot; first results in doc 04 §8.1) |
 | Doc-ID ordering | random vs topic-clustered | postings size, block fetches per query |
 | Block size | 256/512/1024 docs | fetch count vs bytes per paper page |
 | Read path (ADR-025) | pack size {32, 64, 96 KB}, head cap {4, 8, 16 KB}, nprobe {6, 8, 10} | Worker reads, bytes and Cloudflare `cpuTime` per search vs nDCG@10 (re-runs the spike 02 harness on the real index) |
@@ -91,7 +92,7 @@ CTR@k, MRR of first click, abandonment, save-to-library rate, Deep completion ra
 | Gate | When | Blocks merge/deploy if |
 |---|---|---|
 | Fast eval (150 queries, local index sample) | every PR touching `packages/ranking`, `tokenizer`, `index-format`, `query-parser` | nDCG@10 drops > 1.0 pt or work units rise > 15% |
-| Full eval (all sets) | weekly compaction | nDCG@10 drops > 1.5 pts vs production, or ANN recall < 0.93 |
+| Full eval (all sets) | weekly compaction | nDCG@10 drops > 1.5 pts vs production, or ANN 10@100 < 0.80 |
 | Canary (20 queries, production) | daily GitHub Action | success@1 on navigational < 95% or p95 > SLO |
 
 Results are stored as JSON in the repo under `eval/results/{date}/` and summarised in the README.

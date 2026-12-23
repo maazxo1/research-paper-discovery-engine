@@ -3,8 +3,8 @@ import { sampleFiles } from "./samples.js";
 
 /**
  * Golden binaries: the exact bytes of one small file per kind, as a hex dump. Any change to
- * an encoder shows up here as a reviewable diff. A deliberate format change must also bump
- * FORMAT_VERSION (and keep readers able to read N−1, doc 04 §3.1).
+ * an encoder shows up here as a reviewable diff. Once an index is deployed, a deliberate format
+ * change must also bump FORMAT_VERSION (and keep readers able to read N−1, doc 04 §3.1).
  */
 function hexdump(b: Uint8Array): string {
   const lines: string[] = [];

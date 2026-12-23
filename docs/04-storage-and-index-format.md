@@ -44,14 +44,13 @@ Format v2 (ADR-025) is designed around what [spike 02](spikes/spike-02-static-as
 path                                   content                                   files     bytes     reader
 /idx/manifest.json                                                                1
 -- Worker hot set: loaded lazily, once per isolate, cached by index_version
-/idx/v{N}/vec/proj.bin                 projection 1024→128 (f16)                 1         ~0.3 MB   W
-/idx/v{N}/vec/centroids.bin            4,096 int8 centroids + doc ranges         1         ~0.6 MB   W
+/idx/v{N}/vec/centroids.bin            ~2,050 int8 centroids (1024-d) + ranges   1         ~2.1 MB   W
 /idx/v{N}/model/ltr.bin                GBDT model (flattened)                    1         <1 MB     W
 /idx/v{N}/feat/f{chunk:02}.bin         ranking features, 12 B/doc × 32,768       32        ~12 MB    W
 -- Worker per-search reads
 /idx/v{N}/lex/h{pack:05}.bin           hashed packs: term directory + heads      ~3,900    ~250 MB   W
 /idx/v{N}/lex/t{file:04}.bin           long-list tails (~128 KB)                 ~1,200    ~150 MB   W
-/idx/v{N}/vec/k{cluster:04}.bin        codes + int8-128 vectors (~62 KB)         4,096     ~250 MB   W
+/idx/v{N}/vec/k{cluster:04}.bin        1024-bit sign codes, ~488 docs (~62 KB)   ~2,050    ~128 MB   W
 -- Browser reads (and the separate rerank call, §5.1)
 /idx/v{N}/card/c{blk:05}.bin           result cards, 512 docs (~150 KB)          ~1,960    ~290 MB   B, W(rerank)
 /idx/v{N}/docs/b{blk:05}.bin           full records, 512 docs                    ~1,960    ~750 MB   B
@@ -60,25 +59,25 @@ path                                   content                                  
 /idx/v{N}/suggest/{prefix}.bin         autocomplete partitions                   ~260      ~20 MB    B
 /idx/v{N}/ent/a{blk:04}.bin            author blocks (4,096 authors)             ~380      ~60 MB    B
 /idx/v{N}/ent/t{blk:02}.bin, venues    topic/venue blocks                        ~20       ~2 MB     B
-TOTAL index ≈ 16,000 files, ≈ 2.0 GB  (+ SPA ≈ 60 files)  → headroom ≈ 3,000 files under the 19,000 guard
+TOTAL index ≈ 14,000 files, ≈ 1.9 GB  (+ SPA ≈ 60 files)  → headroom ≈ 5,000 files under the 19,000 guard
 ```
 The builder **MUST** fail the build if the total file count exceeds **19,000** or any file exceeds **20 MiB** (safety margins under 20,000 and 25 MiB).
 
 ### 2.1 Per-search read budget (normative, Worker)
 | Wave | Reads | Bytes | When |
 |---|---|---|---|
-| A | ≤ 12 hashed packs + 8 cluster files | ≤ 1.3 MB | always, in parallel with the query embedding and the D1 delta batch |
+| A | ≤ 12 hashed packs + 8–12 cluster files, ≤ 20 reads | ≤ 1.3 MB | always, in parallel with the query embedding and the D1 delta batch |
 | B | ≤ 2 tail files | ≤ 256 KB | only when early termination shows a tail could still change the top 300 |
 | Hot set | ≤ 4 files | ≤ 2.5 MB | only in a cold isolate (§2.3) |
 
-A standard search therefore makes **≤ 22 asset reads** and **≤ 1.6 MB** in **≤ 2 dependent waves**, leaving room under the 50-subrequest cap for AI, D1 and DO calls. Measured with dummy files of these sizes (spike 02b): **4 ms CPU p50, 5 ms max** for waves A + B.
+The Worker always probes the best 8 clusters and adds probes 9–12 while wave A stays within 20 reads and the cluster files within 0.75 MB; it knows every cluster file's size from `first_doc` before reading (`clusterFileBytes`). A standard search therefore makes **≤ 22 asset reads** and **≤ 1.6 MB** in **≤ 2 dependent waves**, leaving room under the 50-subrequest cap for AI, D1 and DO calls. Measured with dummy files of these sizes (spike 02b): **4 ms CPU p50, 5 ms max** for waves A + B.
 
 ### 2.2 Doc-id order
 Doc ids are assigned **cluster-major**: papers are sorted by IVF cluster, then by year descending. Papers that are similar end up in the same card, doc and graph blocks, so a results page touches few blocks, and each cluster file covers one contiguous id range (stored in `centroids.bin`).
 
 ### 2.3 Hot-set warm-up (normative)
-Loading the whole hot set (~14 MB) in one request would cost ~20–27 ms CPU (spike 02b). A new isolate therefore loads it in stages, each stage within one request's budget:
-1. First request: `proj`, `centroids` and `ltr` (≤ 2 MB) plus the feature chunks of the current candidates, at most **2** chunks.
+Loading the whole hot set (~15 MB at 1M papers) in one request would cost ~20–27 ms CPU (spike 02b). A new isolate therefore loads it in stages, each stage within one request's budget:
+1. First request: `centroids` and `ltr` (≤ 3 MB at 1M papers, ~0.2 MB for the 100k sample) plus the feature chunks of the current candidates, at most **2** chunks.
 2. Each later request loads at most **4** more missing chunks that its candidates need.
 Until a chunk is loaded, its documents get **missing** feature values. The GBDT's default-direction handling scores them, and the response carries `degraded:["warming"]`. Measured: a cold request loading 4 chunks plus a full search read pattern costs 9–10 ms CPU.
 
@@ -96,7 +95,7 @@ Until a chunk is loaded, its documents get **missing** feature values. The GBDT'
 | Offset | Type | Field |
 |---|---|---|
 | 0 | u8[4] | magic `"RPDE"` |
-| 4 | u16 | `kind` (1 doc, 7 proj, 8 centroids, 9 cluster, 10 graph, 11 idmap, 12 suggest, 13 entity, 14 model, 15 lexpack, 16 lextail, 17 card, 18 feature; 2–6 were v1 kinds and are retired) |
+| 4 | u16 | `kind` (1 doc, 8 centroids, 9 cluster, 10 graph, 11 idmap, 12 suggest, 13 entity, 14 model, 15 lexpack, 16 lextail, 17 card, 18 feature; 2–6 were v1 kinds and 7 (projection) was retired by ADR-027; retired numbers are never reused) |
 | 6 | u16 | `format_version` (2; v1 was never built) |
 | 8 | u32 | `flags` (bit0 raw-deflate payload) |
 | 12 | u32 | `item_count` |
@@ -106,6 +105,8 @@ Until a chunk is loaded, its documents get **missing** feature values. The GBDT'
 | 28 | u32 | reserved (0) |
 
 Readers **MUST** reject unknown `magic` or a `format_version` greater than they support. They **SHOULD** support `format_version` N and N−1.
+
+**Freeze rule:** a format version is frozen when the first index built with it is deployed (the Phase 1 exit). Until then, changes amend the current version in place and are recorded as ADRs (ADR-027 amended v2 before any deployment). After the freeze, any change to an encoder bumps `format_version`; the golden binaries (`packages/index-format/test/__snapshots__/golden-v2.hex`) make every byte change visible in review.
 
 ## 4. Manifest (`/idx/manifest.json`)
 ```jsonc
@@ -119,8 +120,9 @@ Readers **MUST** reject unknown `magic` or a `format_version` greater than they 
                "field_weights": { "title": 3.0, "abstract": 1.0 }, "impact_scale": 0.0371,
                "n_terms": 2913344, "n_packs": 3900, "head_cap_bytes": 8192,
                "prune_threshold_df": 20000, "prune_keep": 20000 },
-  "vector": { "model": "@cf/baai/bge-m3", "dim": 1024, "proj_dim": 128, "k": 4096,
-              "code_bits": 1024, "nprobe_default": 8, "recall_at_100": 0.951 },
+  "vector": { "model": "@cf/baai/bge-m3", "dim": 1024, "k": 2049, "code_bits": 1024,
+              "nprobe_default": 8, "nprobe_max": 12,
+              "ann_10_in_100": 0.84, "ann_100_in_100": 0.59 },
   "features": { "chunk_docs": 32768, "record_bytes": 12 },
   "ltr": { "model_version": "ltr-2026-12-26", "n_trees": 120, "features": ["…"] },
   "files": { "count": 16012, "bytes": 2147483648, "sha256_tree": "…" }
@@ -248,19 +250,52 @@ The rest of a long list, in the same segment encoding, packed several terms per 
 4. **Wave B:** if a term has a tail and `tail_max_impact` could still change the top 300, fetch that tail. At most 2 tails per search, highest `tail_max_impact` first.
 5. Return the top 300 `(doc_id, score)` pairs plus per-doc title-hit counts.
 
+The early-termination test only applies once the top 300 is full. After an early stop or a skipped tail, the top-300 **set** is exact but scores inside it may be partial (anytime ranking); the fusion uses ranks, and the LTR stage reorders the set.
+
+**Negations (`-term`, at most 4)** are exact, not best-effort: the head postings of a negated term are read in wave A, and its tail, if any, is read right after wave A and before the merge, taking the first share of the 2-tail quota. If the quota cannot cover every negated tail, the response carries `degraded: ["partial-exclusion"]`. Only a negated term long enough to have a tail adds that round trip.
+
 ## 8. IVF vector index
+Amended by ADR-027 after the Phase 1 sample build measured the original layout (§8.1).
 - Model: the bake-off winner (default `bge-m3`, 1024-d, L2-normalised). Parity with the local GPU build is verified ([spike 05](spikes/spike-05-embedding-parity.md)).
-- **Projection** (`vec/proj.bin`, hot set): `u16 D, u16 D', f16 mean[D], f16 W[D×D']` with D' = 128 (PCA, or truncation for Matryoshka models).
-- **Centroids** (`vec/centroids.bin`, hot set): `u32 K, u16 D', f16 scale[K], i8 C[K×D'], u32 first_doc[K+1]`. Spherical k-means in projected space. **Balanced:** clusters over 2× the mean size are split during build. `first_doc` gives each cluster's contiguous doc-id range (§2.2).
-- **Cluster file** (`vec/k{c}.bin`, kind 9), ~62 KB:
+- **Clustering:** balanced spherical k-means on the **full** 1024-d vectors, ~488 docs per cluster (K ≈ N / 488: 213 for the 98,821-paper sample, ~2,050 at 1M). Clusters over 2× the mean size are split during build. Clusters are numbered along the first principal direction of the centroids, so neighbouring clusters share card, doc and graph blocks.
+- **Centroids** (`vec/centroids.bin`, kind 8, hot set): `u32 K, u16 D, f16 scale[K], i8 C[K×D], u32 first_doc[K+1]`, symmetric int8 per centroid. `first_doc` gives each cluster's contiguous doc-id range (§2.2) and, through `clusterFileBytes(n)`, its file size.
+- **Cluster file** (`vec/k{c}.bin`, kind 9), ~62 KB at 488 docs, stored uncompressed and read as a zero-copy view:
 ```
 u32   n                          doc ids are first_doc[c] … first_doc[c]+n−1 (implicit)
-u8    codes[n × 128]             1024-bit sign codes of the full vector
-i8    v[n × 128]                 projected vector, symmetric int8 quantisation
-f16   scale[n]
+u8    codes[n × 128]             1024-bit sign codes of the full vector (bit i = v[i] > 0, LSB-first)
 ```
-- **Query (normative):** project q → top `nprobe` (default **8**) centroids → Hamming top-400 over the codes (`popcount(x XOR q_code)`) → int8 rescoring in 128-d → top 100.
-- **Quality contract:** the builder runs the recall check (Recall@100 vs exact float cosine on 1,000 dev queries) and **MUST** fail below 0.93. Levers if it fails, in order: `nprobe` 10, K = 8,192 (smaller clusters, same bytes per probe), D' = 192. The measured value is written to the manifest.
+- **Query (normative):**
+  1. Score every centroid with the float query: `(C[c] · q) × scale[c]`.
+  2. Probe the top 8 clusters, plus probes 9–12 while the read and byte budgets allow (§2.1).
+  3. Score every candidate **asymmetrically**: `Σ q[i]` over the set bits of its code, which ranks exactly like `q · sign(x)`. The Worker builds one 256-entry lookup table per code byte (128 × 256 floats) and then needs 128 table lookups per candidate.
+  4. Return the top 100.
+- **Delta segment:** the D1 delta pack stores the same 1024-bit codes and is scored the same way.
+- **Quality contract:** the pipeline measures **10@100**, the share of the exact top 10 found in the ANN top 100, using 1,000 held-out paper vectors as queries (each paper excluded from its own lists). The build **MUST** fail below **0.80**. It also reports 100@100 (the exact top-100 overlap) without a gate. Both values go into the manifest. End-task quality is measured on LitSearch in [08](08-evaluation-plan.md) (ablation B vs B1).
+- **Scale levers for 1M papers (Phase 3):** probing ~2,050 centroids costs ~2M int8 multiply-adds per query. If that breaks the CPU budget, a two-level probe (~45 coarse groups, then the members of the best groups) cuts it ~10×. If recall drops at 1M, spilling (assigning boundary documents to a second cluster, as in SOAR) raises probe recall at the cost of larger files.
+
+### 8.1 Why this layout (measured on the 98,821-paper sample, 2026-12-23)
+The first layout (PCA-128 projection, ~244 docs per cluster, probing in the projected space, Hamming top-400, int8 rescoring in 128-d) measured **Recall@100 = 0.55** against exact cosine, far below its 0.93 gate. A stage-by-stage diagnosis found:
+
+| Measurement | Result |
+|---|---|
+| PCA 1024 → 128 | keeps 67% of the variance; exact cosine *in* PCA-128 recovers only 0.60 of the true top 100 |
+| Hamming top-400 shortlist | loses nothing (same recall as rescoring all candidates) |
+| Exact top-100 overlap of any compact code | ≤ 0.65 even with exact probing: near-ties around rank 100 reorder under any 1- or 2-bit code |
+| Same codes, measured as 10@100 | within 0.003 of exact rescoring: the code is good at what matters |
+
+On the **597 LitSearch text queries** (embedded with bge-m3 on the local GPU), gold-paper Recall@20:
+
+| Configuration | Gold R@20 |
+|---|---|
+| Exact dense search (float, all papers) | **0.618** |
+| Brute force over all papers, 1-bit asymmetric | 0.564 |
+| Brute force over all papers, 2-bit (sign + magnitude) asymmetric | 0.570 |
+| First layout (PCA-128 probe, 244/cluster, 8 probes, int8-128 rescoring) | 0.399 |
+| **This layout** (full-dim probe, 488/cluster, 8 probes, 1-bit asymmetric) | **0.475** |
+| This layout with 12 probes | 0.502 |
+| This layout with 32 probes (over the read budget; for reference) | 0.531 |
+
+So the layout gains about +0.08–0.10 over the first one, with the same bytes per cluster file and one fewer hot-set file. About 0.05 of the remaining gap is the 1-bit code itself (2 bits barely help) and the rest is probing under the read budget. Text queries probe worse than paper queries because they lie farther from the abstracts they match. The diagnosis scripts' method is recorded here; ablations B, B1 and B2 in [08](08-evaluation-plan.md) repeat the end-to-end comparison inside the full hybrid pipeline.
 
 ## 9. Graph blocks (`graph/g{blk}.bin`, kind 10)
 Block `blk = doc_id >> 9`. Payload has three sections, each a CSR:
@@ -375,9 +410,9 @@ CREATE TABLE deep_runs (
 ## 15. Size and write-budget math (summary)
 | Item | Estimate | Budget |
 |---|---|---|
-| Index size | ~2.0 GB / ~16.0k files | ≤ 19k files, ≤ 20 MiB/file |
+| Index size | ~1.9 GB / ~14k files (sample: 166 MB / 2,546 files, measured) | ≤ 19k files, ≤ 20 MiB/file |
 | Worker reads per search | ≤ 22 files, ≤ 1.6 MB, ≤ 2 waves | 50 subrequests, ~1.5–2 ms CPU/MB |
-| Worker hot set | ~14 MB per isolate, loaded in stages | 128 MB isolate memory |
+| Worker hot set | ~15 MB per isolate at 1M papers, loaded in stages | 128 MB isolate memory |
 | D1 delta (1 week, ~10k papers) | ~10k rows + ~10k FTS rows ≈ 20–40 MB | 5 GB, 100k writes/day |
 | D1 user data | < 50 MB | — |
 | DO storage | < 100 MB | 5 GB |

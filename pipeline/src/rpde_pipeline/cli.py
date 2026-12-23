@@ -69,15 +69,21 @@ def _index() -> int:
     if x.shape[0] != len(papers):
         raise SystemExit(f"vectors ({x.shape[0]}) do not match corpus ({len(papers)})")
     feats = features.compute(papers, AS_OF_YEAR)
-    pca = vectors.fit_pca(x)
-    ivf = vectors.build_ivf(x, pca, feats.year.astype(np.int64))
-    recall = vectors.recall_at_100(ivf, pca, x)
-    log.info("IVF Recall@100 (nprobe %d): %.4f", vectors.NPROBE, recall)
-    meta = export.export(
-        papers, feats, features.citation_edges(papers), pca, ivf, recall, SAMPLE, MODEL
+    ivf = vectors.build_ivf(x, feats.year.astype(np.int64))
+    ann = vectors.ann_quality(ivf, x)
+    log.info(
+        "IVF quality (nprobe %d): 10@100 %.4f, 100@100 %.4f",
+        ann.nprobe,
+        ann.at_10_in_100,
+        ann.at_100_in_100,
     )
-    if recall < 0.93:
-        log.error("recall gate failed: %.4f < 0.93 (doc 04 §8)", recall)
+    meta = export.export(papers, feats, features.citation_edges(papers), ivf, ann, SAMPLE, MODEL)
+    if ann.at_10_in_100 < vectors.MIN_ANN_10_AT_100:
+        log.error(
+            "ANN gate failed: 10@100 %.4f < %.2f (doc 04 §8)",
+            ann.at_10_in_100,
+            vectors.MIN_ANN_10_AT_100,
+        )
         return 1
     print(meta["n_docs"], "docs exported")
     return 0

@@ -91,6 +91,9 @@ class Paper:
     is_retracted: bool = False
     references_oa: list[int] = field(default_factory=list)
     references_s2: list[int] = field(default_factory=list)
+    # S2 corpus ids of duplicates merged into this paper (S2 sometimes lists a preprint and its
+    # published version separately; LitSearch gold labels may point at either).
+    s2_aliases: list[int] = field(default_factory=list)
 
     @property
     def is_preprint(self) -> bool:

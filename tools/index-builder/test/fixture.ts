@@ -36,15 +36,13 @@ export interface FixtureOptions {
   readonly n?: number;
   readonly k?: number;
   readonly dim?: number;
-  readonly projDim?: number;
   readonly seed?: number;
 }
 
 export function fixtureCorpus(o: FixtureOptions = {}): SampleInput {
   const n = o.n ?? 600;
   const k = o.k ?? 5;
-  const dim = o.dim ?? 16;
-  const projDim = o.projDim ?? 8;
+  const dim = o.dim ?? 1024;
   const rand = rng(o.seed ?? 7);
   const papers = (
     JSON.parse(readFileSync(ARXIV, "utf8")) as {
@@ -107,27 +105,23 @@ export function fixtureCorpus(o: FixtureOptions = {}): SampleInput {
   for (let c = 0; c <= k; c++) firstDoc[c] = Math.round((c * n) / k);
   const i8 = (len: number): Int8Array =>
     Int8Array.from({ length: len }, () => Math.floor(rand() * 255) - 127);
-  const f32 = (len: number): Float32Array => Float32Array.from({ length: len }, () => rand() - 0.5);
   return {
     docs,
     edges: { src: Uint32Array.from(pairs, (p) => p[0]), dst: Uint32Array.from(pairs, (p) => p[1]) },
     arrays: {
-      projMean: f32(dim),
-      projW: f32(dim * projDim),
-      centroidsQ: i8(k * projDim),
+      centroidsQ: i8(k * dim),
       centroidsScale: Float32Array.from({ length: k }, () => 0.001 + rand() * 0.01),
       firstDoc,
       codes: Uint8Array.from({ length: n * CODE_BYTES }, () => Math.floor(rand() * 256)),
-      vQ: i8(n * projDim),
-      vScale: Float32Array.from({ length: n }, () => 0.001 + rand() * 0.01),
     },
     meta: {
       n_docs: n,
       k,
       dim,
-      proj_dim: projDim,
       model: "fixture",
-      recall_at_100: 0.95,
+      nprobe_default: 8,
+      nprobe_max: 12,
+      ann: { at_10_in_100: 0.85, at_100_in_100: 0.6 },
       fields: ["", "Computer Science", "Mathematics", "Physics"],
       subfields: [],
       litsearch_gold_missing: 0,
