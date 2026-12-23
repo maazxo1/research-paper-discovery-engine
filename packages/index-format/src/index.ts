@@ -41,7 +41,17 @@ export {
   readHeader,
   writeFile,
 } from "./header.js";
-export { IdMapReader, idBucket, idKey, writeIdMap } from "./idmap.js";
+export {
+  IdMapReader,
+  idBucket,
+  idKey,
+  normalizeArxiv,
+  normalizeDoi,
+  type PaperIds,
+  paperKey,
+  parsePaperKey,
+  writeIdMap,
+} from "./idmap.js";
 export {
   decodePostingList,
   encodePostingList,

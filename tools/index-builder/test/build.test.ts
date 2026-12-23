@@ -18,6 +18,8 @@ import {
   idKey,
   NO_TAIL,
   PackReader,
+  paperKey,
+  parsePaperKey,
   paths,
   readCentroids,
   readSuggest,
@@ -203,6 +205,8 @@ describe("stores", () => {
         const d = input.docs[b * BLOCK_DOCS + i];
         if (d === undefined) throw new Error("count");
         const c = cards.card(i);
+        expect(c.key).toBe(paperKey(d));
+        expect(c.key).not.toBe("");
         expect(c.title).toBe(d.title);
         expect(c.nAuthors).toBe(d.authors.length);
         expect(c.authors).toEqual(d.authors.slice(0, 3));
@@ -271,6 +275,9 @@ describe("stores", () => {
       if (d.arxivId)
         expect(look(idKey.arxiv(`arXiv:${d.arxivId.replace(/v\d+$/, "")}v9`))).toBe(d.docId);
       if (d.openalexId) expect(look(idKey.openalex(`W${d.openalexId}`))).toBe(d.docId);
+      expect(look(idKey.s2(d.s2CorpusId))).toBe(d.docId);
+      // The card's key always resolves back to the paper.
+      expect(look(parsePaperKey(paperKey(d)) ?? 0n)).toBe(d.docId);
     }
     expect(look(idKey.doi("10.9999/not-here"))).toBe(-1);
     expect(out.files.filter((f) => f.path.includes("/idmap/"))).toHaveLength(256);
@@ -349,6 +356,14 @@ describe("manifest and gates", () => {
     }
     expect(err).toBeInstanceOf(GateError);
     expect((err as GateError).failures).toHaveLength(2);
+  });
+
+  it("fails when a paper has no public key", () => {
+    const c = fixtureCorpus();
+    const docs = c.docs.map((d, i) =>
+      i === 4 ? { ...d, openalexId: 0, arxivId: "", doi: "", s2CorpusId: 0 } : d,
+    );
+    expect(() => buildIndex({ ...c, docs }, OPTS)).toThrow(/1 papers have no OpenAlex/);
   });
 
   it("rejects vector arrays that do not cover the corpus", () => {

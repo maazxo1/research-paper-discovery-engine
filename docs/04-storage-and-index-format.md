@@ -136,6 +136,7 @@ Everything a result card shows, and the text the cross-encoder scores.
 
 | Field | Encoding |
 |---|---|
+| `key` | string: the paper's public key (`oa:W…`, else `arxiv:…`, else `doi:…`, else `s2:…`; §10) |
 | `title` | string |
 | `authors` | varint n_total, varint n_shown (≤ 3), then n_shown × name string |
 | `venue_short` | string |
@@ -143,6 +144,8 @@ Everything a result card shows, and the text the cross-encoder scores.
 | `cites` | varint |
 | `flags` | u8 (bit0 is_oa, bit1 retracted, bit2 preprint) |
 | `snippet` | string: the first ~300 characters of the abstract, cut at a word boundary |
+
+The `key` was added in Phase 1 (before any deploy): without it, a result list, reference list or citation list could only link to paper pages after reading each paper's doc block (~480 KB, mostly abstracts). It costs ~14 bytes per card. The builder fails if any paper has no key.
 
 Block ≈ 150 KB (measured: 167 KB for 512 recent arXiv papers). Cluster-major doc ids (§2.2) keep a results page to a few blocks. The separate rerank call ([06](06-search-ranking.md) §6) reads the cards of the top 25 in its own invocation.
 
@@ -270,7 +273,7 @@ section SIM:  u32 off[n+1]; per node: varint count, count × (u32 doc_id, u8 sco
 Only **in-corpus** edges are stored. External reference counts live in the doc store. Readers: the browser (paper page, graph view, "similar papers") and DeepSearchDO steps (citation expansion), never the standard search path.
 
 ## 10. ID map (`idmap/{hh}.bin`, kind 11)
-Key = `xxhash64("doi:" + lower(doi))` (a `https://doi.org/` or `doi:` prefix is removed first), `"arxiv:" + lower(id_without_version)`, or `"oa:W" + n`. Bucket = high byte of the hash (256 files). Payload: sorted `u64 key[]`, then `u32 doc_id[]`. Lookup is a binary search. Collisions are verified against the doc record.
+Key = `xxhash64("doi:" + lower(doi))` (a `https://doi.org/` or `doi:` prefix is removed first), `"arxiv:" + lower(id_without_version)`, `"oa:W" + n`, or `"s2:" + corpus_id` (Semantic Scholar; LitSearch papers that have no other id). Every id a paper has is indexed. The paper's **public key** (`paperKey` in `@rpde/index-format`, stored on its card) is the first of OpenAlex, arXiv, DOI and S2 it has; `parsePaperKey` maps a public key, or a pasted `W…` id, DOI or DOI URL, back to its id-map key. Bucket = high byte of the hash (256 files). Payload: sorted `u64 key[]`, then `u32 doc_id[]`. Lookup is a binary search. Collisions are verified against the doc record.
 
 ## 11. Entities (authors, topics, venues)
 - `ent/a{blk}.bin`: author blocks (4,096 authors, ~160 KB). Per author: name, ORCID, institution, h-index (in corpus), works count, top-50 doc IDs by citations (delta-coded), top-20 co-author IDs, top-5 topic IDs.

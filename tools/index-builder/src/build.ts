@@ -13,6 +13,7 @@ import {
   MAX_FILES,
   type Manifest,
   openFile,
+  paperKey,
   parseManifest,
   paths,
   readCentroids,
@@ -209,6 +210,8 @@ function checkGates(files: readonly OutFile[], input: SampleInput, opts: BuildOp
   }
 
   if (meta.n_docs !== docs.length) fail.push("meta.n_docs != docs");
+  const keyless = docs.filter((d) => paperKey(d) === "").length;
+  if (keyless > 0) fail.push(`${keyless} papers have no OpenAlex, arXiv, DOI or S2 id`);
   if (!opts.skipRecallGate && !(meta.recall_at_100 >= MIN_RECALL_AT_100)) {
     fail.push(`ANN Recall@100 ${meta.recall_at_100} < ${MIN_RECALL_AT_100}`);
   }

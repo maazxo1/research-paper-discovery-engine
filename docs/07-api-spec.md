@@ -9,7 +9,7 @@ Two surfaces:
 |---|---|
 | Versioning | URL prefix `/v1`. Breaking changes → `/v2`. Deprecations announced via `Deprecation` and `Sunset` headers. |
 | Formats | JSON (`application/json; charset=utf-8`). Errors use **RFC 9457** `application/problem+json`. |
-| Paper keys | Stable external keys: `oa:W2741809807`, `arxiv:1706.03762`, `doi:10.48550/arXiv.1706.03762`. Internal doc IDs are never exposed in URLs (they change per index version). |
+| Paper keys | Stable external keys: `oa:W2741809807`, `arxiv:1706.03762`, `doi:10.48550/arxiv.1706.03762`, `s2:13756489` (Semantic Scholar corpus id, for papers with no other id). A paper's canonical key is the first of these it has, in that order, and is stored on its card (04 §5.1). Lookups also accept bare `W…` ids, DOIs and DOI URLs. Internal doc IDs are never exposed in URLs (they change per index version). |
 | Pagination | `page` + `size` (≤ 50), served from the top-200 pool for search. Cursor-based for library lists. |
 | Headers (response) | `X-Request-Id`, `X-Index-Version`, `Server-Timing` (`parse;dur=…, lex;dur=…, dense;dur=…, delta;dur=…, ltr;dur=…, ce;dur=…`) |
 | Caching | Search responses `Cache-Control: private, max-age=60`. Feeds `public, max-age=21600`. Static index `public, max-age=31536000, immutable`. |

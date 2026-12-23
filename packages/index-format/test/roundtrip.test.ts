@@ -49,6 +49,11 @@ const verify = { verify: true } as const;
 
 const cardArb: fc.Arbitrary<Card> = fc
   .record({
+    key: fc.oneof(
+      fc.constant(""),
+      fc.nat().map((n) => `oa:W${n + 1}`),
+      fc.string({ maxLength: 40 }),
+    ),
     title: text,
     authors: fc.array(text, { maxLength: 3 }),
     extra: fc.nat(500),
@@ -128,6 +133,7 @@ describe("card and doc blocks", () => {
         cards.forEach((c, i) => {
           expect(r.card(i)).toEqual({
             ...c,
+            key: c.key.normalize("NFC"),
             title: c.title.normalize("NFC"),
             authors: c.authors.map((a) => a.normalize("NFC")),
             venueShort: c.venueShort.normalize("NFC"),
@@ -156,6 +162,7 @@ describe("card and doc blocks", () => {
 
   it("rejects blocks over 512 records and bad records", () => {
     const c: Card = {
+      key: "oa:W1",
       title: "t",
       nAuthors: 0,
       authors: [],
@@ -441,5 +448,59 @@ describe("suggestPrefix", () => {
   it("always returns two characters from [a-z0-9_]", async () => {
     const { suggestPrefix } = await import("../src/index.js");
     fc.assert(fc.property(fc.string(), (s) => /^[a-z0-9_]{2}$/.test(suggestPrefix(s))));
+  });
+});
+
+describe("paper keys", () => {
+  it("picks OpenAlex, then arXiv, then DOI, then S2", async () => {
+    const { paperKey } = await import("../src/index.js");
+    const none = { openalexId: 0, arxivId: "", doi: "", s2CorpusId: 0 };
+    expect(paperKey({ ...none, openalexId: 7, arxivId: "1706.03762" })).toBe("oa:W7");
+    expect(paperKey({ ...none, arxivId: "arXiv:1706.03762v5", doi: "10.1/x" })).toBe(
+      "arxiv:1706.03762",
+    );
+    expect(paperKey({ ...none, doi: "https://doi.org/10.18653/V1/N19-1423" })).toBe(
+      "doi:10.18653/v1/n19-1423",
+    );
+    expect(paperKey({ ...none, s2CorpusId: 52967399 })).toBe("s2:52967399");
+    expect(paperKey(none)).toBe("");
+  });
+
+  it("parses every key paperKey writes, and the forms people paste", async () => {
+    const { idKey, paperKey, parsePaperKey } = await import("../src/index.js");
+    fc.assert(
+      fc.property(
+        fc.record({
+          openalexId: fc.oneof(fc.constant(0), fc.integer({ min: 1, max: 2 ** 40 })),
+          arxivId: fc.constantFrom("", "1706.03762", "2401.01234v2", "hep-th/9901001"),
+          doi: fc.constantFrom("", "10.1145/3292500.3330701", "10.48550/arXiv.1706.03762"),
+          s2CorpusId: fc.oneof(fc.constant(0), fc.integer({ min: 1, max: 2 ** 32 })),
+        }),
+        (ids) => {
+          const key = paperKey(ids);
+          if (key === "") return;
+          const expected = ids.openalexId
+            ? idKey.openalex(ids.openalexId)
+            : ids.arxivId
+              ? idKey.arxiv(ids.arxivId)
+              : ids.doi
+                ? idKey.doi(ids.doi)
+                : idKey.s2(ids.s2CorpusId);
+          expect(parsePaperKey(key)).toBe(expected);
+        },
+      ),
+    );
+    expect(parsePaperKey("W2741809807")).toBe(idKey.openalex(2741809807));
+    expect(parsePaperKey("https://openalex.org/W2741809807")).toBe(idKey.openalex(2741809807));
+    expect(parsePaperKey("10.48550/arXiv.1706.03762")).toBe(idKey.doi("10.48550/arxiv.1706.03762"));
+    expect(parsePaperKey("https://doi.org/10.1145/ABC")).toBe(idKey.doi("10.1145/abc"));
+    for (const bad of ["", "W0", "oa:", "s2:x", "1706.03762", "doi:11.1/x", "x".repeat(300)]) {
+      expect(parsePaperKey(bad), bad).toBeNull();
+    }
+  });
+
+  it("never throws on any input", async () => {
+    const { parsePaperKey } = await import("../src/index.js");
+    fc.assert(fc.property(fc.string({ maxLength: 300 }), (s) => void parsePaperKey(s)));
   });
 });

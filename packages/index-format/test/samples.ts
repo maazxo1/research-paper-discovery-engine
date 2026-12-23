@@ -66,6 +66,7 @@ export function sampleManifest() {
  */
 export function sampleFiles(): Record<string, Uint8Array> {
   const card = {
+    key: "oa:W3099700870",
     title: "Dense Passage Retrieval for Open-Domain Question Answering",
     nAuthors: 8,
     authors: ["Vladimir Karpukhin", "Barlas Oğuz", "Sewon Min"],

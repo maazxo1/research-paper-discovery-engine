@@ -10,6 +10,11 @@ export const CardFlag = { openAccess: 1, retracted: 2, preprint: 4 } as const;
 
 /** Everything a result card shows, and the text the reranker scores (§5.1). */
 export interface Card {
+  /**
+   * Stable public key of the paper (`oa:W…`, `arxiv:…`, `doi:…` or `s2:…`, see `paperKey`),
+   * so result lists can link to the paper page without reading its doc record.
+   */
+  readonly key: string;
   readonly title: string;
   /** Total number of authors; `authors` holds at most the first 3 names. */
   readonly nAuthors: number;
@@ -23,6 +28,7 @@ export interface Card {
 }
 
 export const CARD_MAX_AUTHORS = 3;
+const MAX_KEY_LENGTH = 256;
 
 export function encodeCard(c: Card): Uint8Array {
   if (c.authors.length > CARD_MAX_AUTHORS || c.authors.length > c.nAuthors) {
@@ -32,7 +38,9 @@ export function encodeCard(c: Card): Uint8Array {
     throw new RangeError("card: year");
   if (!Number.isInteger(c.flags) || c.flags < 0 || c.flags > 0xff)
     throw new RangeError("card: flags");
+  if (c.key.length > MAX_KEY_LENGTH) throw new RangeError("card: key too long");
   const w = new ByteWriter(256);
+  writeString(w, c.key);
   writeString(w, c.title);
   writeVarint(w, c.nAuthors);
   writeVarint(w, c.authors.length);
@@ -48,6 +56,8 @@ export function encodeCard(c: Card): Uint8Array {
 export function decodeCard(bytes: Uint8Array): Card {
   return guard("card", () => {
     const r = new ByteReader(bytes);
+    const key = readString(r);
+    check(key.length <= MAX_KEY_LENGTH, "card: key length");
     const title = readString(r);
     const nAuthors = readVarint(r);
     const shown = readVarint(r);
@@ -60,7 +70,7 @@ export function decodeCard(bytes: Uint8Array): Card {
     const flags = r.u8();
     const snippet = readString(r);
     check(r.pos === bytes.length, "card: trailing bytes");
-    return { title, nAuthors, authors, venueShort, year, cites, flags, snippet };
+    return { key, title, nAuthors, authors, venueShort, year, cites, flags, snippet };
   });
 }
 

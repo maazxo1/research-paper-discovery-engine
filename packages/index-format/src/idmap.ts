@@ -9,23 +9,34 @@ import { openFile, type ReadOptions, writeFile } from "./header.js";
  * `u32 doc[n]`. A hit can be a 64-bit collision in principle, so callers confirm it against
  * the doc record.
  */
+/** `10.1145/ABC` or `https://doi.org/10.1145/abc` → `10.1145/abc`. */
+export function normalizeDoi(doi: string): string {
+  return doi
+    .trim()
+    .toLowerCase()
+    .replace(/^(https?:\/\/(dx\.)?doi\.org\/|doi:)/, "");
+}
+
+/** `arXiv:2401.01234v3` → `2401.01234` (versions map to the same paper). */
+export function normalizeArxiv(id: string): string {
+  return id
+    .trim()
+    .toLowerCase()
+    .replace(/^arxiv:/, "")
+    .replace(/v\d+$/, "");
+}
+
 export const idKey = {
-  /** `10.1145/ABC` or `https://doi.org/10.1145/abc` → `doi:10.1145/abc`. */
   doi(doi: string): bigint {
-    const d = doi
-      .trim()
-      .toLowerCase()
-      .replace(/^(https?:\/\/(dx\.)?doi\.org\/|doi:)/, "");
-    return termHash(`doi:${d}`);
+    return termHash(`doi:${normalizeDoi(doi)}`);
   },
-  /** `arXiv:2401.01234v3` → `arxiv:2401.01234` (versions map to the same paper). */
   arxiv(id: string): bigint {
-    const a = id
-      .trim()
-      .toLowerCase()
-      .replace(/^arxiv:/, "")
-      .replace(/v\d+$/, "");
-    return termHash(`arxiv:${a}`);
+    return termHash(`arxiv:${normalizeArxiv(id)}`);
+  },
+  /** Semantic Scholar corpus id (LitSearch papers without any other id). */
+  s2(corpusId: number): bigint {
+    if (!Number.isSafeInteger(corpusId) || corpusId <= 0) throw new RangeError("bad S2 id");
+    return termHash(`s2:${corpusId}`);
   },
   /** OpenAlex work id, `W2741809807` or its number. */
   openalex(id: string | number): bigint {
@@ -41,6 +52,42 @@ export const idKey = {
     return termHash(`oa:W${n}`);
   },
 } as const;
+
+export interface PaperIds {
+  readonly openalexId: number;
+  readonly arxivId: string;
+  readonly doi: string;
+  readonly s2CorpusId: number;
+}
+
+/**
+ * The public key of a paper (doc 07 §1): the first id it has of OpenAlex, arXiv, DOI and
+ * Semantic Scholar, in that order. Empty when it has none (the builder gates on that).
+ */
+export function paperKey(ids: PaperIds): string {
+  if (ids.openalexId > 0) return `oa:W${ids.openalexId}`;
+  if (ids.arxivId) return `arxiv:${normalizeArxiv(ids.arxivId)}`;
+  if (ids.doi) return `doi:${normalizeDoi(ids.doi)}`;
+  if (ids.s2CorpusId > 0) return `s2:${ids.s2CorpusId}`;
+  return "";
+}
+
+/**
+ * The id-map key for a public paper key, or null when it is malformed. Accepts the prefixed
+ * forms `paperKey` writes plus what people paste: bare `W123`, DOIs and DOI URLs.
+ */
+export function parsePaperKey(key: string): bigint | null {
+  const k = key.trim();
+  if (k.length === 0 || k.length > 256) return null;
+  let m = /^(?:oa:)?(?:https?:\/\/openalex\.org\/)?W(\d{1,15})$/i.exec(k);
+  if (m) return Number(m[1]) > 0 ? idKey.openalex(Number(m[1])) : null;
+  m = /^arxiv:(\S+)$/i.exec(k);
+  if (m) return idKey.arxiv(m[1] as string);
+  m = /^s2:(\d{1,15})$/i.exec(k);
+  if (m) return Number(m[1]) > 0 ? idKey.s2(Number(m[1])) : null;
+  if (/^(doi:|https?:\/\/(dx\.)?doi\.org\/)?10\.\d{4,9}\/\S+$/i.test(k)) return idKey.doi(k);
+  return null;
+}
 
 /** Bucket (file) of a key: its high byte. */
 export function idBucket(key: bigint): number {

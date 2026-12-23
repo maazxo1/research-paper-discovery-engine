@@ -16,6 +16,7 @@ import {
   type GraphNode,
   idBucket,
   idKey,
+  paperKey,
   paths,
   SUGGEST_MAX_ENTRIES,
   type Suggestion,
@@ -60,6 +61,7 @@ export function cardFlags(featureFlags: number): number {
 
 export function toCard(d: SampleDoc): Card {
   return {
+    key: paperKey(d),
     title: d.title,
     nAuthors: d.authors.length,
     authors: d.authors.slice(0, CARD_MAX_AUTHORS),
@@ -189,6 +191,7 @@ export function buildIdMaps(
     if (d.doi) add(idKey.doi(d.doi), d.docId);
     if (d.arxivId) add(idKey.arxiv(d.arxivId), d.docId);
     if (d.openalexId > 0) add(idKey.openalex(d.openalexId), d.docId);
+    if (d.s2CorpusId > 0) add(idKey.s2(d.s2CorpusId), d.docId);
   }
   const buckets: { key: bigint; doc: number }[][] = Array.from({ length: 256 }, () => []);
   for (const [key, doc] of seen) buckets[idBucket(key)]?.push({ key, doc });

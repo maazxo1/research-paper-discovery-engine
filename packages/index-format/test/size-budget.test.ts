@@ -38,7 +38,8 @@ describe("size budgets (doc 04 §2)", () => {
   });
 
   it("a card block of 512 real papers fits the ~150 KB estimate", () => {
-    const cards: Card[] = block.map((p) => ({
+    const cards: Card[] = block.map((p, i) => ({
+      key: `oa:W${4_390_000_000 + i}`,
       title: p.title,
       nAuthors: 6,
       authors: ["Alexandra Konstantinidou", "Wei Zhang", "María José García-López"],
