@@ -1,0 +1,64 @@
+{
+ "base": "https://rpde.maazmalikmm7.workers.dev",
+ "when": "2026-12-23T13:56:56.858Z",
+ "searches": 200,
+ "tail_events_matched": 200,
+ "cpu_ms": {
+  "n": 200,
+  "p50": 13,
+  "p90": 30,
+  "p99": 42,
+  "max": 47
+ },
+ "reads": {
+  "n": 200,
+  "p50": 12,
+  "p90": 12,
+  "p99": 12,
+  "max": 12
+ },
+ "bytes": {
+  "n": 200,
+  "p50": 786549,
+  "p90": 922078,
+  "p99": 962189,
+  "max": 975688
+ },
+ "bytes_over_soft_budget": 0,
+ "server_total_ms": {
+  "n": 200,
+  "p50": 129,
+  "p90": 146,
+  "p99": 265,
+  "max": 339
+ },
+ "client_ms_by_pass": {
+  "1": {
+   "n": 200,
+   "p50": 198.57079999998678,
+   "p90": 222.06160000001546,
+   "p99": 370.7017000000051,
+   "max": 413.4063000000315
+  }
+ },
+ "degraded": {
+  "warming": 1
+ },
+ "failures": {},
+ "tail_outcomes": {
+  "ok": 200
+ },
+ "cpu_over_free_limit": 146,
+ "gates": {
+  "reads_max": {
+   "value": 12,
+   "limit": 22,
+   "pass": true
+  },
+  "errors": {
+   "value": 0,
+   "limit": 0,
+   "pass": true
+  }
+ }
+}

@@ -5,11 +5,12 @@
  *
  * Since ADR-031 the web app retrieves in the browser, and the Phase 2 gate is measured by
  * `apps/web/scripts/probe-split.ts`. This endpoint serves API clients and the web app's
- * fallback with `SERVER_BUDGET`; its cost is reported here, against the same limits.
+ * fallback with `SERVER_BUDGET`; its CPU is reported here against the 10 ms Workers Free
+ * limit but not gated (ADR-031 §4): it is the path the split search exists to avoid.
  *
  *   tsx src/probe.ts --base https://rpde.<account>.workers.dev [--n 200] [--passes 2]
  *
- * Limits checked: CPU p99 ≤ 9 ms; ≤ 22 index reads per search. Bytes are reported against
+ * Gates: no failed searches; ≤ 22 index reads per search. Bytes are reported against
  * the soft 1.6 MB budget. Writes docs/results/cloudflare-server-search.{md,json}.
  * Each search costs one query embedding (~0.03–0.05 neurons, ADR-030) unless it is cached.
  */
@@ -24,7 +25,8 @@ export { keywordQuery } from "./queries.js";
 export { failureOf } from "./tail.js";
 
 const REPO = resolve(import.meta.dirname, "../../..");
-export const CPU_P99_GATE_MS = 9;
+/** Workers Free CPU limit per request; reported, not gated, for this endpoint. */
+export const FREE_CPU_LIMIT_MS = 10;
 export const READS_GATE = 22;
 export const SOFT_BYTES = Math.round(1.6 * 1024 * 1024);
 
@@ -124,11 +126,6 @@ async function main(): Promise<void> {
   const cpuD = dist(cpu);
   const readsD = dist(reads);
   const gates = {
-    cpu_p99: {
-      value: cpuD.p99,
-      limit: CPU_P99_GATE_MS,
-      pass: cpuD.n > 0 && cpuD.p99 <= CPU_P99_GATE_MS,
-    },
     reads_max: { value: readsD.max, limit: READS_GATE, pass: readsD.max <= READS_GATE },
     errors: { value: samples.length - ok.length, limit: 0, pass: ok.length === samples.length },
   };
@@ -148,6 +145,7 @@ async function main(): Promise<void> {
     degraded: Object.fromEntries(degraded),
     failures: Object.fromEntries(failures),
     tail_outcomes: Object.fromEntries(outcomes),
+    cpu_over_free_limit: cpu.filter((c) => c > FREE_CPU_LIMIT_MS).length,
     gates,
   };
   await writeReport(summary);
@@ -180,6 +178,7 @@ async function writeReport(s: {
   degraded: Record<string, number>;
   failures: Record<string, number>;
   tail_outcomes: Record<string, number>;
+  cpu_over_free_limit: number;
   gates: Record<string, { value: number; limit: number; pass: boolean }>;
 }): Promise<void> {
   const dir = join(REPO, "docs/results");
@@ -192,9 +191,9 @@ async function writeReport(s: {
       `${s.searches} searches (LitSearch questions and three-word keyword versions of them, \`mode=quick\`), ` +
       `CPU from Cloudflare's own \`cpuTime\` in \`wrangler tail\` (${s.tail_events_matched} events matched).`,
     "",
-    "| Gate | Measured | Limit | Result |",
+    "| Check | Measured | Limit | Result |",
     "|---|---|---|---|",
-    `| Worker CPU p99 | ${s.gates.cpu_p99?.value.toFixed(1)} ms | ≤ ${CPU_P99_GATE_MS} ms | ${mark(s.gates.cpu_p99?.pass ?? false)} |`,
+    `| Worker CPU p99 | ${s.cpu_ms.p99.toFixed(1)} ms | ${FREE_CPU_LIMIT_MS} ms (Workers Free) | reported, not gated (ADR-031 §4); ${s.cpu_over_free_limit} of ${s.cpu_ms.n} requests over |`,
     `| Index reads per search (max) | ${s.gates.reads_max?.value} | ≤ ${READS_GATE} | ${mark(s.gates.reads_max?.pass ?? false)} |`,
     `| Failed searches | ${s.gates.errors?.value} | 0 | ${mark(s.gates.errors?.pass ?? false)} |`,
     "",
