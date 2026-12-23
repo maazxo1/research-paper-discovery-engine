@@ -1,4 +1,14 @@
 export {
+  EGO_CAPS,
+  type EgoCaps,
+  type EgoEdge,
+  type EgoNodeIds,
+  type EgoRole,
+  egoEdges,
+  egoNodes,
+  linkBlocksFor,
+} from "./ego.js";
+export {
   type AbortableFetch,
   type AbortSignalLike,
   AssetTimeoutError,
@@ -19,6 +29,8 @@ export {
   type UnavailableReason,
 } from "./open.js";
 export {
+  type EgoGraph,
+  type EgoNode,
   type NeighbourList,
   type PaperOptions,
   PaperReader,

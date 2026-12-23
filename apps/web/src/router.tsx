@@ -2,6 +2,7 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  lazyRouteComponent,
   Outlet,
   type RouterHistory,
 } from "@tanstack/react-router";
@@ -29,6 +30,13 @@ const home = createRoute({ getParentRoute: () => root, path: "/", component: Hom
 // Splat: DOI keys contain slashes (`/p/doi:10.1145/abc`).
 const paper = createRoute({ getParentRoute: () => root, path: "/p/$", component: PaperRoute });
 
+// The citation map is its own chunk (d3-force and canvas drawing): loaded on first visit.
+const graph = createRoute({
+  getParentRoute: () => root,
+  path: "/graph/$",
+  component: lazyRouteComponent(() => import("./routes/Graph.js"), "GraphRoute"),
+});
+
 const search = createRoute({
   getParentRoute: () => root,
   path: "/search",
@@ -36,7 +44,7 @@ const search = createRoute({
   component: SearchRoute,
 });
 
-const routeTree = root.addChildren([home, search, paper]);
+const routeTree = root.addChildren([home, search, paper, graph]);
 
 export function makeRouter(history?: RouterHistory) {
   return createRouter({

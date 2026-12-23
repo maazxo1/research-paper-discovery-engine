@@ -21,6 +21,15 @@ import {
   parsePaperKey,
   paths,
 } from "@rpde/index-format";
+import {
+  EGO_CAPS,
+  type EgoCaps,
+  type EgoEdge,
+  type EgoRole,
+  egoEdges,
+  egoNodes,
+  linkBlocksFor,
+} from "./ego.js";
 import type { IndexHandle } from "./open.js";
 import { type AssetSource, ReadBudgetError } from "./source.js";
 
@@ -82,6 +91,27 @@ export interface NeighbourList {
   readonly items: readonly PaperSummary[];
   /** True when the read budget ran out before `limit` items were read. */
   readonly partial: boolean;
+}
+
+export interface EgoNode {
+  readonly doc: number;
+  readonly roles: readonly EgoRole[];
+  /** Null when its card could not be read (read budget). */
+  readonly paper: PaperSummary | null;
+}
+
+export interface EgoGraph {
+  readonly center: number;
+  readonly nodes: readonly EgoNode[];
+  readonly edges: readonly EgoEdge[];
+  /** Totals before the caps. */
+  readonly totals: {
+    readonly references: number;
+    readonly citations: number;
+    readonly similar: number;
+  };
+  /** Some neighbour-to-neighbour edges were not read (block cap or read budget). */
+  readonly edgesPartial: boolean;
 }
 
 export interface PaperOptions {
@@ -243,6 +273,55 @@ export class PaperReader {
       await Promise.all(blocks.map(read));
     }
     return { cards, partial };
+  }
+
+  /**
+   * The ego graph of the paper `key` names (see ego.ts), or null when the key does not
+   * resolve. Reads: its graph block, the nodes' card blocks, up to `caps.linkBlocks` graph
+   * blocks for edges between neighbours.
+   */
+  async ego(key: string, caps: EgoCaps = EGO_CAPS): Promise<EgoGraph | null> {
+    const center = await this.resolve(key);
+    if (center === null) return null;
+    const mask = (1 << BLOCK_SHIFT) - 1;
+    const [docR, g] = await Promise.all([this.docBlock(center), this.graphBlock(center)]);
+    if (!recordHasKey(docR.doc(center & mask), key)) return null;
+    const i = center & mask;
+    const input = { center, out: g.out(i), in: g.in(i), sim: g.sim(i) };
+    const ids = egoNodes(input, caps);
+    const docs = ids.map((n) => n.doc);
+
+    const blocks = linkBlocksFor(
+      docs.filter((d) => d !== center),
+      caps.linkBlocks,
+    );
+    const outOf = new Map<number, Uint32Array>();
+    let edgesPartial = blocks.length < new Set(docs.map((d) => d >>> BLOCK_SHIFT)).size;
+    const readLinks = async (b: number) => {
+      try {
+        const r = await this.graphBlock(b << BLOCK_SHIFT);
+        for (const d of docs) if (d >>> BLOCK_SHIFT === b) outOf.set(d, r.out(d & mask));
+      } catch (e) {
+        if (!(e instanceof ReadBudgetError)) throw e;
+        edgesPartial = true;
+      }
+    };
+    const [cards] = await Promise.all([this.cardsOf(docs), ...blocks.map(readLinks)]);
+    const card = (d: number) => {
+      const c = cards.cards.get(d);
+      return c === undefined ? null : summarize(c);
+    };
+    return {
+      center,
+      nodes: ids.map((n) => ({ ...n, paper: card(n.doc) })),
+      edges: egoEdges(input, ids, outOf),
+      totals: {
+        references: input.out.length,
+        citations: input.in.docs.length,
+        similar: input.sim.length,
+      },
+      edgesPartial,
+    };
   }
 
   /** The full paper page data, or null when the key does not resolve. */

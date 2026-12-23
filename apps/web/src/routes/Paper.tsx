@@ -54,6 +54,15 @@ export function PaperPage({ paper }: { paper: PaperView }) {
               {paper.citations.total.toLocaleString("en")} in this index
             </span>
           </Fact>
+          <Fact label="Explore">
+            <Link
+              to="/graph/$"
+              params={{ _splat: paper.key }}
+              className="link inline-flex min-h-6 items-center"
+            >
+              Citation map →
+            </Link>
+          </Fact>
           <Fact label="Identifiers">
             <ul className="space-y-1 font-mono text-[0.75rem] break-all">
               {paper.ids.openalex && (
@@ -303,7 +312,7 @@ function PaperSkeleton() {
   );
 }
 
-function NotFound({ paperKey }: { paperKey: string }) {
+export function NotFound({ paperKey }: { paperKey: string }) {
   return (
     <section className="max-w-2xl">
       <p className="smallcaps text-accent">Not in the catalogue</p>
@@ -321,7 +330,7 @@ function NotFound({ paperKey }: { paperKey: string }) {
   );
 }
 
-function Failure({ message }: { message: string }) {
+export function Failure({ message }: { message: string }) {
   return (
     <section role="alert" className="max-w-2xl">
       <p className="smallcaps text-warn">Something went wrong</p>

@@ -394,6 +394,31 @@ describe("PaperReader", () => {
     expect(src.reads).toBe(4);
   });
 
+  it("builds an ego graph whose citation edges are exactly the corpus edges it covers", async () => {
+    const cited = new Map<number, number>();
+    for (const d of corpus.edges.dst) cited.set(d, (cited.get(d) ?? 0) + 1);
+    const top = [...cited].sort((a, b) => b[1] - a[1])[0]?.[0] as number;
+    const d = corpus.docs.find((x) => x.docId === top);
+    if (d === undefined) throw new Error("fixture has no cited paper");
+    const g = await reader().ego(paperKey(d));
+    if (g === null) throw new Error("ego graph missing");
+    expect(g.nodes[0]).toMatchObject({ doc: top, roles: ["center"] });
+    expect(g.nodes[0]?.paper?.title).toBe(d.title);
+    const inGraph = new Set(g.nodes.map((n) => n.doc));
+    const real = new Set<string>();
+    for (let i = 0; i < corpus.edges.src.length; i++) {
+      const [a, b] = [corpus.edges.src[i] as number, corpus.edges.dst[i] as number];
+      if (a !== b && inGraph.has(a) && inGraph.has(b)) real.add(`${a}>${b}`);
+    }
+    const got = g.edges.filter((e) => e.kind === "cites").map((e) => `${e.from}>${e.to}`);
+    expect(new Set(got).size).toBe(got.length);
+    for (const e of got) expect(real.has(e), e).toBe(true);
+    // The fixture spans two blocks, both under the link-block cap: every edge is there.
+    expect(g.edgesPartial).toBe(false);
+    expect(new Set(got)).toEqual(real);
+    expect(await reader().ego("oa:W77")).toBeNull();
+  });
+
   it("gives each paper's citation lists, matching the corpus edges", async () => {
     const r = reader();
     for (const doc of [0, 3, BLOCK_DOCS + 5, corpus.docs.length - 1]) {

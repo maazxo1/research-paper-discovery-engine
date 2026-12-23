@@ -5,6 +5,7 @@
 import {
   type AssetSource,
   BROWSER_HEDGE,
+  type EgoGraph,
   fetchSource,
   hedgedFetcher,
   type IndexHandle,
@@ -98,6 +99,15 @@ export function paperQuery(getClient: () => Promise<IndexClient>, key: string) {
     queryKey: ["paper", key],
     queryFn: async (): Promise<PaperView | null> =>
       (await getClient()).papers.paper(key, { neighbours: NEIGHBOURS }),
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+}
+
+/** The citation map's data (PaperReader.ego): immutable per index version. */
+export function egoQuery(getClient: () => Promise<IndexClient>, key: string) {
+  return queryOptions({
+    queryKey: ["ego", key],
+    queryFn: async (): Promise<EgoGraph | null> => (await getClient()).papers.ego(key),
     staleTime: Number.POSITIVE_INFINITY,
   });
 }
