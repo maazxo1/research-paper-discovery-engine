@@ -1,6 +1,24 @@
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { type FlatForest, predict, predictBatch, rrf, TopK, WorkGovernor } from "../src/index.js";
+import featuresJson from "../features.json" with { type: "json" };
+import {
+  contributions,
+  extractFeatures,
+  F,
+  FEATURES,
+  type FlatForest,
+  fromLightGbmDump,
+  idfMax,
+  type LightGbmDump,
+  MissingType,
+  N_FEATURES,
+  predict,
+  predictBatch,
+  rrf,
+  type StaticFeatureSource,
+  TopK,
+  WorkGovernor,
+} from "../src/index.js";
 
 describe("TopK", () => {
   it("keeps exactly the k highest scores", () => {
@@ -52,25 +70,33 @@ describe("rrf", () => {
   });
 });
 
-/** Tree: x0 <= 0.5 ? (x1 <= 2 ? 1 : 2) : 3 ; NaN on x0 goes right. */
+/** Tree: x0 <= 0.5 ? (x1 <= 2 ? 1 : 2) : 3. x0 is NaN-missing (default right); x1 Zero-missing
+ * (default left). Internal values are the subtree means LightGBM would record. */
 const forest: FlatForest = {
   nFeatures: 2,
   roots: Int32Array.from([0]),
   feature: Int16Array.from([0, 1, -1, -1, -1]),
-  threshold: Float32Array.from([0.5, 2, 0, 0, 0]),
+  threshold: Float64Array.from([0.5, 2, 0, 0, 0]),
   left: Int32Array.from([1, 2, 0, 0, 0]),
   right: Int32Array.from([4, 3, 0, 0, 0]),
   defaultLeft: Uint8Array.from([0, 1, 0, 0, 0]),
-  value: Float32Array.from([0, 0, 1, 2, 3]),
+  missing: Uint8Array.from([MissingType.nan, MissingType.zero, 0, 0, 0]),
+  value: Float64Array.from([2, 1.5, 1, 2, 3]),
 };
 
-describe("GBDT", () => {
+describe("GBDT (LightGBM semantics)", () => {
   it("follows splits and missing-value directions", () => {
-    expect(predict(forest, Float64Array.from([0.1, 1]))).toBe(1);
-    expect(predict(forest, Float64Array.from([0.1, 5]))).toBe(2);
-    expect(predict(forest, Float64Array.from([0.9, 0]))).toBe(3);
-    expect(predict(forest, Float64Array.from([Number.NaN, 0]))).toBe(3);
-    expect(predict(forest, Float64Array.from([0.1, Number.NaN]))).toBe(1);
+    expect(predict(forest, [0.1, 1])).toBe(1);
+    expect(predict(forest, [0.1, 5])).toBe(2);
+    expect(predict(forest, [0.9, 0])).toBe(3);
+    expect(predict(forest, [Number.NaN, 0])).toBe(3); // NaN-missing → default right
+    expect(predict(forest, [0.1, 0])).toBe(1); // Zero-missing: 0 → default left
+    expect(predict(forest, [0.1, Number.NaN])).toBe(1); // NaN on a Zero node → 0 → default
+  });
+
+  it("treats NaN as 0 on a node without missing values", () => {
+    const f: FlatForest = { ...forest, missing: Uint8Array.from([0, 0, 0, 0, 0]) };
+    expect(predict(f, [Number.NaN, 5])).toBe(2); // NaN → 0 ≤ 0.5 → left; 5 > 2 → right
   });
 
   it("batch scoring matches single scoring and counts visited nodes", () => {
@@ -79,6 +105,146 @@ describe("GBDT", () => {
     const visited = predictBatch(forest, xs, 2, out);
     expect(Array.from(out)).toEqual([1, 3]);
     expect(visited).toBe(3);
+  });
+
+  it("contributions plus bias sum to the prediction (Saabas)", () => {
+    fc.assert(
+      fc.property(
+        fc.oneof(fc.double({ noNaN: false }), fc.constant(0)),
+        fc.oneof(fc.double({ noNaN: false }), fc.constant(0)),
+        (a, b) => {
+          const c = contributions(forest, [a, b]);
+          const total = (c[0] as number) + (c[1] as number) + (c[2] as number);
+          expect(total).toBeCloseTo(predict(forest, [a, b]), 12);
+        },
+      ),
+    );
+  });
+
+  it("imports a LightGBM dump and rejects what it cannot score exactly", () => {
+    const dump: LightGbmDump = {
+      feature_names: ["a", "b"],
+      tree_info: [
+        {
+          tree_structure: {
+            split_feature: 0,
+            threshold: 0.5,
+            decision_type: "<=",
+            default_left: false,
+            missing_type: "NaN",
+            internal_value: 2,
+            left_child: {
+              split_feature: 1,
+              threshold: 2,
+              decision_type: "<=",
+              default_left: true,
+              missing_type: "Zero",
+              internal_value: 1.5,
+              left_child: { leaf_value: 1 },
+              right_child: { leaf_value: 2 },
+            },
+            right_child: { leaf_value: 3 },
+          },
+        },
+        { tree_structure: { leaf_value: 0.25 } },
+      ],
+    };
+    const f = fromLightGbmDump(dump);
+    for (const x of [
+      [0.1, 1],
+      [0.1, 5],
+      [0.9, 0],
+      [Number.NaN, 0],
+      [0.1, 0],
+    ]) {
+      expect(predict(f, x)).toBe(predict(forest, x) + 0.25);
+    }
+    const bad = JSON.parse(JSON.stringify(dump));
+    bad.tree_info[0].tree_structure.decision_type = "==";
+    expect(() => fromLightGbmDump(bad)).toThrow(/unsupported/);
+    bad.tree_info[0].tree_structure.decision_type = "<=";
+    bad.tree_info[0].tree_structure.split_feature = 7;
+    expect(() => fromLightGbmDump(bad)).toThrow(RangeError);
+  });
+});
+
+describe("features", () => {
+  it("features.json lists FEATURES in order", () => {
+    expect(featuresJson.features).toEqual([...FEATURES]);
+    const json = featuresJson;
+    for (const m of json.monotone_increasing) expect(FEATURES).toContain(m);
+  });
+
+  const chunk: StaticFeatureSource = {
+    year: () => 2020,
+    flags: () => 1 | 4 | 16,
+    citesLog: () => 50,
+    velocity: () => 10,
+    citerankP: () => 200,
+    pagerankP: () => 100,
+    citePctlAge: () => 240,
+    venuePrior: () => 128,
+  };
+  const q = { nTerms: 4, idfMax: 3.5, queryClass: "natural" };
+
+  it("extracts query, retrieval and static features, NaN where they do not apply", () => {
+    const out = new Float64Array(N_FEATURES * 2).fill(-1);
+    extractFeatures(
+      out,
+      0,
+      q,
+      {
+        lexRank: 3,
+        denseRank: 0,
+        lexScore: 5,
+        lexTop: 10,
+        titleHits: 4,
+        denseScore: 0,
+        rrf: 0.02,
+        nLists: 1,
+      },
+      chunk,
+      0,
+      2026,
+    );
+    expect(out[F.lex_rank]).toBe(3);
+    expect(out[F.lex_score_norm]).toBe(0.5);
+    expect(out[F.title_coverage]).toBe(1);
+    expect(out[F.title_all]).toBe(1);
+    expect(out[F.dense_rank]).toBeNaN();
+    expect(out[F.dense_present]).toBe(0);
+    expect(out[F.query_class]).toBe(2);
+    expect(out[F.age_years]).toBe(6);
+    expect([out[F.is_oa], out[F.has_abstract], out[F.survey_title], out[F.retracted]]).toEqual([
+      1, 1, 1, 0,
+    ]);
+    // Cold chunk: static features missing, retrieval features still there.
+    extractFeatures(
+      out,
+      N_FEATURES,
+      q,
+      {
+        lexRank: 0,
+        denseRank: 2,
+        lexScore: 0,
+        lexTop: 10,
+        titleHits: 0,
+        denseScore: 0.7,
+        rrf: 0.01,
+        nLists: 1,
+      },
+      null,
+      0,
+      2026,
+    );
+    expect(out[N_FEATURES + F.dense_cos]).toBe(0.7);
+    expect(out[N_FEATURES + F.lex_score_norm]).toBeNaN();
+    for (let k = F.cites_log; k < N_FEATURES; k++) expect(out[N_FEATURES + k]).toBeNaN();
+  });
+
+  it("idfMax ignores absent terms", () => {
+    expect(idfMax(100, [10, 0, 1])).toBeCloseTo(Math.log(100));
+    expect(idfMax(100, [0])).toBeNaN();
   });
 });
 

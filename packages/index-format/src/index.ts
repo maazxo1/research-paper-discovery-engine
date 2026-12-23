@@ -69,6 +69,13 @@ export {
 } from "./lexicon.js";
 export { type Manifest, ManifestSchema, parseManifest } from "./manifest.js";
 export {
+  type LtrForest,
+  type LtrMeta,
+  type LtrModel,
+  readModel,
+  writeModel,
+} from "./model.js";
+export {
   readSuggest,
   SUGGEST_MAX_ENTRIES,
   type Suggestion,

@@ -26,3 +26,13 @@ export function readString(r: ByteReader): string {
   r.pos += n;
   return s;
 }
+
+/** UTF-8 bytes of a string, without a length prefix. */
+export function utf8Encode(s: string): Uint8Array {
+  return encoder.encode(s);
+}
+
+/** Strict UTF-8 decode: malformed bytes throw instead of becoming U+FFFD. */
+export function utf8Decode(b: Uint8Array): string {
+  return decoder.decode(b);
+}

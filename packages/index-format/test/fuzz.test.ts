@@ -12,6 +12,7 @@ import {
   PackReader,
   type ReadOptions,
   readCentroids,
+  readModel,
   readSuggest,
   TailFileReader,
 } from "../src/index.js";
@@ -50,6 +51,7 @@ const decoders: Record<string, (b: Uint8Array, o: ReadOptions) => unknown> = {
     }
   },
   idmap: (b, o) => new IdMapReader(b, o).lookup(1n),
+  model: (b, o) => readModel(b, o),
   suggest: (b, o) => readSuggest(b, o),
 };
 

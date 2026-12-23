@@ -10,6 +10,7 @@ import {
   writeFeatureChunk,
   writeGraphBlock,
   writeIdMap,
+  writeModel,
   writePack,
   writeSuggest,
 } from "../src/index.js";
@@ -137,6 +138,20 @@ export function sampleFiles(): Record<string, Uint8Array> {
         venuePrior: 0,
       },
     ]),
+    model: writeModel({
+      meta: { modelVersion: "sample-1", features: ["a", "b"], asOfYear: 2026 },
+      forest: {
+        nFeatures: 2,
+        roots: Int32Array.from([0, 5]),
+        feature: Int16Array.from([0, 1, -1, -1, -1, -1]),
+        threshold: Float64Array.from([0.5, 2.25, 0, 0, 0, 0]),
+        left: Int32Array.from([1, 2, -1, -1, -1, -1]),
+        right: Int32Array.from([4, 3, -1, -1, -1, -1]),
+        defaultLeft: Uint8Array.from([0, 1, 0, 0, 0, 0]),
+        missing: Uint8Array.from([2, 1, 0, 0, 0, 0]),
+        value: Float64Array.from([2, 1.5, 1, 2, 3, 0.125]),
+      },
+    }),
     pack: writePack([
       {
         hash: termHash("retriev"),

@@ -163,11 +163,11 @@ function buildForest(nTrees: number, depth: number): FlatForest {
   const nodesPerTree = 2 ** (depth + 1) - 1;
   const total = nTrees * nodesPerTree;
   const feature = new Int16Array(total);
-  const threshold = new Float32Array(total);
+  const threshold = new Float64Array(total);
   const left = new Int32Array(total);
   const right = new Int32Array(total);
   const defaultLeft = new Uint8Array(total);
-  const value = new Float32Array(total);
+  const value = new Float64Array(total);
   const roots = new Int32Array(nTrees);
   for (let t = 0; t < nTrees; t++) {
     const base = t * nodesPerTree;
@@ -183,7 +183,8 @@ function buildForest(nTrees: number, depth: number): FlatForest {
       value[n] = gauss() * 0.1;
     }
   }
-  return { nFeatures: N_FEAT, roots, feature, threshold, left, right, defaultLeft, value };
+  const missing = new Uint8Array(total); // MissingType.none: NaN inputs are treated as 0
+  return { nFeatures: N_FEAT, roots, feature, threshold, left, right, defaultLeft, missing, value };
 }
 const forest = buildForest(120, 6);
 
