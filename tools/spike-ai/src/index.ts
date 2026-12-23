@@ -1,7 +1,7 @@
 /**
  * Phase-0 spikes 04 and 05: call Workers AI exactly as the search path will, and return
  * everything the response says about cost (usage fields) plus timings and vectors.
- * POST /embed  {model, texts, full?}   POST /rerank {query, contexts}
+ * POST /embed  {model, texts, field?, instruction?, full?}   POST /rerank {query, contexts}
  */
 interface Env {
   AI: Ai;
@@ -39,9 +39,17 @@ export default {
 
       if (url.pathname === "/embed") {
         const texts = body.texts as string[];
+        // Instruction-aware models (Qwen3) take `queries` (instruction applied) or
+        // `documents` (none); `text` is the documents alias. Default: `text`.
+        const field = String(body.field ?? "text");
+        if (!["text", "documents", "queries"].includes(field)) {
+          return json({ error: "field must be text, documents or queries" }, 400);
+        }
+        const input: Record<string, unknown> = { [field]: texts };
+        if (typeof body.instruction === "string") input.instruction = body.instruction;
         const out = (await env.AI.run(
           model as Parameters<Ai["run"]>[0],
-          { text: texts } as never,
+          input as never,
           {
             returnRawResponse: false,
           } as never,

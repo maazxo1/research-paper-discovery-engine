@@ -169,13 +169,13 @@ A **work-unit governor** (postings decoded + vectors scanned + tree nodes visite
 ## 10. Neuron budget (10,000/day, enforced by BudgetDO)
 | Bucket | Cap/day | Rate basis (verify) | Buys |
 |---|---|---|---|
-| `embed_delta` | 900 | bge-m3 1,075 / M tokens, 518 tokens/paper ≈ 0.56/paper (measured) | ~1.6k new papers |
-| `embed_query` | 400 | 0.018/query (measured) | ~22k uncached queries; beyond that dense is skipped (`degraded:["dense"]`) |
+| `embed_delta` | 900 | Qwen3-Embedding-0.6B 1,075 / M tokens, 215 tokens/paper ≈ 0.23/paper (measured, spike 05b) | ~3.9k new papers |
+| `embed_query` | 400 | 0.031/query for short queries, 0.047 for LitSearch-length questions (measured; the instruction adds ~23 tokens) | ~8.5k–13k uncached queries; beyond that dense is skipped (`degraded:["dense"]`) |
 | `rerank` | 2,800 | ≈ 0.9/rerank, top-25 title + snippet (from measured rates) | ~3,000 reranked searches |
 | `deep` | 5,500 | llama-3.2-3b ≈ 4.6k / M in; gpt-oss-20b ≈ 18k / M in, 27k / M out | ~20–30 runs (3B) or ~6–8 (20B) |
 | `reserve` | 400 | — | retries, spikes |
 
-Rates measured in [spike 04](spikes/spike-04-workers-ai.md); every Workers AI response reports its exact `neurons`, which BudgetDO uses to reconcile. Query embeddings are cached so repeated queries cost 0 neurons: first in an isolate LRU (512 entries), then in the D1 table `query_embed_cache` (f16 vectors, 2-day TTL; one row read per lookup, one row written per miss), keyed by a hash of model + normalised query (ADR-028; the Cache API does not work on `*.workers.dev`). Each bucket supports reserve → reconcile. Unused `reserve` can be borrowed by `rerank` after 18:00 UTC.
+Rates measured in [spike 04](spikes/spike-04-workers-ai.md); every Workers AI response reports its exact `neurons`, which BudgetDO uses to reconcile. Query embeddings are cached so repeated queries cost 0 neurons: first in an isolate LRU (512 entries), then in the D1 table `query_embed_cache` (f16 vectors, 2-day TTL; one row read per lookup, one row written per miss), keyed by a hash of model + query instruction + normalised query (ADR-028; the Cache API does not work on `*.workers.dev`). Each bucket supports reserve → reconcile. Unused `reserve` can be borrowed by `rerank` after 18:00 UTC.
 
 ## 11. Recommendations, feeds, alerts
 - **Similar papers:** from the graph-block SIM section (static, served to the browser).

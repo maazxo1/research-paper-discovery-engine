@@ -24,6 +24,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from rpde_pipeline.config import RAW_LITSEARCH
+from rpde_pipeline.embed import EmbedderSpec
 from rpde_pipeline.features import FeatureTable
 from rpde_pipeline.normalize import Paper
 from rpde_pipeline.vectors import NPROBE, NPROBE_MAX, AnnQuality, Ivf
@@ -48,7 +49,7 @@ def export(
     ivf: Ivf,
     ann: AnnQuality,
     out: Path,
-    model: str,
+    embedder: EmbedderSpec,
 ) -> dict[str, Any]:
     out.mkdir(parents=True, exist_ok=True)
     order = ivf.order
@@ -119,7 +120,9 @@ def export(
         "n_docs": len(papers),
         "k": len(ivf.first_doc) - 1,
         "dim": int(ivf.centroids_q.shape[1]),
-        "model": model,
+        # The Worker embeds queries with exactly this model and instruction (embedder.ts).
+        "model": embedder.workers_ai,
+        "query_instruction": embedder.query_instruction,
         "nprobe_default": NPROBE,
         "nprobe_max": NPROBE_MAX,
         "ann": {

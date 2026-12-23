@@ -39,8 +39,10 @@ export function sampleManifest() {
       bigram_min_df: 10,
     },
     vector: {
-      model: "@cf/baai/bge-m3",
+      model: "@cf/qwen/qwen3-embedding-0.6b",
       dim: 4,
+      query_instruction:
+        "Given a web search query, retrieve relevant passages that answer the query",
       k: 2,
       code_bits: 1024,
       nprobe_default: 8,

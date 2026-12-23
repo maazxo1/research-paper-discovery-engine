@@ -45,7 +45,9 @@ export interface SampleMeta {
   readonly n_docs: number;
   readonly k: number;
   readonly dim: number;
+  /** Workers AI id of the embedding model (the pipeline's EmbedderSpec.workers_ai). */
   readonly model: string;
+  readonly query_instruction: string | null;
   readonly nprobe_default: number;
   readonly nprobe_max: number;
   /** ANN quality measured by the pipeline (vectors.ann_quality). */

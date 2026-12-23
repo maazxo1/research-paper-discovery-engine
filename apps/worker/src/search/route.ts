@@ -32,6 +32,7 @@ import {
 } from "@rpde/search";
 import type { Context } from "hono";
 import type { Embedder } from "../embed.js";
+import { EMBED_MODEL, embedderMatches } from "../embedder.js";
 import { ProblemError } from "../http/problem.js";
 import { getIndex } from "../index-state.js";
 import { type DeltaResult, searchDelta } from "./delta.js";
@@ -125,6 +126,18 @@ export function searchRoute(deps: SearchDeps) {
         : timer.mark(
             "dense",
             (async () => {
+              if (!embedderMatches(handle.manifest.vector)) {
+                // Query and paper vectors would come from different models: ranking by them
+                // would be noise. Keyword search still answers (see ADR-030).
+                log(
+                  "error",
+                  "index vectors do not match the query embedder",
+                  requestId,
+                  `index ${handle.manifest.vector.model}, worker ${EMBED_MODEL}`,
+                );
+                degraded.add("dense");
+                return null;
+              }
               const emb = await deps.embedder(c.env).embed(plan.denseText, c.executionCtx);
               if (!emb.ok) {
                 degraded.add(emb.reason === "budget" ? "dense_budget" : "dense");

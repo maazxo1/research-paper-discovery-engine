@@ -10,12 +10,19 @@ import {
   reportedNeurons,
   workersAiEmbedder,
 } from "../src/embed.js";
+import {
+  EMBED_MODEL,
+  embedderMatches,
+  QUERY_INSTRUCTION,
+  queryReserve,
+  type VectorSpace,
+} from "../src/embedder.js";
 import { createApp } from "../src/index.js";
 import { resetDeltaCount, sourceUrl } from "../src/search/delta.js";
 
 // ---- helpers --------------------------------------------------------------------------------
 
-/** A deterministic stand-in for bge-m3: the same text always maps to the same unit vector. */
+/** A deterministic stand-in for the query embedder: the same text always maps to the same unit vector. */
 function fakeVector(text: string): Float32Array {
   let h = 2166136261;
   for (const ch of text) h = Math.imul(h ^ (ch.codePointAt(0) as number), 16777619) >>> 0;
@@ -91,17 +98,42 @@ describe("BudgetDO", () => {
 describe("workersAiEmbedder", () => {
   beforeEach(() => clearEmbedMemory());
 
-  function fakeAi(calls: string[], out: (text: string) => unknown): Env {
+  interface Call {
+    readonly model: string;
+    readonly input: Record<string, unknown>;
+  }
+
+  /** Records every Workers AI call; `calls` holds the query texts sent. */
+  function fakeAi(calls: string[], out: (text: string) => unknown, log: Call[] = []): Env {
     return {
       ...env,
       AI: {
-        run: async (_model: string, input: { text: string[] }) => {
-          calls.push(input.text[0] as string);
-          return out(input.text[0] as string);
+        run: async (model: string, input: Record<string, unknown>) => {
+          log.push({ model, input });
+          const text = (input.queries as string[] | undefined)?.[0] ?? "";
+          calls.push(text);
+          return out(text);
         },
       } as unknown as Ai,
     };
   }
+
+  it("sends queries to the index's model with the instruction pinned", async () => {
+    const log: Call[] = [];
+    const ctx = createExecutionContext();
+    const r = await workersAiEmbedder(
+      fakeAi([], (t) => ({ data: [Array.from(fakeVector(t))] }), log),
+    ).embed("instruction pinning case", ctx);
+    await waitOnExecutionContext(ctx);
+    expect(r.ok).toBe(true);
+    // `queries` (not `text`/`documents`): Workers AI applies the instruction only there.
+    expect(log).toEqual([
+      {
+        model: EMBED_MODEL,
+        input: { queries: ["instruction pinning case"], instruction: QUERY_INSTRUCTION },
+      },
+    ]);
+  });
 
   it("normalises, then serves memory → D1 → model, metering only model calls", async () => {
     const calls: string[] = [];
@@ -158,6 +190,30 @@ describe("workersAiEmbedder", () => {
     expect(reportedNeurons({ usage: { neurons: 0.25 } })).toBe(0.25);
     expect(reportedNeurons({ usage: { neurons: "x" } })).toBeNull();
     expect(reportedNeurons(null)).toBeNull();
+  });
+});
+
+describe("embedder identity", () => {
+  const space: VectorSpace = {
+    model: EMBED_MODEL,
+    dim: EMBED_DIM,
+    query_instruction: QUERY_INSTRUCTION,
+  };
+
+  it("accepts only an index embedded by the same model, dimension and instruction", () => {
+    expect(embedderMatches(space)).toBe(true);
+    expect(embedderMatches({ ...space, model: "@cf/baai/bge-m3" })).toBe(false);
+    expect(embedderMatches({ ...space, dim: 768 })).toBe(false);
+    expect(embedderMatches({ ...space, query_instruction: null })).toBe(false);
+    expect(embedderMatches({ ...space, query_instruction: `${QUERY_INSTRUCTION}.` })).toBe(false);
+  });
+
+  it("reserves an upper bound that grows with the query and stays small", () => {
+    // Spike 05b: 200 short queries averaged 29 tokens, 0.031 neurons each.
+    expect(queryReserve("graph neural networks")).toBeGreaterThan(0.031);
+    expect(queryReserve("x".repeat(500))).toBeGreaterThan(queryReserve("short"));
+    // The 500-character maximum: (32 + 250) tokens at 1,075 neurons per million.
+    expect(queryReserve("x".repeat(500))).toBeCloseTo(0.303, 3);
   });
 });
 

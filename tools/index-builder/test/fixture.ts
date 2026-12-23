@@ -119,6 +119,7 @@ export function fixtureCorpus(o: FixtureOptions = {}): SampleInput {
       k,
       dim,
       model: "fixture",
+      query_instruction: null,
       nprobe_default: 8,
       nprobe_max: 12,
       ann: { at_10_in_100: 0.85, at_100_in_100: 0.6 },

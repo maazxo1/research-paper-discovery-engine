@@ -8,10 +8,18 @@ import { dirname, join } from "node:path";
 import { buildIndex } from "@rpde/index-builder";
 import { fixtureCorpus } from "@rpde/index-builder/fixture";
 import { paperKey, paths } from "@rpde/index-format";
+import { EMBED_DIM, EMBED_MODEL, QUERY_INSTRUCTION } from "../src/embedder.js";
 
 const [out, expectFile] = process.argv.slice(2);
 if (!out || !expectFile) throw new Error("usage: build-fixture-index <out-dir> <expect.json>");
-const corpus = fixtureCorpus();
+const base = fixtureCorpus();
+// The worker uses an index's vectors only if they match its query embedder (embedderMatches);
+// the fixture's random vectors stand in for that model's, so they must have its dimension.
+if (base.meta.dim !== EMBED_DIM) throw new Error(`fixture dim ${base.meta.dim} != ${EMBED_DIM}`);
+const corpus = {
+  ...base,
+  meta: { ...base.meta, model: EMBED_MODEL, query_instruction: QUERY_INSTRUCTION },
+};
 const { files, manifest } = buildIndex(corpus, {
   indexVersion: 1,
   builtAt: "2026-12-23T00:00:00Z",

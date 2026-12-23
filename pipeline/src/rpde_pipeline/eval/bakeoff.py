@@ -92,11 +92,12 @@ def _corpus_texts() -> list[str]:
 
 
 def corpus_vectors(c: Candidate, texts: Sequence[str]) -> Path:
-    """The candidate's corpus matrix, embedding it if needed (bge-m3 reuses the sample's)."""
-    from rpde_pipeline.embed import embed_texts
+    """The candidate's corpus matrix, embedding it if needed. The production embedder reuses
+    the sample's matrix; the tag check in embed_texts rejects a matrix from another model."""
+    from rpde_pipeline.embed import EMBEDDER, embed_texts
 
-    if c.key == "bge-m3":
-        return SAMPLE / "vectors.f16.npy"
+    if c.hf_name == EMBEDDER.hf_name and c.doc_prompt is None:
+        return embed_texts(texts, SAMPLE, model_name=c.hf_name, dim=c.dim)
     out = BAKEOFF / c.key
     out.mkdir(parents=True, exist_ok=True)
     return embed_texts(texts, out, model_name=c.hf_name, dim=c.dim, prompt_name=c.doc_prompt)

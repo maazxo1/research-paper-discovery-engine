@@ -65,7 +65,7 @@ Two kinds of claims need evidence:
 **Measured:** rows A–C on the sample index are in [results/litsearch-sample.md](results/litsearch-sample.md) (`uv run rpde eval litsearch`, step 2.6), with the tokenizer ablation and paired tests. A→A3 answers RQ4 (cost of our lexical engineering choices). B→B1 answers RQ5. G vs G1 measures what the shorter rerank text (ADR-025) costs in quality; G1 vs H gives quality per neuron (RQ3). Feature-group importance (gain + drop-group retraining) answers RQ2.
 
 ## 5. Embedder bake-off (Phase 1)
-Candidates available both on Workers AI and as open weights: `bge-m3`, `qwen3-embedding-0.6b`, `embeddinggemma-300m`. Protocol: a 100k-paper sub-corpus containing all LitSearch gold papers, dense exact retrieval. Report R@20 / nDCG@10, neurons per 1k queries, dimension (index size), and local-GPU embedding throughput. **Selection: quality first, then index size, then neurons.** The decision is recorded as ADR-009.
+Candidates available both on Workers AI and as open weights: `bge-m3`, `qwen3-embedding-0.6b`, `embeddinggemma-300m`. Protocol: a 100k-paper sub-corpus containing all LitSearch gold papers, dense exact retrieval. Report R@20 / nDCG@10, neurons per 1k queries, dimension (index size), and local-GPU embedding throughput. **Selection: quality first, then index size, then neurons.** The decision is recorded as ADR-009 / ADR-030: Qwen3-Embedding-0.6B, R@20 0.692 vs 0.613 for bge-m3 (p_Holm 0.0002) at the same index size ([results](results/embedder-bakeoff.md)). Because the bake-off ran on the LitSearch queries, LitSearch numbers after the switch are not strictly held out; the report says so.
 
 ## 6. Storage-engine experiments
 | Experiment | Variables | Output |

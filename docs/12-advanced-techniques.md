@@ -48,7 +48,7 @@ The research below was written before the $0 decision (ADR-014). Each technique 
 | T11 Listwise LLM rerank | Deep mode only, within the budget or BYOK | Phase 5 |
 | T12 Emerging trends | Offline monthly clustering of the stored vectors → static topic blocks | Optional |
 | T13 Experts + reading paths | Author vectors offline → static. Reading paths computed in the browser over CSR. | Phase 5 |
-| T14 Dimension reduction | **Measured and rejected for bge-m3:** PCA to 128-d kept 67% of the variance and lost recall; the index uses 1024-bit sign codes scored against the float query instead ([04](04-storage-and-index-format.md) §8.1, ADR-027). Revisit for a Matryoshka-trained embedder | Done (measured) |
+| T14 Dimension reduction | **Measured and rejected for bge-m3:** PCA to 128-d kept 67% of the variance and lost recall; the index uses 1024-bit sign codes scored against the float query instead ([04](04-storage-and-index-format.md) §8.1, ADR-027). Revisit: Qwen3-Embedding (ADR-030) is Matryoshka-trained (output dimensions 32–1024), so a shorter probe vector may now hold up | Done (measured) |
 | T15 QPP adaptive rerank | **Built in** ([06](06-search-ranking.md) §7). It is what makes reranking fit the neuron budget. | Phase 3 |
 | T16 Spelling | Vocabulary + df collected by the index builder (format v2 has no dictionary file). The SymSpell index is built at compaction as a static file read by the browser. | Optional |
 | T17 Contradiction / novelty | Deep-mode extension, BYOK recommended | Stretch |

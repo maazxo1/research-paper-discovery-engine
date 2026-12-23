@@ -89,7 +89,7 @@ WHERE primary_topic.field.id = 'https://openalex.org/fields/17'      -- Computer
 ## 5. Embeddings
 | Step | Detail |
 |---|---|
-| Model | Bake-off winner among models that exist **both** on Workers AI **and** as open weights: `bge-m3` (default), `qwen3-embedding-0.6b`, `embeddinggemma-300m` ([08](08-evaluation-plan.md) §5) |
+| Model | **Qwen3-Embedding-0.6B** (ADR-030), the bake-off winner among models that exist **both** on Workers AI **and** as open weights ([08](08-evaluation-plan.md) §5, [results](results/embedder-bakeoff.md)). Defined once in `pipeline/src/rpde_pipeline/embed.py` (`EMBEDDER`); every cached matrix carries a `*.meta.json` tag (model, prompt, max length) and is reused only for an exact match, because two models' vectors have the same shape |
 | Input | `"{title}. {abstract}"`, `max_seq_length` **1024** (not 512: Workers AI reads past 512, and a 512 cut drops worst-case parity to 0.98; spike 05). Query side: the model's query instruction, if any. |
 | Bulk run | Once, on the developer PC's RTX 4060 (`uv run rpde embed`, sentence-transformers, fp16, CLS pooling, L2-normalised, **batch size 16** to stay inside 8 GB VRAM), checkpointing every 50k rows so it can resume. **Measured: 84 papers/s, ~3.3 h for 1M** (spike 05). |
 | **Parity check (gate)** | 1,000 random papers embedded on both the local GPU and Workers AI. Require **mean cosine ≥ 0.99 and min ≥ 0.97**. If it fails: fix tokenisation/pooling/normalisation, else fall back to drip-embedding on Workers AI (≈ 560k neurons for 1M papers: ~56 days of the entire free quota, so months alongside search; run by cron). |

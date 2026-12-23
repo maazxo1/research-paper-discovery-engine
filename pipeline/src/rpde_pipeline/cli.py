@@ -2,7 +2,7 @@
 
 rpde version
 rpde sample corpus [--max-requests N]   LitSearch + OpenAlex → out/sample/corpus.parquet
-rpde sample embed                       bge-m3 on the local GPU → out/sample/vectors.f16.npy
+rpde sample embed                       the embedder on the local GPU → out/sample/vectors.f16.npy
 rpde sample index                       IVF, recall gate, graph features, export
 rpde eval litsearch [--skip-embed]      LitSearch ablation rows → docs/results (doc 08 §4)
 rpde eval bakeoff                       embedder bake-off, exact dense (doc 08 §5, ADR-009)
@@ -88,11 +88,14 @@ def _index() -> int:
     from rpde_pipeline import export, features, vectors
     from rpde_pipeline.config import SAMPLE
     from rpde_pipeline.corpus import AS_OF_YEAR, read_corpus
-    from rpde_pipeline.embed import MODEL
+    from rpde_pipeline.embed import EMBEDDER, check_tag, matrix_tag
 
     log = logging.getLogger("rpde.index")
     papers = read_corpus(SAMPLE / "corpus.parquet")
-    x = np.load(SAMPLE / "vectors.f16.npy").astype(np.float32)
+    vectors_path = SAMPLE / "vectors.f16.npy"
+    # The manifest will name EMBEDDER as the model of these vectors: prove it.
+    check_tag(vectors_path, matrix_tag(EMBEDDER.hf_name, EMBEDDER.dim, None))
+    x = np.load(vectors_path).astype(np.float32)
     if x.shape[0] != len(papers):
         raise SystemExit(f"vectors ({x.shape[0]}) do not match corpus ({len(papers)})")
     feats = features.compute(papers, AS_OF_YEAR)
@@ -104,7 +107,7 @@ def _index() -> int:
         ann.at_10_in_100,
         ann.at_100_in_100,
     )
-    meta = export.export(papers, feats, features.citation_edges(papers), ivf, ann, SAMPLE, MODEL)
+    meta = export.export(papers, feats, features.citation_edges(papers), ivf, ann, SAMPLE, EMBEDDER)
     if ann.at_10_in_100 < vectors.MIN_ANN_10_AT_100:
         log.error(
             "ANN gate failed: 10@100 %.4f < %.2f (doc 04 §8)",

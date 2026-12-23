@@ -22,7 +22,7 @@
 | 006 | Offline batch tier for corpus-scale computation | Accepted (amended by 017) |
 | 007 | Deep Search on Workflows + DO | Superseded by 015 |
 | 008 | RRF for first-stage fusion | Accepted |
-| 009 | Embedder choice | Proposed (decided by the Phase-2 bake-off) |
+| 009 | Embedder choice | Accepted: Qwen3-Embedding-0.6B (decided by ADR-030) |
 | 010 | OLTP/OLAP split via Pipelines + Iceberg | Superseded by 018 |
 | 011 | GROBID in Containers | Superseded by 017 (GROBID runs offline) |
 | 012 | Rejected: ColBERT, SPLADE, binary-only vectors without rescoring | Accepted |
@@ -43,6 +43,7 @@
 | 027 | IVF layout: full-dimension probing, sign codes only, 10@100 gate | Accepted (amends 025) |
 | 028 | No Cache API on workers.dev: query embeddings cached in isolate memory and D1 | Accepted |
 | 029 | Query terms: words before bigrams; no cluster diversification | Accepted |
+| 030 | Embedder: Qwen3-Embedding-0.6B, pinned query instruction, model-checked index | Accepted (decides 009) |
 
 ---
 
@@ -73,7 +74,7 @@
 ## ADR-009: Embedder choice
 - **Status:** Proposed
 - **Context:** Candidates are `bge-m3`, `qwen3-embedding-0.6b` and `embeddinggemma-300m`.
-- **Decision:** Pending the bake-off ([08](08-evaluation-plan.md) §5). Default `bge-m3` until then.
+- **Decision:** Qwen3-Embedding-0.6B, decided by the bake-off; see ADR-030. (Until then the default was `bge-m3`.)
 
 ## ADR-012: Rejected techniques
 - **Status:** Accepted
@@ -203,6 +204,18 @@
 - **Decision:** (1) term slots go to explicit clauses (fielded, then `title:`), then every plain word (longest first, a proxy for IDF), then bigrams in the slots left. This restores the design intent, "most informative first": the bag of words is the BM25 query, and a bigram is only a phrase boost on documents that already match both words (doc 04 §7.1). (2) Diversification is removed from the served path; `diversify()` stays in `@rpde/search`.
 - **Alternatives:** raising the 12-term cap (each term can cost a pack read, and the reads are shared with the dense probes: every LitSearch search already used all 22); keeping a lighter diversification (λ closer to 1): no metric we have rewards novelty, so there is no evidence for any λ.
 - **Consequences:** LitSearch informed this change, so the numbers after it are not strictly held out. The report keeps the held-out baseline beside them, and the decisions will be re-checked on the CitCtx dev set (Phase 3). How the 20 wave-A reads are split between lexical packs and dense probes is open for the same reason: it needs a dev set, not the test set. So are the RRF weights by query class: after this change production lexical (R@20 0.549) is stronger than production dense (0.481), yet natural-language questions weight dense 2:1, and RRF no longer beats lexical alone on R@20 (−0.016, not significant).
+
+## ADR-030: Embedder: Qwen3-Embedding-0.6B, pinned query instruction, model-checked index
+- **Status:** Accepted · 2026-12-23 (decides ADR-009)
+- **Context:** The bake-off ([08](08-evaluation-plan.md) §5, [results](results/embedder-bakeoff.md)) ran exact dense retrieval over the 98,821-paper sample for the 597 LitSearch queries. Qwen3-Embedding-0.6B reached R@20 0.692 / nDCG@10 0.471 against 0.613 / 0.391 for bge-m3 (+0.079 / +0.080, p_Holm 0.0002). Both are 1024-d, so the index size is unchanged, and both cost 1,075 neurons per million tokens. EmbeddingGemma-300m was not run: its weights are gated behind a Hugging Face licence. Qwen3 is instruction-aware on the query side only. Workers AI takes `queries` (instruction applied; default text = the model card's) or `documents`/`text` (none). Spike 05b ([report](spikes/spike-05b-qwen3-parity.md)) measured local ↔ Workers AI parity: papers mean cosine 0.99989 / min 0.9967, queries 0.99990 / 0.9995, top-10 agreement 98.7%.
+- **Decision:**
+  1. The embedder is Qwen3-Embedding-0.6B: papers without a prompt (local GPU in bulk, Workers AI `documents` for the delta), queries via Workers AI `queries`.
+  2. The Worker **pins the instruction** (`QUERY_INSTRUCTION`) instead of relying on Workers AI's default, so a change of that default cannot move query vectors away from the paper vectors. The instruction is part of the query-cache key (ADR-028).
+  3. The manifest records the vector space: `vector.model` (the Workers AI id), `dim` and `query_instruction`. The Worker uses the index's vectors only if all three equal its own (`embedderMatches`); otherwise the search answers lexically with `degraded: ["dense"]` and logs an error. The tokenizer check (ADR-026) refuses the whole index; this one disables only the part that would be wrong.
+  4. The pipeline defines the embedder once (`EMBEDDER` in `embed.py`). Every cached vector matrix carries a tag (model, prompt, max length, dtype) and is reused only for an exact match; a pytest checks that the Worker's constants equal the pipeline's.
+  5. The neuron reservation per query is an upper bound from the query length (instruction + ≤ 1 token per 2 characters), reconciled with the reported cost.
+- **Alternatives:** keep bge-m3 (significantly worse on every metric); send queries as `text` with the instruction prepended by hand (measured identical, but it couples the Worker to the prompt template); trust the Workers AI default instruction (an upstream change would silently degrade dense search).
+- **Consequences:** On the sample, production quick mode (C0) rises from R@20 0.533 / nDCG@10 0.370 to 0.632 / 0.442, and IVF 10@100 from 0.837 to 0.931 ([results](results/litsearch-sample.md)). A query costs ~0.031 neurons instead of ~0.018 (the instruction adds ~23 tokens), so the 400-neuron `embed_query` bucket covers ~8.5k–13k uncached queries a day instead of ~22k; new papers get slightly cheaper (231 vs 276 neurons per 1,000 sample papers; ~0.23 each). Local bulk embedding is slower (56 vs 128 papers/s on the RTX 4060: ~5 h for 1M papers, once). The bake-off used the LitSearch queries, so LitSearch numbers after the switch are not strictly held out; the report keeps the held-out baseline and says so, and the CitCtx dev set (Phase 3) re-checks the choice.
 
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).

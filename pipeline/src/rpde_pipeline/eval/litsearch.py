@@ -3,7 +3,7 @@
 `rpde eval litsearch` runs the whole chain:
 
 1. `tools/eval-runner prepare`  parse every query with the production parser
-2. `embed_queries`              bge-m3 on the local GPU, on the parser's dense text
+2. `embed_queries`              the production embedder (with its query prompt), local GPU
 3. `exact_dense`                row B: exact cosine over all corpus vectors
 4. `tools/eval-runner run`      rows A–A3, B1, C0, C and T0–T3
 5. `report`                     metrics, CIs, paired randomisation tests, Holm → docs/results
@@ -28,6 +28,7 @@ import numpy as np
 import pyarrow.parquet as pq
 
 from rpde_pipeline.config import REPO, SAMPLE
+from rpde_pipeline.embed import EMBEDDER, check_tag, matrix_tag, write_tag
 from rpde_pipeline.eval.metrics import (
     F64,
     Comparison,
@@ -42,6 +43,9 @@ from rpde_pipeline.eval.metrics import (
 
 log = logging.getLogger("rpde.eval")
 
+#: Short model name for report labels, e.g. "Qwen3-Embedding-0.6B".
+EMBEDDER_LABEL = EMBEDDER.hf_name.rsplit("/", 1)[-1]
+
 EVAL = SAMPLE / "eval"
 RESULTS = REPO / "docs" / "results"
 TOP = 100
@@ -51,7 +55,7 @@ ROWS: dict[str, str] = {
     "A1": "BM25F u8 impacts",
     "A2": "A1 + static pruning (df > 20k → top 20k)",
     "A3": "A2 + score-at-a-time early termination, 8 KB heads + ≤ 2 tails (production lexical)",
-    "B": "Dense exact (bge-m3, float cosine over every paper)",
+    "B": f"Dense exact ({EMBEDDER_LABEL}, float cosine over every paper)",
     "B1": "Dense IVF, 8–12 probes + 1-bit asymmetric scoring (production dense, ADR-027)",
     "C0": "RRF(A3, B1), weights by query class (production quick mode, ADR-029)",
     "C": "C0 + cluster diversification of the first 20 (removed by ADR-029)",
@@ -104,12 +108,18 @@ def read_queries(path: Path = EVAL / "queries.jsonl") -> list[dict[str, Any]]:
     return [json.loads(line) for line in path.read_text("utf8").splitlines() if line.strip()]
 
 
+def query_tag() -> dict[str, Any]:
+    return matrix_tag(EMBEDDER.hf_name, EMBEDDER.dim, EMBEDDER.query_prompt)
+
+
 def embed_queries(queries: Sequence[dict[str, Any]], out: Path) -> np.ndarray:
-    """bge-m3 on the parser's dense text, exactly what the Worker sends to Workers AI."""
+    """The production embedder on the parser's dense text, with its query prompt: what the
+    Worker sends to Workers AI as `queries` (spike 05b: cosine >= 0.9995 between the two)."""
     from rpde_pipeline.embed import BATCH, load_model
 
     texts = [q["dense_text"] or q["query"] for q in queries]
-    model = load_model()
+    model = load_model(EMBEDDER.hf_name)
+    kw: dict[str, Any] = {"prompt_name": EMBEDDER.query_prompt} if EMBEDDER.query_prompt else {}
     vecs: np.ndarray = np.asarray(
         model.encode(
             texts,
@@ -117,9 +127,11 @@ def embed_queries(queries: Sequence[dict[str, Any]], out: Path) -> np.ndarray:
             normalize_embeddings=True,
             convert_to_numpy=True,
             show_progress_bar=False,
+            **kw,
         ),
         dtype=np.float32,
     )
+    write_tag(out, query_tag())
     np.save(out, vecs)
     log.info("embedded %d queries → %s", len(texts), out)
     return vecs
@@ -283,9 +295,11 @@ def _baseline_section(rows: dict[str, RowResult]) -> list[str]:
     out = [
         "### Held-out baseline (before ADR-029)",
         "",
-        f"The first run (commit `{base['git_sha']}`) was fully held out. ADR-029 then changed "
-        "the parser's term selection and removed diversification because of it, so the rows "
-        "above are no longer strictly held out. Both are shown.",
+        f"The first run (commit `{base['git_sha']}`, bge-m3) was fully held out. ADR-029 then "
+        "changed the parser's term selection and removed diversification because of it, so "
+        "the rows above are no longer strictly held out. ADR-030 also replaced the embedder "
+        "(bge-m3 → Qwen3-Embedding-0.6B, chosen on the same queries by the bake-off), which "
+        "moves rows B–C. Both are shown.",
         "",
         "| Row | R@20 held out | R@20 now | nDCG@10 held out | nDCG@10 now |",
         "|---|---|---|---|---|",
@@ -357,7 +371,8 @@ def write_report(
         "LitSearch's own convention (its Table 3): R@20 on broad questions, R@5 on specific "
         "ones, by question source. A sanity check, not a like-for-like comparison: our index "
         f"adds {runs_meta['n_docs'] - 64_183:,} OpenAlex distractor papers to their 64,183, "
-        "and the published dense rows use larger models than bge-m3 (GritLM has 7B parameters).",
+        f"and the published dense rows use larger models than {EMBEDDER_LABEL} "
+        "(GritLM has 7B parameters).",
         "",
         "| System | " + " | ".join(c for c, *_ in PAPER_SLICES) + " |",
         "|---|" + "---|" * len(PAPER_SLICES),
@@ -419,6 +434,7 @@ def litsearch(skip_embed: bool = False, skip_runner: bool = False) -> Path:
     qids = [q["qid"] for q in queries]
     vec_path = EVAL / "query-vectors.f32.npy"
     if skip_embed and vec_path.exists():
+        check_tag(vec_path, query_tag())  # vectors from another model would be meaningless
         qvecs = np.load(vec_path)
     else:
         qvecs = embed_queries(queries, vec_path)

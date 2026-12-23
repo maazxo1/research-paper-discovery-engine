@@ -8,11 +8,9 @@
  */
 import { decodeF16Array, encodeF16Array } from "@rpde/codecs";
 import { type Bucket, budget } from "./budget.js";
+import { EMBED_DIM, EMBED_MODEL, QUERY_INSTRUCTION, queryReserve } from "./embedder.js";
 
-export const EMBED_MODEL = "@cf/baai/bge-m3";
-export const EMBED_DIM = 1024;
-/** Neurons reserved per call; a query measured 0.018 (spike 04), so this is generous. */
-export const QUERY_RESERVE = 0.05;
+export { EMBED_DIM, EMBED_MODEL, QUERY_INSTRUCTION } from "./embedder.js";
 export const EMBED_TIMEOUT_MS = 1500;
 const CACHE_TTL_S = 2 * 86_400;
 const LRU_SIZE = 512;
@@ -41,7 +39,8 @@ export function normalizeQueryText(text: string): string {
 async function cacheKey(text: string): Promise<string> {
   const digest = await crypto.subtle.digest(
     "SHA-256",
-    new TextEncoder().encode(`${EMBED_MODEL}\n${text}`),
+    // The model and instruction are part of the key: changing either must miss the cache.
+    new TextEncoder().encode(`${EMBED_MODEL}\n${QUERY_INSTRUCTION}\n${text}`),
   );
   return [...new Uint8Array(digest).subarray(0, 16)]
     .map((b) => b.toString(16).padStart(2, "0"))
@@ -125,12 +124,16 @@ export function workersAiEmbedder(env: Env): Embedder {
       }
 
       const stub = budget(env);
-      const r = await stub.reserve(BUCKET, QUERY_RESERVE);
+      const reserve = queryReserve(text);
+      const r = await stub.reserve(BUCKET, reserve);
       if (!r.ok) return { ok: false, reason: "budget" };
 
       let out: unknown;
       try {
-        out = await withTimeout(env.AI.run(EMBED_MODEL, { text: [text] }), EMBED_TIMEOUT_MS);
+        out = await withTimeout(
+          env.AI.run(EMBED_MODEL, { queries: [text], instruction: QUERY_INSTRUCTION }),
+          EMBED_TIMEOUT_MS,
+        );
       } catch (e) {
         console.warn(JSON.stringify({ level: "warn", msg: "embed call failed", error: String(e) }));
         out = null;
@@ -140,8 +143,8 @@ export function workersAiEmbedder(env: Env): Embedder {
         return { ok: false, reason: "timeout" };
       }
       const vector = toVector(out);
-      const neurons = reportedNeurons(out) ?? (vector === null ? 0 : QUERY_RESERVE);
-      ctx.waitUntil(stub.reconcile(BUCKET, r.day, QUERY_RESERVE, neurons));
+      const neurons = reportedNeurons(out) ?? (vector === null ? 0 : reserve);
+      ctx.waitUntil(stub.reconcile(BUCKET, r.day, reserve, neurons));
       if (vector === null) return { ok: false, reason: "error" };
 
       memory.set(key, vector);

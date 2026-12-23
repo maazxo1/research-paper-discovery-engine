@@ -120,7 +120,9 @@ Readers **MUST** reject unknown `magic` or a `format_version` greater than they 
                "field_weights": { "title": 3.0, "abstract": 1.0 }, "impact_scale": 0.0371,
                "n_terms": 2913344, "n_packs": 3900, "head_cap_bytes": 8192,
                "prune_threshold_df": 20000, "prune_keep": 20000 },
-  "vector": { "model": "@cf/baai/bge-m3", "dim": 1024, "k": 2049, "code_bits": 1024,
+  "vector": { "model": "@cf/qwen/qwen3-embedding-0.6b", "dim": 1024,
+              "query_instruction": "Given a web search query, retrieve relevant passages that answer the query",
+              "k": 2049, "code_bits": 1024,
               "nprobe_default": 8, "nprobe_max": 12,
               "ann_10_in_100": 0.84, "ann_100_in_100": 0.59 },
   "features": { "chunk_docs": 32768, "record_bytes": 12 },
@@ -256,7 +258,7 @@ The early-termination test only applies once the top 300 is full. After an early
 
 ## 8. IVF vector index
 Amended by ADR-027 after the Phase 1 sample build measured the original layout (§8.1).
-- Model: the bake-off winner (default `bge-m3`, 1024-d, L2-normalised). Parity with the local GPU build is verified ([spike 05](spikes/spike-05-embedding-parity.md)).
+- Model: **Qwen3-Embedding-0.6B** (`@cf/qwen/qwen3-embedding-0.6b`, 1024-d, L2-normalised), the bake-off winner (ADR-030). Papers are embedded without a prompt; queries with the instruction recorded in `vector.query_instruction`. The Worker uses the index's vectors only if `vector.model`, `dim` and `query_instruction` equal its own embedder (`apps/worker/src/embedder.ts`); otherwise it answers lexically with `degraded: ["dense"]`. Parity with the local GPU build is verified ([spike 05b](spikes/spike-05b-qwen3-parity.md); bge-m3 in [spike 05](spikes/spike-05-embedding-parity.md)).
 - **Clustering:** balanced spherical k-means on the **full** 1024-d vectors, ~488 docs per cluster (K ≈ N / 488: 213 for the 98,821-paper sample, ~2,050 at 1M). Clusters over 2× the mean size are split during build. Clusters are numbered along the first principal direction of the centroids, so neighbouring clusters share card, doc and graph blocks.
 - **Centroids** (`vec/centroids.bin`, kind 8, hot set): `u32 K, u16 D, f16 scale[K], i8 C[K×D], u32 first_doc[K+1]`, symmetric int8 per centroid. `first_doc` gives each cluster's contiguous doc-id range (§2.2) and, through `clusterFileBytes(n)`, its file size.
 - **Cluster file** (`vec/k{c}.bin`, kind 9), ~62 KB at 488 docs, stored uncompressed and read as a zero-copy view:
@@ -284,7 +286,7 @@ The first layout (PCA-128 projection, ~244 docs per cluster, probing in the proj
 | Exact top-100 overlap of any compact code | ≤ 0.65 even with exact probing: near-ties around rank 100 reorder under any 1- or 2-bit code |
 | Same codes, measured as 10@100 | within 0.003 of exact rescoring: the code is good at what matters |
 
-On the **597 LitSearch text queries** (embedded with bge-m3 on the local GPU), gold-paper Recall@20:
+On the **597 LitSearch text queries** (embedded with bge-m3, the embedder at the time, on the local GPU), gold-paper Recall@20:
 
 | Configuration | Gold R@20 |
 |---|---|
@@ -297,6 +299,8 @@ On the **597 LitSearch text queries** (embedded with bge-m3 on the local GPU), g
 | This layout with 32 probes (over the read budget; for reference) | 0.531 |
 
 So the layout gains about +0.08–0.10 over the first one, with the same bytes per cluster file and one fewer hot-set file. About 0.05 of the remaining gap is the 1-bit code itself (2 bits barely help) and the rest is probing under the read budget. Text queries probe worse than paper queries because they lie farther from the abstracts they match. The diagnosis scripts' method is recorded here; ablations B, B1 and B2 in [08](08-evaluation-plan.md) repeat the end-to-end comparison inside the full hybrid pipeline.
+
+**With Qwen3-Embedding-0.6B (ADR-030)** the same layout does better: 10@100 = **0.931** (bge-m3: 0.837) at K = 211, and LitSearch gold R@20 is 0.611 for B1 against 0.692 exact ([results](results/litsearch-sample.md)). The gap to exact search narrows from 0.13 (bge-m3: 0.481 vs 0.613) to 0.08.
 
 ## 9. Graph blocks (`graph/g{blk}.bin`, kind 10)
 Block `blk = doc_id >> 9`. Payload has three sections, each a CSR:

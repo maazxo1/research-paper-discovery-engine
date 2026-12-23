@@ -1,9 +1,11 @@
 """One-time document embedding on the local GPU (ADR-023), resumable.
 
-Settings come from spike 05: BAAI/bge-m3 via sentence-transformers, fp16, CLS pooling,
+The model is `EMBEDDER` (ADR-009 as amended by ADR-030: Qwen3-Embedding-0.6B, chosen by the
+embedder bake-off). Settings come from spikes 05/05b: sentence-transformers, fp16,
 L2-normalised, max_seq_length 1024 (512 measurably weakens parity with Workers AI), batch 16
-(larger batches overflow the RTX 4060's 8 GB). Parity with `@cf/baai/bge-m3` was min cosine
-0.9997 on 1,000 papers.
+(larger batches overflow the RTX 4060's 8 GB). Papers get no prompt; queries get the model's
+instruction, here and on Workers AI. Parity with `@cf/qwen/qwen3-embedding-0.6b` was min
+cosine 0.9967 on 1,000 papers and 0.9995 on 200 queries (spike 05b).
 
 Texts are processed in length order (less padding per batch) and checkpointed in chunks of
 4,096 documents, so an interrupted run resumes. Output: `vectors.f16.npy`, N x 1024 float16
@@ -12,9 +14,11 @@ in corpus order (numpy's float16 cast rounds to nearest-even, like `@rpde/codecs
 
 from __future__ import annotations
 
+import json
 import logging
 import time
 from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -22,11 +26,70 @@ import numpy as np
 
 log = logging.getLogger(__name__)
 
-MODEL = "BAAI/bge-m3"
-DIM = 1024
 MAX_SEQ_LENGTH = 1024
 BATCH = 16
 CHUNK = 4096
+
+
+@dataclass(frozen=True)
+class EmbedderSpec:
+    """An embedding model as both sides use it: locally (papers) and on Workers AI (queries)."""
+
+    #: Hugging Face id, loaded by sentence-transformers on the local GPU.
+    hf_name: str
+    #: Workers AI id; written to the manifest and checked by the Worker (embedder.ts).
+    workers_ai: str
+    dim: int
+    #: sentence-transformers prompt name for queries, or None.
+    query_prompt: str | None = None
+    #: The instruction text that prompt carries; the Worker pins the same (QUERY_INSTRUCTION).
+    query_instruction: str | None = None
+
+
+QWEN3_INSTRUCTION = "Given a web search query, retrieve relevant passages that answer the query"
+QWEN3 = EmbedderSpec(
+    "Qwen/Qwen3-Embedding-0.6B",
+    "@cf/qwen/qwen3-embedding-0.6b",
+    1024,
+    query_prompt="query",
+    query_instruction=QWEN3_INSTRUCTION,
+)
+BGE_M3 = EmbedderSpec("BAAI/bge-m3", "@cf/baai/bge-m3", 1024)
+#: The production embedder.
+EMBEDDER = QWEN3
+MODEL = EMBEDDER.hf_name
+DIM = EMBEDDER.dim
+
+
+def matrix_tag(model_name: str, dim: int, prompt_name: str | None) -> dict[str, Any]:
+    """What a cached vector matrix was computed with; reuse requires an exact match."""
+    return {
+        "model": model_name,
+        "dim": dim,
+        "prompt_name": prompt_name,
+        "max_seq_length": MAX_SEQ_LENGTH,
+        "dtype": "float16",
+        "normalized": True,
+    }
+
+
+def tag_path(matrix: Path) -> Path:
+    return matrix.with_name(matrix.name.removesuffix(".npy") + ".meta.json")
+
+
+def check_tag(matrix: Path, expected: dict[str, Any]) -> None:
+    """Refuse a cached matrix from another model or setting: two models' vectors have the
+    same shape, so a shape check alone would silently reuse the wrong ones."""
+    tp = tag_path(matrix)
+    if not tp.exists():
+        raise RuntimeError(f"{matrix} has no {tp.name}; delete it to re-embed")
+    found = json.loads(tp.read_text(encoding="utf-8"))
+    if found != expected:
+        raise RuntimeError(f"{matrix} was embedded with {found}, expected {expected}")
+
+
+def write_tag(matrix: Path, tag: dict[str, Any]) -> None:
+    tag_path(matrix).write_text(json.dumps(tag, indent=1) + "\n", encoding="utf-8")
 
 
 def embed_texts(
@@ -41,17 +104,25 @@ def embed_texts(
 
     `model_name`, `dim` and `prompt_name` (a sentence-transformers prompt such as
     "document") exist for the embedder bake-off (ADR-009); the sample uses the defaults.
+    The matrix is tagged (`vectors.f16.meta.json`) and only reused for the same tag.
     """
     final = out_dir / "vectors.f16.npy"
+    tag = matrix_tag(model_name, dim, prompt_name)
     if final.exists():
+        check_tag(final, tag)
         arr = np.load(final, mmap_mode="r")
         if arr.shape == (len(texts), dim):
             return final
         raise RuntimeError(f"{final} has shape {arr.shape}, expected {(len(texts), dim)}")
+    # Chunks from an interrupted run are only resumed for the same tag.
+    chunk_tag = out_dir / "emb-chunks.meta.json"
+    if chunk_tag.exists() and json.loads(chunk_tag.read_text(encoding="utf-8")) != tag:
+        raise RuntimeError(f"{out_dir / 'emb-chunks'} belongs to another model; delete it")
 
     order = np.argsort([len(t) for t in texts], kind="stable")
     chunk_dir = out_dir / "emb-chunks"
     chunk_dir.mkdir(parents=True, exist_ok=True)
+    chunk_tag.write_text(json.dumps(tag), encoding="utf-8")
     n_chunks = (len(texts) + CHUNK - 1) // CHUNK
 
     model = None
@@ -89,10 +160,12 @@ def embed_texts(
         out[idx] = np.load(chunk_dir / f"{c:05d}.npy")
     out.flush()
     del out
+    write_tag(final, tag)  # before the rename: a crash leaves a tag, never an untagged matrix
     final.with_suffix(".tmp.npy").replace(final)
     for p in chunk_dir.glob("*.npy"):
         p.unlink()
     chunk_dir.rmdir()
+    chunk_tag.unlink()
     return final
 
 

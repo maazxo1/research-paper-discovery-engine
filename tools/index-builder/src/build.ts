@@ -136,6 +136,7 @@ export function buildIndex(input: SampleInput, opts: BuildOptions): BuildResult 
     vector: {
       model: meta.model,
       dim: meta.dim,
+      query_instruction: meta.query_instruction,
       k: meta.k,
       code_bits: CODE_BITS,
       nprobe_default: meta.nprobe_default,

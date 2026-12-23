@@ -33,8 +33,11 @@ export const ManifestSchema = z
       bigram_min_df: z.number().int().positive(),
     }),
     vector: z.object({
+      /** Workers AI id of the model that embedded the papers; queries must use the same. */
       model: z.string(),
       dim: z.number().int().positive(),
+      /** Instruction prepended to queries (instruction-aware models), or null for none. */
+      query_instruction: z.string().nullable(),
       k: z.number().int().positive(),
       code_bits: z.number().int().positive(),
       nprobe_default: z.number().int().positive(),
