@@ -32,13 +32,14 @@
   button.grade { text-align: left; font: inherit; background: transparent; color: var(--ink);
     border: 1px solid var(--ink); padding: .7rem .8rem; cursor: pointer; min-height: 5.5rem; }
   button.grade:hover { background: var(--card); }
-  button.grade:focus-visible, nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   button.grade[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
   .key { font: 600 1.25rem/1 var(--mono); display: block; margin-bottom: .35rem; }
   .what { font-size: .8rem; line-height: 1.35; }
   nav { display: flex; justify-content: space-between; margin-top: 1.5rem; font-size: .85rem; color: var(--faint); }
   nav button { font: inherit; color: var(--deep); background: none; border: 0; padding: .4rem 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
   nav button:disabled { color: var(--rule); cursor: default; }
+  /* Focus last: it must beat every state above. */
+  button.grade:focus-visible, nav button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .done { font: 500 1.6rem/1.3 var(--serif); margin-top: 3rem; }
   .error { color: var(--deep); margin-top: 1rem; }
   @media (max-width: 40rem) { .grades { grid-template-columns: repeat(2, 1fr); } }
@@ -53,18 +54,18 @@
 
   <section id="work" hidden>
     <p class="eyebrow">Someone searched for</p>
-    <h1 class="query" id="query"></h1>
+    <h1 class="query" id="query">Loading…</h1>
     <article aria-labelledby="title">
-      <h2 id="title"></h2>
+      <h2 id="title">Loading…</h2>
       <p id="abstract"></p>
     </article>
     <fieldset>
       <legend>How well does this paper answer the search? Press 0–3, or choose:</legend>
       <div class="grades" id="grades">
-        <button class="grade" data-g="0"><span class="key">0</span><span class="what">Nothing to do with it</span></button>
-        <button class="grade" data-g="1"><span class="key">1</span><span class="what">Related topic, but does not answer it</span></button>
-        <button class="grade" data-g="2"><span class="key">2</span><span class="what">Partly answers it, among other things</span></button>
-        <button class="grade" data-g="3"><span class="key">3</span><span class="what">Dedicated to exactly this</span></button>
+        <button type="button" class="grade" data-g="0"><span class="key">0</span><span class="what">Nothing to do with it</span></button>
+        <button type="button" class="grade" data-g="1"><span class="key">1</span><span class="what">Related topic, but does not answer it</span></button>
+        <button type="button" class="grade" data-g="2"><span class="key">2</span><span class="what">Partly answers it, among other things</span></button>
+        <button type="button" class="grade" data-g="3"><span class="key">3</span><span class="what">Dedicated to exactly this</span></button>
       </div>
     </fieldset>
     <nav>
