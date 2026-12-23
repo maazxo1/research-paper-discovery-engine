@@ -27,7 +27,10 @@ export function createApp(deps: SearchDeps = PROD_DEPS): Hono<AppEnv> {
   app.get("/v1/health", async (c) => {
     const t0 = Date.now();
     const [row, idx] = await Promise.all([
-      c.env.DB.prepare("SELECT count(*) AS n FROM delta_papers").first<{ n: number }>(),
+      // One row (ADR-022): count(*) over delta_papers would read every row on every probe.
+      c.env.DB.prepare("SELECT v AS n FROM delta_stats WHERE k = 'n_papers'").first<{
+        n: number;
+      }>(),
       tryGetIndex(c.env),
     ]);
     c.header("server-timing", `d1;dur=${Date.now() - t0}`);
