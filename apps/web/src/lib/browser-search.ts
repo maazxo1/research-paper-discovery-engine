@@ -13,10 +13,12 @@
  */
 import { decodeVectorB64 } from "@rpde/codecs";
 import { plan as makePlan } from "@rpde/query-parser";
+import { wireScore } from "@rpde/ranking";
 import {
   AccumulatorPool,
   BROWSER_BUDGET,
   BROWSER_FILTERED_BUDGET,
+  type DenseResult,
   type LexicalResult,
   retrieve,
 } from "@rpde/search";
@@ -145,15 +147,24 @@ export function browserSearchApi(deps: BrowserSearchDeps): SearchApi {
       plan.ids.slice(0, MAX_PINS).map((k) => client.papers.resolve(k).catch(() => null)),
     ).then((docs) => docs.filter((d): d is number => d !== null));
 
+    // The engines' scores travel with the ids (rounded by `wireScore`, as in training):
+    // the Worker's learned ranker needs them.
     const body = (
       lex: LexicalResult | null,
-      dense: readonly number[] | null,
+      dense: DenseResult | null,
       extra: { degraded: readonly string[]; partial: boolean; reads: number; bytes: number },
       pins: readonly number[],
     ) => ({
       v: client.handle.v,
       lex: lex === null ? null : [...lex.ids],
-      dense,
+      dense: dense === null ? null : [...dense.ids],
+      ...(lex === null
+        ? {}
+        : {
+            lex_scores: Array.from(lex.scores, wireScore),
+            lex_title_hits: [...lex.titleHits],
+          }),
+      ...(dense === null ? {} : { dense_scores: Array.from(dense.scores, wireScore) }),
       pins,
       df: Object.fromEntries(lex?.df ?? []),
       degraded: extra.degraded,
@@ -220,7 +231,7 @@ export function browserSearchApi(deps: BrowserSearchDeps): SearchApi {
         query,
         body(
           r.lex,
-          r.dense === null ? null : [...r.dense.ids],
+          r.dense,
           { degraded: [...degraded], partial: r.partial, reads: r.reads, bytes: r.bytes },
           pins,
         ),

@@ -212,3 +212,29 @@ export function featureMatrix(
   }
   return out;
 }
+
+/**
+ * Scores as they travel from the browser to the Worker: 6 significant digits, which keeps
+ * the `/rank` body small. The training dump applies the same rounding, so the model is
+ * trained on exactly the values it is served.
+ */
+export function wireScore(x: number): number {
+  return Number.isFinite(x) ? Number(x.toPrecision(6)) : x;
+}
+
+export function wireLists(lists: RetrievedLists): RetrievedLists {
+  return {
+    lex:
+      lists.lex === null
+        ? null
+        : {
+            ids: lists.lex.ids,
+            scores: Array.from(lists.lex.scores, wireScore),
+            titleHits: lists.lex.titleHits,
+          },
+    dense:
+      lists.dense === null
+        ? null
+        : { ids: lists.dense.ids, scores: Array.from(lists.dense.scores, wireScore) },
+  };
+}

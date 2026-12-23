@@ -2,8 +2,8 @@
  * The hot set (doc 04 §2.3, normative): centroids and feature chunks, kept in
  * isolate memory once loaded. Loading it all at once costs ~20–27 ms CPU, so it is staged:
  *
- *   1. The first request loads the centroids (+ the LTR model, once it exists) and at most
- *      2 feature chunks its candidates need.
+ *   1. The first request loads the centroids and at most 2 feature chunks its candidates
+ *      need; the rank step also loads the LTR model (`loadModel`), once per isolate.
  *   2. Each later request loads at most 4 more missing chunks that its candidates need.
  *
  * Until a chunk is loaded, its documents have no feature values and the response carries
@@ -13,8 +13,10 @@ import {
   type Centroids,
   FEATURE_SHIFT,
   FeatureChunk,
+  type LtrModel,
   paths,
   readCentroids,
+  readModel,
 } from "@rpde/index-format";
 import type { IndexHandle } from "./open.js";
 import type { AssetSource } from "./source.js";
@@ -34,6 +36,10 @@ export class HotSet {
   private stage1: Promise<void> | null = null;
   private readonly chunks = new Map<number, FeatureChunk>();
   private readonly inflight = new Map<number, Promise<void>>();
+  private ltr: LtrModel | null = null;
+  private ltrLoad: Promise<LtrModel | null> | null = null;
+  /** Set when the deployed model contradicts the manifest: fixed only by a new deploy. */
+  private ltrRejected: string | null = null;
 
   constructor(
     readonly index: IndexHandle,
@@ -51,6 +57,49 @@ export class HotSet {
 
   get loadedChunks(): number {
     return this.chunks.size;
+  }
+
+  /** The learned ranker, once `loadModel` has loaded it. */
+  get model(): LtrModel | null {
+    return this.ltr;
+  }
+
+  /** Why the deployed model was refused, if it was. */
+  get modelRejected(): string | null {
+    return this.ltrRejected;
+  }
+
+  /**
+   * Loads `model/ltr.bin` once per isolate; null when the index ships no model or the file
+   * contradicts the manifest (remembered: only a deploy can fix it). A read failure is not
+   * remembered, so a later request retries.
+   */
+  loadModel(): Promise<LtrModel | null> {
+    const want = this.index.manifest.ltr;
+    if (want === undefined || this.ltrRejected !== null) return Promise.resolve(null);
+    if (this.ltr !== null) return Promise.resolve(this.ltr);
+    this.ltrLoad ??= this.required(paths.model(this.index.v))
+      .then((bytes) => {
+        const m = readModel(bytes);
+        const problem =
+          m.meta.modelVersion !== want.model_version
+            ? `model ${m.meta.modelVersion} is not the manifest's ${want.model_version}`
+            : m.forest.roots.length !== want.n_trees
+              ? `model has ${m.forest.roots.length} trees, the manifest says ${want.n_trees}`
+              : JSON.stringify(m.meta.features) !== JSON.stringify(want.features)
+                ? "model features differ from the manifest's"
+                : null;
+        if (problem !== null) {
+          this.ltrRejected = problem;
+          return null;
+        }
+        this.ltr = m;
+        return m;
+      })
+      .finally(() => {
+        this.ltrLoad = null;
+      });
+    return this.ltrLoad;
   }
 
   /** The feature chunk of `doc`, or null while it is not loaded. */

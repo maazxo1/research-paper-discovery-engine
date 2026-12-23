@@ -34,6 +34,7 @@ export {
   packPaths,
   searchLexical,
 } from "./lexical.js";
+export { ltrReorder, querySignals } from "./ltr.js";
 export {
   BROWSER_BUDGET,
   BROWSER_FILTERED_BUDGET,

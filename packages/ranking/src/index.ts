@@ -13,6 +13,8 @@ export {
   type RetrievedLists,
   type StaticFeatureSource,
   type StaticLookup,
+  wireLists,
+  wireScore,
 } from "./features.js";
 export {
   contributions,

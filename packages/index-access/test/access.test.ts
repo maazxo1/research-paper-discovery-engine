@@ -7,6 +7,7 @@ import {
   paperKey,
   paths,
   writeFeatureChunk,
+  writeModel,
 } from "@rpde/index-format";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
@@ -200,6 +201,68 @@ describe("HotSet", () => {
     fail = false;
     await hot.prepare();
     expect(hot.ready).toBe(true);
+  });
+
+  describe("learned ranker", () => {
+    const stump = (version: string) =>
+      writeModel({
+        meta: { modelVersion: version, features: ["a", "b"], asOfYear: 2026 },
+        forest: {
+          nFeatures: 2,
+          roots: Int32Array.from([0]),
+          feature: Int16Array.from([1, -1, -1]),
+          threshold: Float64Array.from([0.5, 0, 0]),
+          left: Int32Array.from([1, -1, -1]),
+          right: Int32Array.from([2, -1, -1]),
+          defaultLeft: Uint8Array.from([1, 0, 0]),
+          missing: Uint8Array.from([2, 0, 0]),
+          value: Float64Array.from([0, -1, 1]),
+        },
+      });
+    const ltr = { model_version: "m1", n_trees: 1, features: ["a", "b"] };
+    const withModel = (bytes: Uint8Array, manifestLtr: typeof ltr | null = ltr) => {
+      const src = counting(memorySource([...files, { path: paths.model(1), bytes }]));
+      const manifest = { ...built.manifest, ...(manifestLtr === null ? {} : { ltr: manifestLtr }) };
+      const handle: IndexHandle = { manifest, v: 1 };
+      return { hot: new HotSet(handle, src), src };
+    };
+
+    it("loads the model once and shares concurrent loads", async () => {
+      const { hot, src } = withModel(stump("m1"));
+      const [a, b] = await Promise.all([hot.loadModel(), hot.loadModel()]);
+      expect(a).not.toBeNull();
+      expect(b).toBe(a);
+      expect(hot.model).toBe(a);
+      await hot.loadModel();
+      expect(src.reads.filter((p) => p === paths.model(1))).toHaveLength(1);
+    });
+
+    it("returns null without reading when the index ships no model", async () => {
+      const { hot, src } = withModel(stump("m1"), null);
+      expect(await hot.loadModel()).toBeNull();
+      expect(src.reads).toHaveLength(0);
+    });
+
+    it("refuses, and remembers refusing, a model that contradicts the manifest", async () => {
+      const { hot, src } = withModel(stump("other"));
+      expect(await hot.loadModel()).toBeNull();
+      expect(hot.modelRejected).toMatch(/not the manifest's m1/);
+      expect(await hot.loadModel()).toBeNull();
+      expect(src.reads.filter((p) => p === paths.model(1))).toHaveLength(1);
+    });
+
+    it("retries after a read failure", async () => {
+      let fail = true;
+      const inner = memorySource([...files, { path: paths.model(1), bytes: stump("m1") }]);
+      const src: AssetSource = {
+        get: (p) =>
+          fail && p === paths.model(1) ? Promise.reject(new Error("network")) : inner.get(p),
+      };
+      const hot = new HotSet({ manifest: { ...built.manifest, ltr }, v: 1 }, src);
+      await expect(hot.loadModel()).rejects.toThrow("network");
+      fail = false;
+      expect(await hot.loadModel()).not.toBeNull();
+    });
   });
 });
 

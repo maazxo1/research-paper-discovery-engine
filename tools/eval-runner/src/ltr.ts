@@ -19,8 +19,8 @@ import { parseArgs } from "node:util";
 import { HotSet, openIndex } from "@rpde/index-access";
 import { FEATURE_SHIFT, FeatureChunk, paths } from "@rpde/index-format";
 import { plan as makePlan, type Plan } from "@rpde/query-parser";
-import { FEATURES, featureMatrix, idfMax, N_FEATURES, type StaticLookup } from "@rpde/ranking";
-import { AccumulatorPool } from "@rpde/search";
+import { FEATURES, featureMatrix, N_FEATURES, type StaticLookup, wireLists } from "@rpde/ranking";
+import { AccumulatorPool, BROWSER_BUDGET, querySignals } from "@rpde/search";
 import { dirSource, encodeNpy, parseNpyF32 } from "./disk.js";
 import { quickSearch } from "./quick.js";
 
@@ -98,13 +98,10 @@ async function dump(dir: string, site: string, split: string, asOf: number): Pro
     const plan = makePlan(q.query);
     const r = await quickSearch(source, handle, hot, plan, vectors.row(i), pool);
     const fused = r.fusedNoDiv;
+    // Exactly what the Worker computes from the browser's /rank body.
     const x = featureMatrix(
-      {
-        nTerms: plan.lexTerms.length,
-        idfMax: r.lex === null ? Number.NaN : idfMax(nDocs, r.lex.df.values()),
-        queryClass: plan.class,
-      },
-      { lex: r.lex, dense: r.dense },
+      querySignals(plan, r.lex?.df ?? new Map(), nDocs, BROWSER_BUDGET.maxTerms),
+      wireLists({ lex: r.lex, dense: r.dense }),
       fused,
       lookup,
       asOf,

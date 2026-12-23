@@ -7,6 +7,7 @@ import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:
 import { decodeVectorB64 } from "@rpde/codecs";
 import { openIndex } from "@rpde/index-access";
 import { plan as makePlan } from "@rpde/query-parser";
+import { wireScore } from "@rpde/ranking";
 import { BROWSER_BUDGET, BROWSER_FILTERED_BUDGET, retrieve } from "@rpde/search";
 import { beforeEach, describe, expect, it } from "vitest";
 import { clearEmbedMemory, EMBED_DIM, type Embedder } from "../src/embed.js";
@@ -59,6 +60,8 @@ async function browserCandidates(q: string, filtered = false) {
   return {
     v: handle.v,
     lex: r.lex === null ? null : [...r.lex.ids],
+    lex_scores: r.lex === null ? undefined : Array.from(r.lex.scores, wireScore),
+    lex_title_hits: r.lex === null ? undefined : [...r.lex.titleHits],
     dense: null,
     df: Object.fromEntries(r.lex?.df ?? []),
     degraded: r.degraded,
@@ -173,6 +176,48 @@ describe("POST /v1/search/rank", () => {
     for (const r of body.results) expect(2015 + (r.doc % 11)).toBeGreaterThanOrEqual(2020);
   });
 
+  it("orders the candidates by the learned model when the browser sends its scores", async () => {
+    const q = "language models";
+    const cand = await browserCandidates(q);
+    const res = await rank(`q=${encodeURIComponent(q)}&explain=true&size=50`, cand);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      degraded: string[];
+      results: { doc: number; explain: { ltr: { score: number } | null; rrf: number } }[];
+      stats: { ltr_model: string | null };
+    };
+    expect(body.degraded).not.toContain("ltr");
+    expect(body.stats.ltr_model).toBe("ltr-fixture");
+    const scores = body.results.map((r) => r.explain.ltr?.score as number);
+    expect(scores).toEqual([...scores].sort((a, b) => b - a));
+    // The model changes the order: it is not the fused (RRF) order.
+    const rrf = body.results.map((r) => r.explain.rrf);
+    expect(rrf).not.toEqual([...rrf].sort((a, b) => b - a));
+  });
+
+  it("an older page that sends no scores gets RRF order and degraded: ltr", async () => {
+    const q = "language models";
+    const { lex_scores: _s, lex_title_hits: _t, ...cand } = await browserCandidates(q);
+    const res = await rank(`q=${encodeURIComponent(q)}&explain=true`, cand);
+    const body = (await res.json()) as {
+      degraded: string[];
+      results: { explain: { ltr: unknown; rrf: number } }[];
+    };
+    expect(body.degraded).toContain("ltr");
+    const rrf = body.results.map((r) => r.explain.rrf);
+    expect(rrf).toEqual([...rrf].sort((a, b) => b - a));
+    for (const r of body.results) expect(r.explain.ltr).toBeNull();
+  });
+
+  it("a non-relevance sort is not reordered by the model", async () => {
+    const q = "language models";
+    const res = await rank(`q=${encodeURIComponent(q)}&sort=recent`, await browserCandidates(q));
+    const body = (await res.json()) as { degraded: string[]; results: { doc: number }[] };
+    expect(body.degraded).not.toContain("ltr");
+    const years = body.results.map((r) => 2015 + (r.doc % 11));
+    expect(years).toEqual([...years].sort((a, b) => b - a));
+  });
+
   it("keeps the browser's degraded flags and adds its own", async () => {
     const res = await rank("q=transformers&mode=standard", {
       v: 1,
@@ -194,6 +239,18 @@ describe("POST /v1/search/rank", () => {
       ["too many ids", { v: 1, lex: Array.from({ length: 1001 }, (_, i) => i), dense: null }],
       ["missing version", { lex: [], dense: null }],
       ["unknown flag", { v: 1, lex: [], dense: null, degraded: ["ltr"] }],
+      [
+        "scores not aligned",
+        { v: 1, lex: [1, 2], lex_scores: [3], lex_title_hits: [0, 0], dense: null },
+      ],
+      [
+        "title hits over 255",
+        { v: 1, lex: [1], lex_scores: [3], lex_title_hits: [256], dense: null },
+      ],
+      [
+        "score not a number",
+        { v: 1, lex: [1], lex_scores: ["x"], lex_title_hits: [0], dense: null },
+      ],
       ["oversized", `{"v":1,"lex":[${"1,".repeat(MAX_BODY_BYTES / 2)}1],"dense":null}`],
     ];
     for (const [name, body] of cases) {

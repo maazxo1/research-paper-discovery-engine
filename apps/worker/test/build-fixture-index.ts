@@ -14,7 +14,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { buildIndex } from "@rpde/index-builder";
-import { fixtureCorpus } from "@rpde/index-builder/fixture";
+import { fixtureCorpus, fixtureLtr } from "@rpde/index-builder/fixture";
 import { paperKey, paths } from "@rpde/index-format";
 import { EMBED_DIM, EMBED_MODEL, QUERY_INSTRUCTION } from "../src/embedder.js";
 
@@ -37,6 +37,8 @@ const { files, manifest } = buildIndex(corpus, {
   gitSha: "test",
   snapshot: "fixture",
   skipAnnGate: true,
+  // A real LightGBM model over the production features (packages/ranking test fixture).
+  ltr: fixtureLtr(),
 });
 for (const f of [
   ...files,

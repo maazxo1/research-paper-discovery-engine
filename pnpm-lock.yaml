@@ -41,6 +41,9 @@ importers:
       '@rpde/query-parser':
         specifier: workspace:*
         version: link:../../packages/query-parser
+      '@rpde/ranking':
+        specifier: workspace:*
+        version: link:../../packages/ranking
       '@rpde/search':
         specifier: workspace:*
         version: link:../../packages/search

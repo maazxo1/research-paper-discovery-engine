@@ -303,9 +303,19 @@ describe("GET /v1/search", () => {
     expect(body.query.warnings.filter((w) => w.includes("search terms"))).toHaveLength(1);
   });
 
-  it("standard mode reports the missing LTR model instead of failing", async () => {
-    const { body } = await search(`q=${q("language models")}`);
-    expect(body.degraded).toContain("ltr");
+  it("standard mode orders by the learned model and explains it", async () => {
+    const { body } = await search(`q=${q("language models")}&explain=true`);
+    expect(body.degraded).not.toContain("ltr");
+    const ex = body.results.map((r) => r.explain as { ltr: { score: number; top: unknown[] } });
+    const scores = ex.map((e) => e.ltr.score);
+    expect(scores).toEqual([...scores].sort((a, b) => b - a));
+    expect(ex[0]?.ltr.top.length).toBeGreaterThan(0);
+  });
+
+  it("quick mode keeps the fused order: no learned ranker", async () => {
+    const { body } = await search(`q=${q("language models")}&mode=quick&explain=true`);
+    expect(body.degraded).not.toContain("ltr");
+    for (const r of body.results) expect((r.explain as { ltr: unknown }).ltr).toBeNull();
   });
 
   it("applies feature filters to every result", async () => {

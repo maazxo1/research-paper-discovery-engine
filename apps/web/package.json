@@ -21,6 +21,7 @@
     "@rpde/index-access": "workspace:*",
     "@rpde/index-format": "workspace:*",
     "@rpde/query-parser": "workspace:*",
+    "@rpde/ranking": "workspace:*",
     "@rpde/search": "workspace:*",
     "@rpde/tokenizer": "workspace:*",
     "@tanstack/react-query": "^5.108.9",

@@ -4,10 +4,27 @@
  * browser): delta segment, feature-store filters, RRF, sort, page and facets. It needs the
  * feature store and D1, which is why it stays in the Worker.
  */
-import { FEATURE_CHUNK_DOCS } from "@rpde/index-format";
+import { FEATURE_CHUNK_DOCS, type LtrModel } from "@rpde/index-format";
 import type { Plan } from "@rpde/query-parser";
-import type { RankedList } from "@rpde/ranking";
-import { DELTA_ID_BASE, facets, fuse, sortPool } from "@rpde/search";
+import {
+  contributions,
+  FEATURES,
+  featureMatrix,
+  N_FEATURES,
+  predictBatch,
+  type RankedList,
+  type RetrievedLists,
+  type StaticLookup,
+} from "@rpde/ranking";
+import {
+  DELTA_ID_BASE,
+  facets,
+  fuse,
+  ltrReorder,
+  type PoolEntry,
+  querySignals,
+  sortPool,
+} from "@rpde/search";
 import type { IndexState } from "../index-state.js";
 import { type DeltaResult, searchDelta } from "./delta.js";
 import { type DocFilter, passes } from "./filters.js";
@@ -24,7 +41,15 @@ export interface Candidates {
   readonly df: ReadonlyMap<string, number>;
   /** The lexical terms searched. */
   readonly terms: readonly string[];
+  /** The engines' lists with scores (learned-ranker features); null when not available. */
+  readonly signals: RetrievedLists | null;
 }
+
+/** Explanations show this many of a result's largest feature contributions. */
+export const EXPLAIN_TOP_FEATURES = 5;
+
+const SAME_FEATURES = (m: LtrModel): boolean =>
+  m.meta.features.length === N_FEATURES && m.meta.features.every((f, i) => f === FEATURES[i]);
 
 export interface ShapeInput {
   readonly idx: IndexState;
@@ -67,7 +92,14 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
     degraded.add("features");
     return { warming: true, loaded: [] as readonly string[] };
   });
-  const [delta, prep] = await Promise.all([deltaP, prepP]);
+  const wantsLtr = p.mode === "standard" && p.sort === "relevance";
+  const modelP: Promise<LtrModel | null> = wantsLtr
+    ? hot.loadModel().catch((e: unknown) => {
+        s.log("ltr model failed", e);
+        return null;
+      })
+    : Promise.resolve(null);
+  const [delta, prep, model] = await Promise.all([deltaP, prepP, modelP]);
   if (prep.warming) degraded.add("warming");
 
   const keep = (id: number): boolean => {
@@ -85,11 +117,63 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
   if (delta !== null && delta.ids.length > 0) {
     lists.push({ name: "delta", ids: delta.ids, weight: plan.weights.lexical });
   }
-  if (p.mode === "standard" && handle.manifest.ltr === undefined) degraded.add("ltr");
-
   // No cluster diversification: it cost recall and nDCG on LitSearch (ADR-029).
   let pool = fuse(lists, c.pins.filter(keep));
   if (p.sort !== "relevance") pool = sortPool(pool, p.sort, hot);
+
+  // Learned ranker (doc 06 §5): reorders the base papers of the fused pool. Features use the
+  // engines' own ranks and scores, as in training (`ltr.ts dump`).
+  const lookup: StaticLookup = (doc) => {
+    const src = hot.chunkOf(doc);
+    return src === null ? null : { src, i: doc & (FEATURE_CHUNK_DOCS - 1) };
+  };
+  const q = querySignals(plan, c.df, handle.manifest.corpus.n_docs, c.terms.length);
+  let ltr: { model: LtrModel; scores: Map<number, number> } | null = null;
+  if (wantsLtr) {
+    if (model === null || c.signals === null || !SAME_FEATURES(model)) {
+      degraded.add("ltr");
+      if (model !== null && !SAME_FEATURES(model)) s.log("ltr model features", model.meta.features);
+    } else {
+      const signals = c.signals;
+      const r = ltrReorder(
+        pool,
+        (e) => e.id < DELTA_ID_BASE,
+        (ranked) => {
+          const x = featureMatrix(q, signals, ranked, lookup, model.meta.asOfYear);
+          const out = new Float64Array(ranked.length);
+          predictBatch(model.forest, x, ranked.length, out);
+          return out;
+        },
+      );
+      pool = r.pool;
+      const scores = new Map<number, number>();
+      for (const [k, e] of r.ranked.entries()) scores.set(e.id, r.scores[k] as number);
+      ltr = { model, scores };
+    }
+  }
+  const explainLtr = (e: PoolEntry): Record<string, unknown> | null => {
+    if (ltr === null || c.signals === null || !ltr.scores.has(e.id)) return null;
+    const x = featureMatrix(q, c.signals, [e], lookup, ltr.model.meta.asOfYear);
+    const contrib = contributions(ltr.model.forest, x);
+    const top = FEATURES.map((f, k) => ({
+      feature: f,
+      value: x[k] as number,
+      contribution: contrib[k] as number,
+    }))
+      .filter((t) => t.contribution !== 0)
+      .sort((a, b) => Math.abs(b.contribution) - Math.abs(a.contribution))
+      .slice(0, EXPLAIN_TOP_FEATURES)
+      .map((t) => ({
+        feature: t.feature,
+        value: Number.isNaN(t.value) ? null : Number(t.value.toPrecision(6)),
+        contribution: Number(t.contribution.toFixed(6)),
+      }));
+    return {
+      score: Number((ltr.scores.get(e.id) as number).toFixed(6)),
+      bias: Number((contrib[N_FEATURES] as number).toFixed(6)),
+      top,
+    };
+  };
 
   const start = (p.page - 1) * p.size;
   const results = pool.slice(start, start + p.size).map((e) => {
@@ -106,6 +190,7 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
               dense_rank: e.ranks.dense ?? null,
               delta_rank: e.ranks.delta ?? null,
               rrf: Number(e.score.toFixed(6)),
+              ltr: explainLtr(e),
             },
           }
         : {}),
@@ -138,6 +223,7 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
             ...s.stats,
             delta_rows_read: delta?.rowsRead ?? 0,
             features_loaded: prep.loaded.length,
+            ltr_model: ltr?.model.meta.modelVersion ?? null,
           },
         }
       : {}),

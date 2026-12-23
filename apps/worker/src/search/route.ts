@@ -10,6 +10,7 @@
  *   rank      delta segment, filters, RRF, sort, page, facets (shape.ts)
  */
 import { PaperReader } from "@rpde/index-access";
+import { wireLists } from "@rpde/ranking";
 import { AccumulatorPool, retrieve, SERVER_BUDGET } from "@rpde/search";
 import type { Embedder } from "../embed.js";
 import { EMBED_MODEL, embedderMatches } from "../embedder.js";
@@ -113,6 +114,8 @@ export function searchRoute(deps: SearchDeps) {
         pins,
         df: r.lex?.df ?? new Map(),
         terms: r.terms.map((t) => t.term),
+        // Rounded as the browser sends them, so both paths give the model the same inputs.
+        signals: wireLists({ lex: r.lex, dense: r.dense }),
       },
       degraded,
       partial: r.partial,
