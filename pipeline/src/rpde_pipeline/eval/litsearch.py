@@ -106,10 +106,10 @@ def read_queries(path: Path = EVAL / "queries.jsonl") -> list[dict[str, Any]]:
 
 def embed_queries(queries: Sequence[dict[str, Any]], out: Path) -> np.ndarray:
     """bge-m3 on the parser's dense text, exactly what the Worker sends to Workers AI."""
-    from rpde_pipeline.embed import BATCH, _load_model
+    from rpde_pipeline.embed import BATCH, load_model
 
     texts = [q["dense_text"] or q["query"] for q in queries]
-    model = _load_model()
+    model = load_model()
     vecs: np.ndarray = np.asarray(
         model.encode(
             texts,
@@ -145,9 +145,15 @@ def doc_order(sample: Path = SAMPLE) -> np.ndarray:
     return order
 
 
-def exact_dense(qvecs: np.ndarray, qids: Sequence[int], out: Path, k: int = TOP) -> None:
-    """Row B: exact cosine top k over every paper (vectors are L2-normalised)."""
-    x = np.load(SAMPLE / "vectors.f16.npy").astype(np.float32)[doc_order()]
+def exact_dense(
+    qvecs: np.ndarray,
+    qids: Sequence[int],
+    out: Path,
+    k: int = TOP,
+    vectors: Path = SAMPLE / "vectors.f16.npy",
+) -> None:
+    """Row B: exact cosine top k over every paper (vectors are L2-normalised, corpus order)."""
+    x = np.load(vectors).astype(np.float32)[doc_order()]
     scores = qvecs @ x.T  # |Q| x N, ~240 MB at 597 x 99k
     lines = []
     for i, q in enumerate(qids):

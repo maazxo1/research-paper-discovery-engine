@@ -5,6 +5,7 @@ rpde sample corpus [--max-requests N]   LitSearch + OpenAlex → out/sample/corp
 rpde sample embed                       bge-m3 on the local GPU → out/sample/vectors.f16.npy
 rpde sample index                       IVF, recall gate, graph features, export
 rpde eval litsearch [--skip-embed]      LitSearch ablation rows → docs/results (doc 08 §4)
+rpde eval bakeoff                       embedder bake-off, exact dense (doc 08 §5, ADR-009)
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="recompute metrics from existing runs (no TypeScript runner)",
     )
+    ev_sets.add_parser("bakeoff", help="embedder bake-off on the sample (GPU, resumable)")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
 
@@ -47,6 +49,11 @@ def main(argv: list[str] | None = None) -> int:
             skip_embed=args.skip_embed or args.report_only, skip_runner=args.report_only
         )
         print(f"report -> {path}")
+        return 0
+    if args.command == "eval" and args.set == "bakeoff":
+        from rpde_pipeline.eval.bakeoff import bakeoff
+
+        print(f"report -> {bakeoff()}")
         return 0
     if args.command == "version":
         from importlib.metadata import version

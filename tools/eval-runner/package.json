@@ -7,7 +7,9 @@
   "scripts": {
     "eval": "tsx src/main.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "probe": "tsx src/probe.ts",
+    "warm": "tsx src/warm.ts"
   },
   "dependencies": {
     "@rpde/index-access": "workspace:*",
