@@ -1,0 +1,57 @@
+{
+ "results": {
+  "bge-m3": {
+   "hf_name": "BAAI/bge-m3",
+   "workers_ai": "@cf/baai/bge-m3",
+   "dim": 1024,
+   "means": {
+    "R@5": 0.4579006141820212,
+    "R@20": 0.6131211613623674,
+    "nDCG@10": 0.39076041486612956,
+    "R@100": 0.7657174762702401
+   },
+   "query_tokens": 31.299832495812396,
+   "doc_tokens": 256.658203125,
+   "docs_per_s": 127.89727131297425,
+   "code_bytes_per_doc": 128,
+   "neurons_per_1k_queries": 33.64731993299833,
+   "neurons_per_1k_papers": 275.907568359375
+  },
+  "qwen3-embedding-0.6b": {
+   "hf_name": "Qwen/Qwen3-Embedding-0.6B",
+   "workers_ai": "@cf/qwen/qwen3-embedding-0.6b",
+   "dim": 1024,
+   "means": {
+    "R@5": 0.5611948632049134,
+    "R@20": 0.691959798994975,
+    "nDCG@10": 0.47069792044719083,
+    "R@100": 0.8335566722501395
+   },
+   "query_tokens": 43.22613065326633,
+   "doc_tokens": 215.21875,
+   "docs_per_s": 56.498209888150605,
+   "code_bytes_per_doc": 128,
+   "neurons_per_1k_queries": 46.46809045226131,
+   "neurons_per_1k_papers": 231.36015625
+  }
+ },
+ "comparisons": [
+  {
+   "system": "qwen3-embedding-0.6b",
+   "metric": "R@20",
+   "delta": 0.07883863763260747,
+   "p": 9.999000099990002e-05,
+   "p_holm": 0.00019998000199980003
+  },
+  {
+   "system": "qwen3-embedding-0.6b",
+   "metric": "nDCG@10",
+   "delta": 0.07993750558106122,
+   "p": 9.999000099990002e-05,
+   "p_holm": 0.00019998000199980003
+  }
+ ],
+ "skipped": [
+  "embeddinggemma-300m"
+ ]
+}
