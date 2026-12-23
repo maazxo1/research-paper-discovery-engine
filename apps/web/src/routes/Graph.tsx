@@ -89,10 +89,10 @@ function CitationMap({ graph, paperKey }: { graph: EgoGraph; paperKey: string })
         <figure className="min-w-0">
           <MapCanvas graph={graph} hot={hot} onHot={setHot} />
           <figcaption className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs text-ink-faint">
-            <Legend role="center" />
-            <Legend role="similar" />
-            <Legend role="citation" />
-            <Legend role="reference" />
+            <Legend kind="center" />
+            <Legend kind="similar" />
+            <Legend kind="citation" />
+            <Legend kind="reference" />
             <span className="font-mono">
               {cites} citations shown
               {graph.edgesPartial ? " (some links between neighbours not loaded)" : ""}
@@ -132,22 +132,22 @@ function CitationMap({ graph, paperKey }: { graph: EgoGraph; paperKey: string })
   );
 }
 
-function Legend({ role }: { role: EgoRole }) {
+function Legend({ kind }: { kind: EgoRole }) {
   return (
     <span className="inline-flex items-center gap-1.5">
       <svg width="12" height="12" aria-hidden="true">
-        <Swatch role={role} />
+        <Swatch kind={kind} />
       </svg>
-      {ROLE_LABEL[role]}
+      {ROLE_LABEL[kind]}
     </span>
   );
 }
 
-function Swatch({ role }: { role: EgoRole }) {
-  if (role === "similar") {
+function Swatch({ kind }: { kind: EgoRole }) {
+  if (kind === "similar") {
     return <circle cx="6" cy="6" r="4.2" fill={CARD} stroke={ACCENT_DEEP} strokeWidth="1.6" />;
   }
-  const fill = role === "center" ? ACCENT : role === "citation" ? INK : INK_FAINT;
+  const fill = kind === "center" ? ACCENT : kind === "citation" ? INK : INK_FAINT;
   return <circle cx="6" cy="6" r="5" fill={fill} />;
 }
 
