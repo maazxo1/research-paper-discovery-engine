@@ -23,5 +23,10 @@
       "migrations_dir": "migrations"
     }
   ],
+  // Workers AI: query embeddings (bge-m3), metered by BudgetDO (doc 06 §10).
+  "ai": { "binding": "AI" },
+  // SQLite-backed Durable Objects are the only kind Workers Free allows (doc 09).
+  "durable_objects": { "bindings": [{ "name": "BUDGET", "class_name": "BudgetDO" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BudgetDO"] }],
   "vars": { "ENVIRONMENT": "development" }
 }

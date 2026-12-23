@@ -362,6 +362,11 @@ CREATE TABLE delta_vec_pack (
 CREATE TABLE ingest_state (source TEXT PRIMARY KEY, watermark TEXT NOT NULL, cursor TEXT, updated_at TEXT NOT NULL);
 CREATE TABLE retractions (doi TEXT PRIMARY KEY, kind TEXT NOT NULL, notice_date TEXT, updated_at TEXT NOT NULL);
 CREATE TABLE compaction_log (index_version INTEGER PRIMARY KEY, max_delta_id INTEGER NOT NULL, deployed_at TEXT NOT NULL);
+-- delta counters, kept by the ingest in the same batch as its writes (migration 0004, ADR-022)
+CREATE TABLE delta_stats (k TEXT PRIMARY KEY, v INTEGER NOT NULL) WITHOUT ROWID;
+-- query-embedding cache (migration 0003, ADR-028): f16 vectors, 2-day TTL, pruned on write
+CREATE TABLE query_embed_cache (key TEXT PRIMARY KEY, vec BLOB NOT NULL, created INTEGER NOT NULL) WITHOUT ROWID;
+CREATE INDEX ix_query_embed_created ON query_embed_cache(created);
 
 -- ===== users =====
 CREATE TABLE users (

@@ -1,59 +1,77 @@
 import { Hono } from "hono";
+import { workersAiEmbedder } from "./embed.js";
 import { ProblemError, problemResponse } from "./http/problem.js";
 import { tryGetIndex } from "./index-state.js";
 import { getPaper } from "./routes/papers.js";
+import { type SearchDeps, searchRoute } from "./search/route.js";
+
+export { BudgetDO } from "./budget.js";
 
 type AppEnv = { Bindings: Env; Variables: { requestId: string } };
 
-export const app = new Hono<AppEnv>();
+/** Production wiring; tests pass their own dependencies (e.g. a deterministic embedder). */
+export const PROD_DEPS: SearchDeps = { embedder: workersAiEmbedder };
 
-// Request id: honour a well-formed incoming id (for tracing), otherwise mint one.
-app.use("*", async (c, next) => {
-  const incoming = c.req.header("x-request-id");
-  const requestId = incoming && /^[\w-]{8,64}$/.test(incoming) ? incoming : crypto.randomUUID();
-  c.set("requestId", requestId);
-  await next();
-  c.res.headers.set("x-request-id", requestId);
-});
+export function createApp(deps: SearchDeps = PROD_DEPS): Hono<AppEnv> {
+  const app = new Hono<AppEnv>();
 
-app.get("/v1/health", async (c) => {
-  const t0 = Date.now();
-  const [row, idx] = await Promise.all([
-    c.env.DB.prepare("SELECT count(*) AS n FROM delta_papers").first<{ n: number }>(),
-    tryGetIndex(c.env),
-  ]);
-  c.header("server-timing", `d1;dur=${Date.now() - t0}`);
-  if (idx !== null) c.header("x-index-version", String(idx.handle.v));
-  return c.json({
-    status: "ok",
-    environment: c.env.ENVIRONMENT,
-    index_version: idx?.handle.v ?? null,
-    index_docs: idx?.handle.manifest.corpus.n_docs ?? null,
-    delta_count: row?.n ?? 0,
+  // Request id: honour a well-formed incoming id (for tracing), otherwise mint one.
+  app.use("*", async (c, next) => {
+    const incoming = c.req.header("x-request-id");
+    const requestId = incoming && /^[\w-]{8,64}$/.test(incoming) ? incoming : crypto.randomUUID();
+    c.set("requestId", requestId);
+    await next();
+    c.res.headers.set("x-request-id", requestId);
   });
-});
 
-app.get("/v1/papers/*", getPaper);
-
-app.notFound((c) =>
-  problemResponse("not-found", { instance: c.req.path, requestId: c.get("requestId") }),
-);
-
-app.onError((err, c) => {
-  const requestId = c.get("requestId") ?? crypto.randomUUID();
-  if (err instanceof ProblemError) {
-    return problemResponse(err.type, {
-      detail: err.detail,
-      instance: c.req.path,
-      requestId,
-      extra: err.extra,
+  app.get("/v1/health", async (c) => {
+    const t0 = Date.now();
+    const [row, idx] = await Promise.all([
+      c.env.DB.prepare("SELECT count(*) AS n FROM delta_papers").first<{ n: number }>(),
+      tryGetIndex(c.env),
+    ]);
+    c.header("server-timing", `d1;dur=${Date.now() - t0}`);
+    if (idx !== null) c.header("x-index-version", String(idx.handle.v));
+    return c.json({
+      status: "ok",
+      environment: c.env.ENVIRONMENT,
+      index_version: idx?.handle.v ?? null,
+      index_docs: idx?.handle.manifest.corpus.n_docs ?? null,
+      delta_count: row?.n ?? 0,
     });
-  }
-  // Unexpected: log with context, never leak internals to the client.
-  console.error(
-    JSON.stringify({ level: "error", request_id: requestId, path: c.req.path, error: String(err) }),
-  );
-  return problemResponse("internal", { instance: c.req.path, requestId });
-});
+  });
 
+  app.get("/v1/papers/*", getPaper);
+  app.get("/v1/search", searchRoute(deps));
+
+  app.notFound((c) =>
+    problemResponse("not-found", { instance: c.req.path, requestId: c.get("requestId") }),
+  );
+
+  app.onError((err, c) => {
+    const requestId = c.get("requestId") ?? crypto.randomUUID();
+    if (err instanceof ProblemError) {
+      return problemResponse(err.type, {
+        detail: err.detail,
+        instance: c.req.path,
+        requestId,
+        extra: err.extra,
+      });
+    }
+    // Unexpected: log with context, never leak internals to the client.
+    console.error(
+      JSON.stringify({
+        level: "error",
+        request_id: requestId,
+        path: c.req.path,
+        error: String(err),
+      }),
+    );
+    return problemResponse("internal", { instance: c.req.path, requestId });
+  });
+
+  return app;
+}
+
+export const app = createApp();
 export default app;

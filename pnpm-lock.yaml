@@ -96,9 +96,24 @@ importers:
 
   apps/worker:
     dependencies:
+      '@rpde/codecs':
+        specifier: workspace:*
+        version: link:../../packages/codecs
       '@rpde/index-access':
         specifier: workspace:*
         version: link:../../packages/index-access
+      '@rpde/index-format':
+        specifier: workspace:*
+        version: link:../../packages/index-format
+      '@rpde/query-parser':
+        specifier: workspace:*
+        version: link:../../packages/query-parser
+      '@rpde/ranking':
+        specifier: workspace:*
+        version: link:../../packages/ranking
+      '@rpde/search':
+        specifier: workspace:*
+        version: link:../../packages/search
       hono:
         specifier: ^5.0.4
         version: 5.0.4
@@ -112,9 +127,6 @@ importers:
       '@rpde/index-builder':
         specifier: workspace:*
         version: link:../../tools/index-builder
-      '@rpde/index-format':
-        specifier: workspace:*
-        version: link:../../packages/index-format
       tsx:
         specifier: ^4.23.16
         version: 4.23.16

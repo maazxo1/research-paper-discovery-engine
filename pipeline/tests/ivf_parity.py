@@ -70,5 +70,5 @@ def dumps(fixture: dict[str, Any]) -> str:
 
 
 if __name__ == "__main__":
-    PATH.write_text(dumps(make()), encoding="utf-8")
+    PATH.write_text(dumps(make()), encoding="utf-8", newline="\n")
     print("wrote", PATH)

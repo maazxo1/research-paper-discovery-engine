@@ -30,6 +30,7 @@ for (const f of [
 
 // What the workerd tests check against (they cannot load the fixture module: it reads files).
 const pick = (d: (typeof corpus.docs)[number]) => ({
+  doc: d.docId,
   key: paperKey(d),
   doi: d.doi,
   title: d.title,
@@ -44,5 +45,6 @@ writeFileSync(
   JSON.stringify({
     paper42: pick(corpus.docs[42] as (typeof corpus.docs)[number]),
     withDoi: pick(withDoi),
+    retracted: pick(corpus.docs[13] as (typeof corpus.docs)[number]),
   }),
 );

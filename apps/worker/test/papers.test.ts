@@ -6,7 +6,7 @@ const call = (path: string) => exports.default.fetch(new Request(`https://rpde.t
 
 describe("GET /v1/papers/{key}", () => {
   it("returns the paper, its ids and ranked neighbours", async () => {
-    const { doi: _doi, ...expected } = env.TEST_FIXTURE.paper42;
+    const { doi: _doi, doc: _doc, ...expected } = env.TEST_FIXTURE.paper42;
     const res = await call(`/v1/papers/${encodeURIComponent(expected.key)}?neighbours=3`);
     expect(res.status).toBe(200);
     expect(res.headers.get("x-index-version")).toBe("1");

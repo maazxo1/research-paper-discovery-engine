@@ -1,0 +1,185 @@
+/**
+ * Query embeddings (doc 06 §3.2, §10; ADR-028).
+ *
+ * Order of lookups: isolate LRU → D1 cache (2-day TTL) → Workers AI. A Workers AI call first
+ * reserves neurons from BudgetDO's `embed_query` bucket and reconciles with the exact cost the
+ * response reports. Every failure (budget, timeout, model error) is a value, not an exception:
+ * the search answers lexically with `degraded: ["dense"]`.
+ */
+import { decodeF16Array, encodeF16Array } from "@rpde/codecs";
+import { type Bucket, budget } from "./budget.js";
+
+export const EMBED_MODEL = "@cf/baai/bge-m3";
+export const EMBED_DIM = 1024;
+/** Neurons reserved per call; a query measured 0.018 (spike 04), so this is generous. */
+export const QUERY_RESERVE = 0.05;
+export const EMBED_TIMEOUT_MS = 1500;
+const CACHE_TTL_S = 2 * 86_400;
+const LRU_SIZE = 512;
+/** Prune expired D1 rows on roughly one cache write in this many. */
+const PRUNE_EVERY = 50;
+const BUCKET: Bucket = "embed_query";
+
+export type EmbedResult =
+  | {
+      readonly ok: true;
+      readonly vector: Float32Array;
+      readonly source: "memory" | "d1" | "ai";
+      readonly neurons: number;
+    }
+  | { readonly ok: false; readonly reason: "budget" | "timeout" | "error" };
+
+export interface Embedder {
+  embed(text: string, ctx: Pick<ExecutionContext, "waitUntil">): Promise<EmbedResult>;
+}
+
+/** What the embedding is computed on, and cached under: NFC, single spaces, trimmed. */
+export function normalizeQueryText(text: string): string {
+  return text.normalize("NFC").replace(/\s+/gu, " ").trim();
+}
+
+async function cacheKey(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(`${EMBED_MODEL}\n${text}`),
+  );
+  return [...new Uint8Array(digest).subarray(0, 16)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/** Least-recently-used map (Map keeps insertion order; a hit re-inserts). */
+class Lru<V> {
+  private readonly m = new Map<string, V>();
+  constructor(private readonly max: number) {}
+  get(k: string): V | undefined {
+    const v = this.m.get(k);
+    if (v !== undefined) {
+      this.m.delete(k);
+      this.m.set(k, v);
+    }
+    return v;
+  }
+  set(k: string, v: V): void {
+    this.m.delete(k);
+    this.m.set(k, v);
+    if (this.m.size > this.max) this.m.delete(this.m.keys().next().value as string);
+  }
+  clear(): void {
+    this.m.clear();
+  }
+}
+
+const memory = new Lru<Float32Array>(LRU_SIZE);
+let writes = 0;
+
+/** The cost a Workers AI response reports (spike 04: `meta.neurons` or `usage.neurons`). */
+export function reportedNeurons(out: unknown): number | null {
+  const o = out as { meta?: { neurons?: unknown }; usage?: { neurons?: unknown } } | null;
+  const n = o?.meta?.neurons ?? o?.usage?.neurons;
+  return typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+function toVector(out: unknown): Float32Array | null {
+  const data = (out as { data?: unknown } | null)?.data;
+  const row = Array.isArray(data) ? data[0] : undefined;
+  if (!Array.isArray(row) || row.length !== EMBED_DIM) return null;
+  const v = Float32Array.from(row as number[]);
+  return v.every(Number.isFinite) ? v : null;
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | "timeout"> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const t = new Promise<"timeout">((resolve) => {
+    timer = setTimeout(() => resolve("timeout"), ms);
+  });
+  return Promise.race([p, t]).finally(() => clearTimeout(timer));
+}
+
+export function workersAiEmbedder(env: Env): Embedder {
+  return {
+    async embed(raw, ctx) {
+      const text = normalizeQueryText(raw);
+      const key = await cacheKey(text);
+      const hit = memory.get(key);
+      if (hit !== undefined) return { ok: true, vector: hit, source: "memory", neurons: 0 };
+
+      const now = Math.floor(Date.now() / 1000);
+      try {
+        const row = await env.DB.prepare(
+          "SELECT vec FROM query_embed_cache WHERE key = ? AND created > ?",
+        )
+          .bind(key, now - CACHE_TTL_S)
+          .first<{ vec: ArrayBuffer | number[] }>();
+        const bytes = row === null ? null : blobBytes(row.vec);
+        if (bytes !== null && bytes.byteLength === EMBED_DIM * 2) {
+          const v = decodeF16Array(new Uint16Array(bytes.buffer, bytes.byteOffset, EMBED_DIM));
+          memory.set(key, v);
+          return { ok: true, vector: v, source: "d1", neurons: 0 };
+        }
+      } catch (e) {
+        // A cache failure must not cost the search its dense list; fall through to the model.
+        console.warn(
+          JSON.stringify({ level: "warn", msg: "embed cache read failed", error: String(e) }),
+        );
+      }
+
+      const stub = budget(env);
+      const r = await stub.reserve(BUCKET, QUERY_RESERVE);
+      if (!r.ok) return { ok: false, reason: "budget" };
+
+      let out: unknown;
+      try {
+        out = await withTimeout(env.AI.run(EMBED_MODEL, { text: [text] }), EMBED_TIMEOUT_MS);
+      } catch (e) {
+        console.warn(JSON.stringify({ level: "warn", msg: "embed call failed", error: String(e) }));
+        out = null;
+      }
+      if (out === "timeout") {
+        // The call may still complete and be billed: keep the reservation as the estimate.
+        return { ok: false, reason: "timeout" };
+      }
+      const vector = toVector(out);
+      const neurons = reportedNeurons(out) ?? (vector === null ? 0 : QUERY_RESERVE);
+      ctx.waitUntil(stub.reconcile(BUCKET, r.day, QUERY_RESERVE, neurons));
+      if (vector === null) return { ok: false, reason: "error" };
+
+      memory.set(key, vector);
+      ctx.waitUntil(storeInD1(env, key, vector, now));
+      return { ok: true, vector, source: "ai", neurons };
+    },
+  };
+}
+
+/** D1 returns BLOB columns as an ArrayBuffer or, in some runtimes, as an array of bytes. */
+function blobBytes(v: ArrayBuffer | number[] | null | undefined): Uint8Array | null {
+  if (v instanceof ArrayBuffer) return new Uint8Array(v.slice(0));
+  if (Array.isArray(v)) return Uint8Array.from(v);
+  return null;
+}
+
+async function storeInD1(env: Env, key: string, v: Float32Array, now: number): Promise<void> {
+  try {
+    const h = encodeF16Array(v);
+    const stmts = [
+      env.DB.prepare(
+        "INSERT OR REPLACE INTO query_embed_cache (key, vec, created) VALUES (?, ?, ?)",
+      ).bind(key, new Uint8Array(h.buffer, h.byteOffset, h.byteLength), now),
+    ];
+    if (++writes % PRUNE_EVERY === 0) {
+      stmts.push(
+        env.DB.prepare("DELETE FROM query_embed_cache WHERE created <= ?").bind(now - CACHE_TTL_S),
+      );
+    }
+    await env.DB.batch(stmts);
+  } catch (e) {
+    console.warn(
+      JSON.stringify({ level: "warn", msg: "embed cache write failed", error: String(e) }),
+    );
+  }
+}
+
+/** Tests only: empty the isolate cache. */
+export function clearEmbedMemory(): void {
+  memory.clear();
+}

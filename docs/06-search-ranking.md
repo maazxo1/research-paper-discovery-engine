@@ -69,7 +69,8 @@ One D1 round trip using `db.batch`:
 
 **Read budget (ADR-022).** D1 Free allows 5M rows read/day, and D1 counts every row a query touches. Target: **≤ 60 rows read per search on average** (60k searches ≈ 3.6M). Measured in [spike 03](spikes/spike-03-d1-fts5.md): an FTS5 MATCH reads about 2 rows per matching paper. Controls:
 - **Match guard:** before step 1, estimate delta matches as `df_base(term) / N_base × N_delta` using the base index statistics (free, already loaded). If the estimate exceeds 150, skip delta lexical for that query (`degraded:["delta_lexical"]`) and rely on delta dense.
-- **Edge cache:** the delta result for (normalised query, filters, delta version) is cached with the Cache API for 10 minutes. Cache hits read 0 rows.
+- **Empty-delta skip:** the delta size is one row in `delta_stats` (kept by the ingest, cached per isolate for 10 minutes). While it is 0 the search sends no FTS query at all.
+- **No edge cache:** the Cache API is a no-op on `*.workers.dev` (ADR-028), so delta results are not cached across requests; the guard and the empty-delta skip carry the read budget.
 - **Metering:** `meta.rows_read` from every D1 result is logged and summed per day; an alert fires at 70% of the budget.
 
 Delta BM25 scores are on a different scale from base impacts, so **only ranks** enter RRF.
@@ -174,7 +175,7 @@ A **work-unit governor** (postings decoded + vectors scanned + tree nodes visite
 | `deep` | 5,500 | llama-3.2-3b ≈ 4.6k / M in; gpt-oss-20b ≈ 18k / M in, 27k / M out | ~20–30 runs (3B) or ~6–8 (20B) |
 | `reserve` | 400 | — | retries, spikes |
 
-Rates measured in [spike 04](spikes/spike-04-workers-ai.md); every Workers AI response reports its exact `neurons`, which BudgetDO uses to reconcile. Query embeddings are cached (Cache API, keyed by normalised query + model) so repeated queries cost 0. Each bucket supports reserve → reconcile. Unused `reserve` can be borrowed by `rerank` after 18:00 UTC.
+Rates measured in [spike 04](spikes/spike-04-workers-ai.md); every Workers AI response reports its exact `neurons`, which BudgetDO uses to reconcile. Query embeddings are cached so repeated queries cost 0 neurons: first in an isolate LRU (512 entries), then in the D1 table `query_embed_cache` (f16 vectors, 2-day TTL; one row read per lookup, one row written per miss), keyed by a hash of model + normalised query (ADR-028; the Cache API does not work on `*.workers.dev`). Each bucket supports reserve → reconcile. Unused `reserve` can be borrowed by `rerank` after 18:00 UTC.
 
 ## 11. Recommendations, feeds, alerts
 - **Similar papers:** from the graph-block SIM section (static, served to the browser).

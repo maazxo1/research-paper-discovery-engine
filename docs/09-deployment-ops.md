@@ -42,7 +42,10 @@ Workers Paid, R2 (needs a payment method on file), Vectorize beyond the free tie
     { "name": "DEEP",   "class_name": "DeepSearchDO" },
     { "name": "EVENTS", "class_name": "EventDO" }
   ]},
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BudgetDO", "DeepSearchDO", "EventDO"] }],
+  "migrations": [                                     // one tag per release that adds classes
+    { "tag": "v1", "new_sqlite_classes": ["BudgetDO"] },                    // Phase 2
+    { "tag": "v2", "new_sqlite_classes": ["DeepSearchDO", "EventDO"] }      // Phase 5
+  ],
   "triggers": { "crons": ["0 2 * * *", "*/15 2-5 * * *"] },   // daily ingest + continuation window
   "vars": { "ENVIRONMENT": "production", "PUBLIC_ABSTRACTS": "all" },
   "env": {

@@ -41,6 +41,7 @@
 | 025 | Index format v2: hashed packs, hot set, browser-side display data, two-step search | Accepted |
 | 026 | Analyzer: Lucene-style English + own Snowball English port | Accepted |
 | 027 | IVF layout: full-dimension probing, sign codes only, 10@100 gate | Accepted (amends 025) |
+| 028 | No Cache API on workers.dev: query embeddings cached in isolate memory and D1 | Accepted |
 
 ---
 
@@ -187,6 +188,13 @@
   - The index gets smaller: ~2,050 cluster files and ~128 MB at 1M, instead of 4,096 files and ~250 MB.
   - Dense candidate quality is the measured trade-off of the $0 read budget. ADR-025's dense numbers are superseded by these.
   - Format v2 is amended in place, which the freeze rule in doc 04 §3.1 allows before the first deployment.
+
+## ADR-028: Query-embedding cache without the Cache API
+- **Status:** Accepted · 2026-12-23
+- **Context:** Doc 06 cached query embeddings and delta results with the Cache API. Cloudflare documents that Cache API operations on `*.workers.dev` deployments have no effect; a working cache needs a custom domain or route, which means buying a domain. That breaks the $0 rule (ADR-014).
+- **Decision:** query embeddings are cached in two tiers: an isolate LRU (512 entries) and a D1 table `query_embed_cache` (f16 vectors, 2 KB, 2-day TTL, pruned on every ~50th write). Delta results are not cached; the ADR-022 match guard and a new empty-delta skip (`delta_stats`, one row, cached per isolate) keep D1 reads in budget.
+- **Alternatives:** Workers KV (free plan allows 1,000 writes/day, far below the query rate); isolate memory only (lost on every isolate eviction, which we do not control); buying a domain (not $0).
+- **Consequences:** a cache lookup costs 1 D1 row read and a miss 1 row write. At the `embed_query` cap (~22k model calls/day) that is ≤ 22k writes and ≤ ~88 MB stored, within D1 Free (100k writes/day shared with ingest; 500 MB per database). If a custom domain is ever added, the Cache API can sit in front of D1 with no other change.
 
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).

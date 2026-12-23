@@ -11,14 +11,18 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@rpde/codecs": "workspace:*",
     "@rpde/index-access": "workspace:*",
+    "@rpde/index-format": "workspace:*",
+    "@rpde/query-parser": "workspace:*",
+    "@rpde/ranking": "workspace:*",
+    "@rpde/search": "workspace:*",
     "hono": "^5.0.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.13.1",
     "@rpde/index-builder": "workspace:*",
-    "@rpde/index-format": "workspace:*",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2",

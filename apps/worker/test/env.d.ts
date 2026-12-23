@@ -1,6 +1,7 @@
 import type { D1Migration } from "cloudflare:test";
 
 interface FixturePaper {
+  doc: number;
   key: string;
   doi: string;
   title: string;
@@ -14,7 +15,7 @@ declare global {
     interface Env {
       TEST_MIGRATIONS: D1Migration[];
       /** Expected values for the fixture index (test/build-fixture-index.ts). */
-      TEST_FIXTURE: Record<"paper42" | "withDoi", FixturePaper>;
+      TEST_FIXTURE: Record<"paper42" | "withDoi" | "retracted", FixturePaper>;
     }
   }
 }
