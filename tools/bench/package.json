@@ -6,12 +6,14 @@
   "type": "module",
   "scripts": {
     "spike:cpu": "tsx src/spike-cpu.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "bench:tokenizer": "tsx src/bench-tokenizer.ts"
   },
   "dependencies": {
     "@rpde/codecs": "workspace:*",
     "@rpde/ranking": "workspace:*",
-    "fflate": "^0.8.4"
+    "fflate": "^0.8.4",
+    "@rpde/tokenizer": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",

@@ -185,12 +185,16 @@ The IVF cluster of a document is implied by its id range (§2.2, §8), so it is 
 ## 7. Inverted index
 
 ### 7.1 Tokenisation (package `@rpde/tokenizer`, normative)
-1. NFC → lowercase → strip diacritics (NFKD + remove combining marks).
-2. Split on Unicode non-alphanumerics. Keep `-` and `.` between alphanumerics as one token (`gpt-4`, `u-net`, `1.5b`), and also emit the parts.
-3. Stopword list v1 (fixed, in the package).
-4. **Stemming:** Porter2 (English) on unigrams. The raw form is *also* indexed when it contains a digit or is all-caps in the source (acronym preservation: `BERT`, `GAN`, `RAG`).
-5. **Bigrams:** adjacent non-stopword stem pairs `"w1 w2"` (one space). They are indexed only if df ≥ 10 at build time.
-6. **Fielded terms:** `a:{surname}` for author surnames and `v:{token}` for venue tokens.
+The analyzer follows Lucene/Anserini's English analyzer, with rules for scientific text (ADR-026). Per field:
+1. **NFC**, then split into raw words: maximal runs of Unicode letters, marks and digits (and soft hyphens), joined by `- ‐ ‑ . ' ’ ʼ` when a letter or digit follows. Splitting uses this Unicode-property regex, not `Intl.Segmenter` (its output depends on each runtime's ICU data). Token offsets refer to the NFC text.
+2. **Possessive removal:** a trailing `'s` / `’s` is dropped (`BERT's` → `BERT`).
+3. **Fold:** NFKD (ligatures, full-width, superscripts, math alphanumerics) → strip combining diacritics U+0300–U+036F only (marks of other scripts carry meaning and stay) → lowercase → remove apostrophes and soft hyphens (`don't` = `dont`) → NFC. Tokens longer than 64 characters are dropped.
+4. **Stopwords:** Lucene's 33-word English list, fixed in the package.
+5. **Stemming:** Snowball English (Porter2), current official revision, on words of `a-z` only. Words with digits or non-Latin letters are indexed as folded.
+6. **Compounds:** a hyphen always splits; a dot splits unless it sits between two digits (`1.5b` stays whole). A compound emits each part (stopwords dropped) and the joined form without hyphens (`gpt-4` → `gpt`, `4`, `gpt4`; `u-net` → `u`, `net`, `unet`).
+7. **Acronyms:** an ALL-CAPS word (≥ 2 letters) also emits its unstemmed form when the stem differs (`ROUGE` → `roug`, `rouge`), and is kept even if it is a stopword (`IT`). A plural acronym (`LLMs`, `CNNs`, `GPUs`) is reduced to the singular. Text that is mostly capitals (≥ 4 words, more than half ALL-CAPS) gets no acronym treatment.
+8. **Bigrams:** `"w1 w2"` (one space) of adjacent primary terms (the stem, or the joined form of a compound), only across whitespace: stopwords and punctuation break the chain. Indexed only if df ≥ 10 at build time.
+9. **Fielded terms:** `a:{surname}` (last name, or the part before a comma; generational suffixes skipped; folded, unstemmed) and `v:{token}` (venue tokens, folded, unstemmed, no stopwords or bare numbers).
 
 The same package version **MUST** be used by the builder, the Worker and the browser. The manifest records `tokenizer_version`, and the Worker refuses to serve on a mismatch.
 

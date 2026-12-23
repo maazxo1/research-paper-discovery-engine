@@ -39,6 +39,7 @@
 | 023 | One-time GPU work on the developer PC instead of Kaggle | Accepted |
 | 024 | Two-step OpenAlex bootstrap: select on S3 light columns, fetch records via the API | Accepted |
 | 025 | Index format v2: hashed packs, hot set, browser-side display data, two-step search | Accepted |
+| 026 | Analyzer: Lucene-style English + own Snowball English port | Accepted |
 
 ---
 
@@ -160,6 +161,13 @@
 - **Evidence (spike 02b, dummy files of v2 sizes on Workers Free):** waves A + B (17 + 2 reads, ~1.3 MB) cost **4 ms CPU p50, 5 ms max**, down from 24 ms. A cold request loading 4 feature chunks plus the search reads costs 9–10 ms; loading all 16 costs 22–27 ms, hence the staged warm-up. Warm wall time is one ~400 ms uncached wave for most searches.
 - **Alternatives:** fully client-side retrieval (no Worker CPU limit, but ~5 MB downloads per cold search on the user's device and an exposed ranking model), fewer and larger files (more bytes per read, worse CPU), D1 for postings (5M rows read/day), keeping the dictionary wave (one more ~400 ms uncached wave).
 - **Consequences:** shorter rerank text (title + 300-char snippet) cuts neurons per rerank ~3× but may cost quality (ablation G vs G1 in [08](08-evaluation-plan.md)); prefix/wildcard lexical queries are not supported; NFR-2 (600 ms p95) applies to warm caches, cold latency is reported separately; the spike 02 harness re-runs on real files as a Phase 1 exit criterion.
+
+## ADR-026: Analyzer: Lucene-style English analyzer with an own Snowball English port
+- **Status:** Accepted · 2026-12-23
+- **Context:** Lexical retrieval quality depends on the analyzer more than on any other single choice. Reference BM25 numbers on BEIR come from Anserini's English analyzer (Lucene's 33 stopwords + Porter stemming); Porter-family stemming beats no stemming by about +0.02–0.03 nDCG@10 in BEIR reproductions, and ML subword tokenizers (WordPiece) degrade English BM25 (Kamphuis et al. 2023, "Brewing BEIR"). The stemmer must run identically in Node, workerd and browsers, and be free.
+- **Decision:** `@rpde/tokenizer`: a Lucene-style English analyzer (doc 04 §7.1) with a **TypeScript port of the current official Snowball English algorithm** (`english.sbl`), accepted only because it matches the official snowball-data vocabulary on **42,650 / 42,650** words in CI. Scientific-text rules on top: hyphen compounds indexed joined and as parts, decimals kept whole, all-caps and plural acronyms (`ROUGE`, `LLMs`), bigrams that never span stopwords or punctuation.
+- **Alternatives:** npm `porter2` (implements an older Snowball revision: 57 vocabulary mismatches, e.g. `geologist`, `added`, `evening`); original Porter (1980; Snowball English is its documented successor); Krovetz / s-stemmer (mixed or weaker results; measured anyway in the Phase 2 tokenizer ablation); `Intl.Segmenter` (output depends on each runtime's ICU data); a WordPiece/SentencePiece tokenizer (hurts BM25; still used for embeddings, inside bge-m3).
+- **Consequences:** we own ~400 lines of stemmer code, guarded by the official vocabulary test and a 200-abstract golden snapshot that forces a `TOKENIZER_VERSION` bump on any output change. Measured: ~760k words/s on the build path (1M papers ≈ 5 min), 0.006 ms p50 per query.
 
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).

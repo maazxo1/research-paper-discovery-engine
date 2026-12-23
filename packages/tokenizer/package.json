@@ -1,0 +1,21 @@
+{
+  "name": "@rpde/tokenizer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lucene/Anserini-style English analyzer with Snowball English (Porter2) stemming, shared by the index builder, the Worker and the browser",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "fast-check": "^5.0.1",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

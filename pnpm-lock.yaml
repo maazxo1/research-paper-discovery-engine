@@ -64,6 +64,21 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@26.6.12)(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2)(tsx@4.23.16))
 
+  packages/tokenizer:
+    devDependencies:
+      '@types/node':
+        specifier: ^26.6.12
+        version: 26.6.12
+      fast-check:
+        specifier: ^5.0.1
+        version: 5.0.1
+      typescript:
+        specifier: ^7.1.2
+        version: 7.1.2
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@types/node@26.6.12)(vite@8.4.5(@types/node@26.6.12)(esbuild@0.28.2)(tsx@4.23.16))
+
   tools/bench:
     dependencies:
       '@rpde/codecs':
@@ -72,6 +87,9 @@ importers:
       '@rpde/ranking':
         specifier: workspace:*
         version: link:../../packages/ranking
+      '@rpde/tokenizer':
+        specifier: workspace:*
+        version: link:../../packages/tokenizer
       fflate:
         specifier: ^0.8.4
         version: 0.8.4
