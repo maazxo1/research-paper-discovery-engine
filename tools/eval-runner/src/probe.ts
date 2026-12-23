@@ -105,7 +105,7 @@ async function search(base: string, q: string): Promise<Omit<Sample, "pass" | "k
 /** A short label for a failed search. */
 export function failureOf(status: number, body: { type?: string; title?: string }, text: string) {
   if (body.type !== undefined) return `${status} ${body.type.split("/").pop() ?? body.type}`;
-  const cf = /Error (1\d{3})/.exec(text);
+  const cf = /error(?: code)?:? (1\d{3})/i.exec(text);
   return cf ? `${status} cloudflare-${cf[1]}` : `${status}`;
 }
 

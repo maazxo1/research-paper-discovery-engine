@@ -54,3 +54,9 @@ describe("failureOf", () => {
     expect(failureOf(500, {}, "oops")).toBe("500");
   });
 });
+
+describe("failureOf on plain-text Cloudflare errors", () => {
+  it("reads 'error code: 1102'", () => {
+    expect(failureOf(503, {}, "error code: 1102")).toBe("503 cloudflare-1102");
+  });
+});

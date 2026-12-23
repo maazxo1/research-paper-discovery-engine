@@ -1,0 +1,18 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  // Throwaway Worker for the Phase 2 CPU diagnosis. Serves the sample index read-only;
+  // delete after the diagnosis (`npx wrangler delete`).
+  "name": "rpde-spike-cpu",
+  "main": "src/index.ts",
+  "account_id": "6dbde261bf198406eb5d47cc1701cfdb",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "ai": { "binding": "AI" },
+  "assets": {
+    "directory": "../../apps/worker/.deploy-site",
+    "binding": "ASSETS",
+    "run_worker_first": ["/d/*"]
+  }
+}

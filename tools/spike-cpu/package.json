@@ -1,0 +1,21 @@
+{
+  "name": "@rpde/spike-cpu",
+  "private": true,
+  "type": "module",
+  "description": "Phase 2 exit diagnosis: Workers CPU per search stage on Cloudflare (throwaway Worker).",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@rpde/index-access": "workspace:*",
+    "@rpde/index-format": "workspace:*",
+    "@rpde/query-parser": "workspace:*",
+    "@rpde/search": "workspace:*"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "typescript": "^7.1.2",
+    "wrangler": "^4.176.1"
+  }
+}
