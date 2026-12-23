@@ -59,6 +59,7 @@ ROWS: dict[str, str] = {
     "B1": "Dense IVF, 8–12 probes + 1-bit asymmetric scoring (production dense, ADR-027)",
     "C0": "RRF(A3, B1), weights by query class (production quick mode, ADR-029)",
     "C": "C0 + cluster diversification of the first 20 (removed by ADR-029)",
+    "E": "C0 reordered by the learned ranker (LambdaMART on CitCtx-train, served path)",
 }
 TOKENIZER_ROWS: dict[str, str] = {
     "T0": "Porter2 (Snowball) + bigrams (production analyzer)",
@@ -75,6 +76,7 @@ COMPARISONS: list[tuple[str, str]] = [
     ("A3", "C0"),
     ("B1", "C0"),
     ("C0", "C"),
+    ("C0", "E"),
     ("T1", "T0"),
     ("T1", "T2"),
     ("T1", "T3"),
@@ -425,7 +427,9 @@ def write_report(
     return md
 
 
-def litsearch(skip_embed: bool = False, skip_runner: bool = False) -> Path:
+def litsearch(
+    skip_embed: bool = False, skip_runner: bool = False, site: Path | None = None
+) -> Path:
     EVAL.mkdir(parents=True, exist_ok=True)
     (EVAL / "runs").mkdir(exist_ok=True)
     if not skip_runner:
@@ -440,7 +444,7 @@ def litsearch(skip_embed: bool = False, skip_runner: bool = False) -> Path:
         qvecs = embed_queries(queries, vec_path)
     exact_dense(qvecs, qids, EVAL / "runs" / "B.tsv")
     if not skip_runner:
-        _runner("run")
+        _runner("run", *(("--site", str(site.resolve())) if site is not None else ()))
     qrels = {q["qid"]: q["gold"] for q in queries}
     labels = {**ROWS, **TOKENIZER_ROWS}
     runs = {

@@ -18,10 +18,10 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { HotSet, openIndex } from "@rpde/index-access";
 import { plan as makePlan } from "@rpde/query-parser";
-import { featureMatrix, predictBatch, wireLists } from "@rpde/ranking";
-import { AccumulatorPool, BROWSER_BUDGET, querySignals } from "@rpde/search";
+import { AccumulatorPool } from "@rpde/search";
 import { dirSource, parseNpyF32 } from "./disk.js";
-import { DEFAULT_AS_OF, loadStatic } from "./ltr.js";
+import { loadStatic } from "./ltr.js";
+import { ltrOrder } from "./ltr-order.js";
 import { quickSearch } from "./quick.js";
 
 export interface JudgedQueryIn {
@@ -80,7 +80,6 @@ async function main(): Promise<void> {
       in: { type: "string" },
       site: { type: "string" },
       depth: { type: "string", default: "30" },
-      "as-of": { type: "string", default: String(DEFAULT_AS_OF) },
     },
   });
   const usage = "usage: pool.ts prepare --in dir | run --in dir --site dir [--depth 30]";
@@ -110,23 +109,7 @@ async function main(): Promise<void> {
       ["rrf", r.fusedNoDiv.map((e) => e.id)],
     ]);
     if (model !== null && lookup !== null) {
-      const fused = r.fusedNoDiv;
-      const x = featureMatrix(
-        querySignals(
-          plan,
-          r.lex?.df ?? new Map(),
-          handle.manifest.corpus.n_docs,
-          BROWSER_BUDGET.maxTerms,
-        ),
-        wireLists({ lex: r.lex, dense: r.dense }),
-        fused,
-        lookup,
-        Number(values["as-of"]),
-      );
-      const s = new Float64Array(fused.length);
-      predictBatch(model.forest, x, fused.length, s);
-      const order = fused.map((e, k) => ({ id: e.id, s: s[k] as number, k }));
-      order.sort((a, b) => b.s - a.s || a.k - b.k);
+      const order = ltrOrder(model, plan, r, handle.manifest.corpus.n_docs, lookup);
       systems.set(
         "ltr",
         order.map((e) => e.id),

@@ -70,6 +70,7 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="recompute metrics from existing runs (no TypeScript runner)",
     )
+    lit.add_argument("--site", type=Path, help="built index to evaluate (default: sample/site)")
     ev_sets.add_parser("bakeoff", help="embedder bake-off on the sample (GPU, resumable)")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
@@ -78,7 +79,9 @@ def main(argv: list[str] | None = None) -> int:
         from rpde_pipeline.eval.litsearch import litsearch as run_litsearch
 
         path = run_litsearch(
-            skip_embed=args.skip_embed or args.report_only, skip_runner=args.report_only
+            skip_embed=args.skip_embed or args.report_only,
+            skip_runner=args.report_only,
+            site=args.site,
         )
         print(f"report -> {path}")
         return 0

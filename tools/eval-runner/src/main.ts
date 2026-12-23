@@ -7,7 +7,7 @@
  *   tsx src/main.ts run [--in out/sample] [--site out/sample/site]
  *       every row → eval/runs/<row>.tsv (qid, doc, rank, score; top 100) + eval/runs.json
  */
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { HotSet, openIndex } from "@rpde/index-access";
@@ -18,6 +18,8 @@ import { AccumulatorPool } from "@rpde/search";
 import { analyze, identityStem, sStem, type Token } from "@rpde/tokenizer";
 import { dirSource, parseNpyF32 } from "./disk.js";
 import { ExactLexical, type Ranked } from "./exact.js";
+import { loadStatic } from "./ltr.js";
+import { ltrOrder } from "./ltr-order.js";
 import { quickSearch } from "./quick.js";
 
 const REPO = resolve(import.meta.dirname, "../../..");
@@ -144,11 +146,15 @@ async function run(inDir: string, siteDir: string): Promise<void> {
     );
   }
   const plans = new Map(queries.map((q) => [q.qid, makePlan(q.query)]));
+  // Row E (the learned ranker) when the index carries one.
+  const model = await hot.loadModel();
+  const lookup = model === null ? null : await loadStatic(handle, source);
   const w = {
     A3: new RunWriter("A3"),
     B1: new RunWriter("B1"),
     C: new RunWriter("C"),
     C0: new RunWriter("C0"),
+    E: new RunWriter("E"),
   };
   const reads: number[] = [];
   const bytes: number[] = [];
@@ -181,13 +187,35 @@ async function run(inDir: string, siteDir: string): Promise<void> {
       r.fusedNoDiv.map((e) => e.id),
       r.fusedNoDiv.map((e) => e.score),
     );
+    if (model !== null && lookup !== null) {
+      const order = ltrOrder(
+        model,
+        plans.get(q.qid) as Plan,
+        r,
+        handle.manifest.corpus.n_docs,
+        lookup,
+      );
+      // Ranks carry the order; the score column is the reversed rank (the TSV wants one).
+      w.E.add(
+        q.qid,
+        order.map((e) => e.id),
+        order.map((_, k) => order.length - k),
+      );
+    }
     reads.push(r.reads);
     bytes.push(r.bytes);
     ms.push(r.ms);
     if (r.partial) partial++;
     if (r.lex?.stats.earlyStop) earlyStops++;
   }
-  for (const x of Object.values(w)) await x.write(runsDir);
+  for (const [name, x] of Object.entries(w)) {
+    if (name !== "E" || model !== null) await x.write(runsDir);
+  }
+  if (model === null) {
+    // A row E from an earlier index must not be reported against this one.
+    await rm(join(runsDir, "E.tsv"), { force: true });
+    console.log("no learned ranker in this index: row E skipped");
+  }
   console.log(
     `production rows: reads p99 ${pct(reads, 0.99)}, bytes p99 ${(pct(bytes, 0.99) / 1024).toFixed(0)} KB, ` +
       `total p50 ${pct(ms, 0.5).toFixed(1)} ms, partial ${partial}, early stops ${earlyStops}`,
