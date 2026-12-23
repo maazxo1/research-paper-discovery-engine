@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "probe": "tsx src/probe.ts",
-    "warm": "tsx src/warm.ts"
+    "warm": "tsx src/warm.ts",
+    "ltr": "tsx src/ltr.ts"
   },
   "dependencies": {
     "@rpde/index-access": "workspace:*",

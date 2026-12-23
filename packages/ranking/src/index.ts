@@ -4,11 +4,15 @@ export {
   F,
   FEATURES,
   type FeatureName,
+  featureMatrix,
   idfMax,
   N_FEATURES,
+  type PoolCandidate,
   QUERY_CLASSES,
   type QuerySignals,
+  type RetrievedLists,
   type StaticFeatureSource,
+  type StaticLookup,
 } from "./features.js";
 export {
   contributions,

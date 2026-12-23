@@ -22,6 +22,7 @@ import {
 import { TOKENIZER_VERSION } from "@rpde/tokenizer";
 import { buildLexical, DEFAULT_LEXICAL, type LexicalParams, type LexicalStats } from "./lexical.js";
 import type { SampleInput } from "./load.js";
+import { buildModel, type LtrInput, type ModelBuild } from "./model.js";
 import {
   buildCardsAndDocs,
   buildFeatures,
@@ -54,6 +55,8 @@ export interface BuildOptions {
   readonly evalQueries?: readonly EvalQuery[];
   /** Tests build tiny corpora whose IVF cannot be meaningful; never set it for real builds. */
   readonly skipAnnGate?: boolean;
+  /** The learned ranker; without it the manifest has no `ltr` and serving uses RRF order. */
+  readonly ltr?: LtrInput;
 }
 
 export interface BuildReport {
@@ -61,6 +64,13 @@ export interface BuildReport {
   readonly graphEdges: number;
   /** Similar-paper pairs stored in the SIM sections. */
   readonly similarPairs: number;
+  /** The learned ranker's parity check, when a model was shipped. */
+  readonly ltr: {
+    readonly modelVersion: string;
+    readonly trees: number;
+    readonly parityRows: number;
+    readonly parityMaxDelta: number;
+  } | null;
   readonly idmap: IdMapStats;
   readonly files: number;
   readonly bytes: number;
@@ -108,8 +118,18 @@ export function buildIndex(input: SampleInput, opts: BuildOptions): BuildResult 
   const idmap = buildIdMaps(v, docs);
   files.push(...idmap.files);
   files.push(...buildSuggest(v, docs));
+  let model: ModelBuild | null = null;
+  const modelFailures: string[] = [];
+  if (opts.ltr !== undefined) {
+    try {
+      model = buildModel(v, opts.ltr);
+      files.push(model.file);
+    } catch (e) {
+      modelFailures.push((e as Error).message);
+    }
+  }
 
-  const failures = checkGates(files, input, opts);
+  const failures = [...modelFailures, ...checkGates(files, input, opts)];
   if (failures.length > 0) throw new GateError(failures);
 
   const bytes = files.reduce((s, f) => s + f.bytes.length, 0);
@@ -154,6 +174,7 @@ export function buildIndex(input: SampleInput, opts: BuildOptions): BuildResult 
       subfields: meta.subfields,
     },
     blocks: { block_docs: BLOCK_DOCS, n_blocks: Math.ceil(docs.length / BLOCK_DOCS) },
+    ...(model === null ? {} : { ltr: model.manifest }),
     // The manifest itself is counted, but not hashed (it holds the hash).
     files: { count: files.length + 1, bytes, sha256_tree: sha256Tree(files) },
   });
@@ -171,6 +192,15 @@ export function buildIndex(input: SampleInput, opts: BuildOptions): BuildResult 
       lexical: lex.stats,
       graphEdges: graph.nEdges,
       similarPairs: graph.nSim,
+      ltr:
+        model === null
+          ? null
+          : {
+              modelVersion: model.manifest.model_version,
+              trees: model.manifest.n_trees,
+              parityRows: model.parity.rows,
+              parityMaxDelta: model.parity.maxDelta,
+            },
       idmap: idmap.stats,
       files: files.length + 1,
       bytes,

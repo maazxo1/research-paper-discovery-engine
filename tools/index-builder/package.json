@@ -2,13 +2,14 @@
   "name": "@rpde/index-builder",
   "version": "0.1.0",
   "private": true,
-  "description": "Builds the format v2 static index from the pipeline's out/ directory (doc 04, doc 05 §6)",
+  "description": "Builds the format v2 static index from the pipeline's out/ directory (doc 04, doc 05 Â§6)",
   "type": "module",
   "exports": {
     ".": "./src/build.ts",
     "./fixture": "./test/fixture.ts",
     "./lexical": "./src/lexical.ts",
-    "./load": "./src/load.ts"
+    "./load": "./src/load.ts",
+    "./npy": "./src/npy.ts"
   },
   "scripts": {
     "build-index": "tsx src/main.ts",
@@ -18,6 +19,7 @@
   "dependencies": {
     "@rpde/codecs": "workspace:*",
     "@rpde/index-format": "workspace:*",
+    "@rpde/ranking": "workspace:*",
     "@rpde/tokenizer": "workspace:*",
     "hyparquet": "^1.35.3"
   },

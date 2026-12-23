@@ -386,6 +386,9 @@ importers:
       '@rpde/index-format':
         specifier: workspace:*
         version: link:../../packages/index-format
+      '@rpde/ranking':
+        specifier: workspace:*
+        version: link:../../packages/ranking
       '@rpde/tokenizer':
         specifier: workspace:*
         version: link:../../packages/tokenizer

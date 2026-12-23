@@ -7,6 +7,7 @@ import {
   F,
   FEATURES,
   type FlatForest,
+  featureMatrix,
   fromLightGbmDump,
   idfMax,
   type LightGbmDump,
@@ -240,6 +241,53 @@ describe("features", () => {
     expect(out[N_FEATURES + F.dense_cos]).toBe(0.7);
     expect(out[N_FEATURES + F.lex_score_norm]).toBeNaN();
     for (let k = F.cites_log; k < N_FEATURES; k++) expect(out[N_FEATURES + k]).toBeNaN();
+  });
+
+  it("featureMatrix takes ranks and scores from the engines' lists, not the pool order", () => {
+    const lists = {
+      lex: { ids: [7, 3, 9], scores: [8, 4, 2], titleHits: [2, 1, 0] },
+      dense: { ids: [3, 11], scores: [0.9, 0.8] },
+    };
+    const pool = rrf(
+      [
+        { name: "lex", ids: lists.lex.ids, weight: 1 },
+        { name: "dense", ids: lists.dense.ids, weight: 1 },
+      ],
+      60,
+    );
+    const m = featureMatrix(q, lists, pool, (d) => (d === 11 ? null : { src: chunk, i: 0 }), 2026);
+    expect(m.length).toBe(pool.length * N_FEATURES);
+    const row = (id: number) => pool.findIndex((p) => p.id === id) * N_FEATURES;
+    const r3 = row(3);
+    expect([m[r3 + F.lex_rank], m[r3 + F.dense_rank], m[r3 + F.n_lists]]).toEqual([2, 1, 2]);
+    expect(m[r3 + F.lex_score_norm]).toBe(0.5);
+    expect(m[r3 + F.title_coverage]).toBe(0.25);
+    expect(m[r3 + F.rrf]).toBeCloseTo(1 / 62 + 1 / 61);
+    const r11 = row(11);
+    expect(m[r11 + F.lex_present]).toBe(0);
+    expect(m[r11 + F.dense_cos]).toBe(0.8);
+    expect(m[r11 + F.cites_log]).toBeNaN();
+    // Each row equals a direct extractFeatures call.
+    const one = new Float64Array(N_FEATURES);
+    extractFeatures(
+      one,
+      0,
+      q,
+      {
+        lexRank: 1,
+        denseRank: 0,
+        lexScore: 8,
+        lexTop: 8,
+        titleHits: 2,
+        denseScore: 0,
+        rrf: 1 / 61,
+        nLists: 1,
+      },
+      chunk,
+      0,
+      2026,
+    );
+    expect([...m.subarray(row(7), row(7) + N_FEATURES)]).toEqual([...one]);
   });
 
   it("idfMax ignores absent terms", () => {

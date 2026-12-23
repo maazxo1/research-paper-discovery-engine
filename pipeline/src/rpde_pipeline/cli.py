@@ -9,6 +9,8 @@ rpde full fetch [--max-requests N]      fetch the selected strata (resumable, da
 rpde full corpus                        sample + fetched strata, deduplicated → corpus.parquet
 rpde full embed | index                 as for the sample, on the full corpus
 rpde {sample,full} citctx               citation-context queries from unarXive (LTR data)
+rpde {sample,full} ltr data [--site d]  LTR features with the production extractor (GPU + Node)
+rpde {sample,full} ltr train            LightGBM on CitCtx; test report; model + parity export
 rpde eval litsearch [--skip-embed]      LitSearch ablation rows → docs/results (doc 08 §4)
 rpde eval bakeoff                       embedder bake-off, exact dense (doc 08 §5, ADR-009)
 """
@@ -16,8 +18,11 @@ rpde eval bakeoff                       embedder bake-off, exact dense (doc 08 �
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
+from pathlib import Path
+from typing import Any
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -33,6 +38,7 @@ def main(argv: list[str] | None = None) -> int:
     stages.add_parser("embed", help="embed the corpus on the local GPU (resumable)")
     stages.add_parser("index", help="vectors, features and export for the index builder")
     stages.add_parser("citctx", help="citation-context queries (unarXive) for LTR")
+    _ltr_parser(stages)
     full = sub.add_parser("full", help="build the ~1M-paper corpus (Phase 3)")
     fstages = full.add_subparsers(dest="stage", required=True)
     fplan = fstages.add_parser("plan", help="stratified cut from OpenAlex group_by counts")
@@ -45,6 +51,7 @@ def main(argv: list[str] | None = None) -> int:
     fstages.add_parser("embed", help="embed the full corpus on the local GPU (resumable)")
     fstages.add_parser("index", help="vectors, features and export for the index builder")
     fstages.add_parser("citctx", help="citation-context queries (unarXive) for LTR")
+    _ltr_parser(fstages)
     ev = sub.add_parser("eval", help="retrieval evaluation (Phase 2)")
     ev_sets = ev.add_subparsers(dest="set", required=True)
     lit = ev_sets.add_parser("litsearch", help="LitSearch ablation on the sample index")
@@ -103,8 +110,35 @@ def main(argv: list[str] | None = None) -> int:
         from rpde_pipeline.config import profile_dir
 
         print(citctx.build(profile_dir(args.command)))
+    elif args.command in ("sample", "full") and args.stage == "ltr":
+        return _ltr(args)
     elif args.command in ("sample", "full") and args.stage == "index":
         return _index(args.command)
+    return 0
+
+
+def _ltr_parser(stages: Any) -> None:
+    ltr = stages.add_parser("ltr", help="learning-to-rank data and training")
+    steps = ltr.add_subparsers(dest="ltr_step", required=True)
+    data = steps.add_parser("data", help="features via the production extractor (Node + GPU)")
+    data.add_argument("--site", type=Path, help="built index (default: <profile>/site)")
+    tr = steps.add_parser("train", help="train, report on CitCtx-test, export model + parity")
+    tr.add_argument("--no-ablation", action="store_true", help="skip drop-group retraining")
+
+
+def _ltr(args: argparse.Namespace) -> int:
+    from rpde_pipeline.config import profile_dir
+
+    out = profile_dir(args.command)
+    if args.ltr_step == "data":
+        from rpde_pipeline.ltr import data
+
+        print(data.build(out, args.site or out / "site"))
+        return 0
+    from rpde_pipeline.ltr import run
+
+    report = run.train_and_export(out, ablate=not args.no_ablation)
+    print(json.dumps(report["test_ndcg10"]), report["model_version"])
     return 0
 
 

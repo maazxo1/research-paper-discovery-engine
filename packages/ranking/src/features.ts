@@ -147,3 +147,68 @@ export function extractFeatures(
   out[off + F.has_abstract] = flags & FLAG.abstract ? 1 : 0;
   out[off + F.retracted] = flags & FLAG.retracted ? 1 : 0;
 }
+
+/** The retrieval lists as the engines returned them, before any filtering (best first). */
+export interface RetrievedLists {
+  readonly lex: {
+    readonly ids: ArrayLike<number>;
+    readonly scores: ArrayLike<number>;
+    /** Query terms found in each result's title. */
+    readonly titleHits: ArrayLike<number>;
+  } | null;
+  readonly dense: { readonly ids: ArrayLike<number>; readonly scores: ArrayLike<number> } | null;
+}
+
+/** A fused candidate: its id, RRF score and the lists it came from. */
+export interface PoolCandidate {
+  readonly id: number;
+  readonly score: number;
+}
+
+/** Looks up a base document's static record: the chunk and the index within it, or null. */
+export type StaticLookup = (doc: number) => { src: StaticFeatureSource; i: number } | null;
+
+/**
+ * Feature vectors for `pool`, row-major (`pool.length × N_FEATURES`). Ranks and scores
+ * come from `lists`, the engines' own output, so a filter applied afterwards does not change
+ * a candidate's features. Used verbatim by the training dump and the Worker.
+ */
+export function featureMatrix(
+  q: QuerySignals,
+  lists: RetrievedLists,
+  pool: readonly PoolCandidate[],
+  lookup: StaticLookup,
+  asOfYear: number,
+): Float64Array {
+  const lexAt = new Map<number, number>();
+  const denseAt = new Map<number, number>();
+  if (lists.lex !== null) {
+    for (let r = lists.lex.ids.length - 1; r >= 0; r--) lexAt.set(lists.lex.ids[r] as number, r);
+  }
+  if (lists.dense !== null) {
+    for (let r = lists.dense.ids.length - 1; r >= 0; r--) {
+      denseAt.set(lists.dense.ids[r] as number, r);
+    }
+  }
+  const lexTop =
+    lists.lex !== null && lists.lex.scores.length > 0 ? (lists.lex.scores[0] as number) : 0;
+  const out = new Float64Array(pool.length * N_FEATURES);
+  for (let k = 0; k < pool.length; k++) {
+    const p = pool[k] as PoolCandidate;
+    const lr = lexAt.get(p.id);
+    const dr = denseAt.get(p.id);
+    const c: CandidateSignals = {
+      lexRank: lr === undefined ? 0 : lr + 1,
+      denseRank: dr === undefined ? 0 : dr + 1,
+      lexScore: lr === undefined ? 0 : ((lists.lex?.scores[lr] as number) ?? 0),
+      lexTop,
+      titleHits: lr === undefined ? 0 : ((lists.lex?.titleHits[lr] as number) ?? 0),
+      denseScore: dr === undefined ? 0 : ((lists.dense?.scores[dr] as number) ?? 0),
+      rrf: p.score,
+      nLists: (lr === undefined ? 0 : 1) + (dr === undefined ? 0 : 1),
+    };
+    const s = lookup(p.id);
+    extractFeatures(out, k * N_FEATURES, q, c, s?.src ?? null, s?.i ?? 0, asOfYear);
+  }
+  return out;
+}

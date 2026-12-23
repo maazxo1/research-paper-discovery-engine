@@ -3,7 +3,10 @@
  *
  *   pnpm --filter @rpde/index-builder build-index -- \
  *     [--in ../../out/sample] [--out ../../out/sample/site] [--index-version 1] \
- *     [--built-at 2026-12-23T00:00:00Z] [--snapshot litsearch+openalex-sample]
+ *     [--built-at 2026-12-23T00:00:00Z] [--snapshot litsearch+openalex-sample] [--no-ltr]
+ *
+ * The learned ranker is shipped when `{in}/ltr/model/model.json` exists (from
+ * `rpde <profile> ltr train`) and passes the parity gate; `--no-ltr` builds without it.
  *
  * Writes `{out}/idx/v{N}/…` and `{out}/idx/manifest.json`, then a build report. Exits non-zero
  * when any gate fails; nothing is written in that case.
@@ -15,6 +18,8 @@ import { parseArgs } from "node:util";
 import { paths } from "@rpde/index-format";
 import { buildIndex, type EvalQuery, GateError } from "./build.js";
 import { loadSample } from "./load.js";
+import type { LtrInput } from "./model.js";
+import { expectNpy, parseNpy } from "./npy.js";
 
 const REPO = resolve(import.meta.dirname, "../../..");
 
@@ -26,6 +31,24 @@ function gitSha(): string {
   }
 }
 
+/** The exported model and its parity vectors, or undefined when none was trained. */
+async function loadLtr(dir: string): Promise<LtrInput | undefined> {
+  let raw: string;
+  try {
+    raw = await readFile(join(dir, "model.json"), "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw e;
+  }
+  const { meta, dump } = JSON.parse(raw) as Pick<LtrInput, "meta" | "dump">;
+  const npy = async (name: string) =>
+    expectNpy(parseNpy(new Uint8Array(await readFile(join(dir, name)))), Float64Array);
+  const x = await npy("parity.X.f8.npy");
+  const y = await npy("parity.y.f8.npy");
+  if (x.rows !== y.rows) throw new Error("parity X and y row counts differ");
+  return { meta, dump, parityX: x.data, parityY: y.data };
+}
+
 async function main(): Promise<void> {
   const { values } = parseArgs({
     options: {
@@ -34,6 +57,7 @@ async function main(): Promise<void> {
       "index-version": { type: "string", default: "1" },
       "built-at": { type: "string" },
       snapshot: { type: "string", default: "litsearch+openalex-sample" },
+      "no-ltr": { type: "boolean", default: false },
     },
   });
   const inDir = resolve(values.in);
@@ -50,6 +74,11 @@ async function main(): Promise<void> {
     `loaded ${input.docs.length} docs in ${((performance.now() - t0) / 1e3).toFixed(1)} s`,
   );
 
+  const ltr = values["no-ltr"] ? undefined : await loadLtr(join(inDir, "ltr/model"));
+  console.log(
+    ltr === undefined ? "no learned ranker: RRF order" : `learned ranker ${ltr.meta.model_version}`,
+  );
+
   const t1 = performance.now();
   const { files, manifest, report } = buildIndex(input, {
     indexVersion,
@@ -57,6 +86,7 @@ async function main(): Promise<void> {
     gitSha: gitSha(),
     snapshot: values.snapshot,
     evalQueries,
+    ...(ltr === undefined ? {} : { ltr }),
   });
   console.log(`built ${report.files} files in ${((performance.now() - t1) / 1e3).toFixed(1)} s`);
 
@@ -78,6 +108,12 @@ async function main(): Promise<void> {
       `${l.nPacks} packs (p50 ${l.packBytes.p50} B, p99 ${l.packBytes.p99} B, max ${l.packBytes.max} B), ` +
       `${l.nTailFiles} tail files`,
   );
+  if (report.ltr !== null) {
+    console.log(
+      `ltr: ${report.ltr.trees} trees, parity max |Δ| ` +
+        `${report.ltr.parityMaxDelta.toExponential(2)} over ${report.ltr.parityRows} rows`,
+    );
+  }
   console.log(
     `graph: ${report.graphEdges} edges; idmap: ${report.idmap.keys} keys ` +
       `(${report.idmap.duplicates} duplicates); largest file ${report.largestFile.path} ` +
