@@ -124,6 +124,7 @@
 - **Decision:** Raw-deflate each record individually, with the block holding an offset table. Readers inflate only the records they need (~0.2 ms for 20).
 - **Alternatives:** smaller blocks (would blow the 20k file budget), uncompressed blocks (~2.5× bytes, too big for the asset budget), a zstd shared dictionary (no native zstd in Workers).
 - **Consequences:** about +20% doc-store bytes (synthetic estimate; measure on real abstracts in Phase 1).
+- **Amendment (2026-12-23, Phase 1 step 1.0):** workerd supports `DecompressionStream("deflate-raw")` (test `apps/worker/test/runtime-capabilities.test.ts`), but per-record stream setup is slow: 25 records took 1.8 ms. fflate (MIT, pure JS) `inflateSync` into a buffer pre-sized from a stored uncompressed length took 0.11 ms, close to native zlib (0.085 ms). Readers therefore use fflate with pre-sized output, and the block container stores `raw_len` per record (doc 04 §5). Bench: `tools/bench/src/bench-inflate.ts`.
 
 ## ADR-022: Delta segment read budget and FTS5 column naming
 - **Status:** Accepted · 2026-12-22

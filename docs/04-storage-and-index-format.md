@@ -128,7 +128,7 @@ Readers **MUST** reject unknown `magic` or a `format_version` greater than they 
 The manifest is validated by a Zod schema in `@rpde/index-format` and cached per isolate.
 
 ## 5. Card store and doc store (browser-side)
-The Worker does not read paper text during a search (ADR-025). Text lives in two block stores that the browser reads directly. Both use the same container: block `blk = doc_id >> 9` (512 docs), payload `u32 offsets[item_count+1]`, then the records, **each compressed individually with raw deflate** (header `flags.bit0 = 0`). A reader inflates only the records it needs (~0.01 ms each; ADR-021). Browsers use `DecompressionStream("deflate-raw")`.
+The Worker does not read paper text during a search (ADR-025). Text lives in two block stores that the browser reads directly. Both use the same container: block `blk = doc_id >> 9` (512 docs), payload `u32 offsets[item_count+1]` (compressed byte offsets), `u32 raw_len[item_count]` (uncompressed length of each record), then the records, **each compressed individually with raw deflate** (header `flags.bit0 = 0`). A reader inflates only the records it needs into an output buffer pre-sized from `raw_len` (fflate `inflateSync(src, { out })`, ~0.005 ms per record; ADR-021). Pre-sizing matters: the Phase 1 bench measured 25 card-sized records at 0.11 ms pre-sized vs ~1.0 ms with a growing buffer and ~1.8 ms through `DecompressionStream("deflate-raw")` (stream setup dominates for small records). Writers use Node `zlib.deflateRawSync` at level 9.
 
 ### 5.1 Card store (`card/c{blk}.bin`, kind 17)
 Everything a result card shows, and the text the cross-encoder scores.
