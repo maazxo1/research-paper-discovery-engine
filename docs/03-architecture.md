@@ -156,6 +156,8 @@ sequenceDiagram
   W--)EDO: impression event (waitUntil, sampled)
 ```
 
+**In the browser.** The index opens in parallel with the `/v1/search` call, so the card reads start as soon as the ids arrive. Each 512-doc card block is read once, and ids past the index's `n_docs` are skipped, so a stale id cannot fail a whole block. Query terms are highlighted by running `@rpde/tokenizer` over the title and snippet and marking every token whose term is in `query.terms`. That marks exactly the words the index matched (`retrieval`, `Retrieving`, `retrievers` for one query word), with no server work. All search state (query, filters, sort, page, explain) lives in the URL, so every results page can be linked and the back button works. New papers (`is_new`) link to their source page (`card.url`) until the weekly merge gives them a page here.
+
 ### 7.2 Paper page (zero Worker invocations)
 Browser: `idmap/{hash}.bin` (only for external IDs) → `docs/b{id>>9}.bin` → `graph/g{id>>9}.bin` (out, in, sim) → neighbour titles from card blocks (deduplicated by block). Typically 5–10 static fetches, all edge-cached.
 

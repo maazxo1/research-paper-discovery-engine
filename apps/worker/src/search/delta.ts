@@ -26,6 +26,20 @@ export interface DeltaCard {
   readonly snippet: string;
   readonly is_oa: boolean;
   readonly retracted: boolean;
+  /** The paper's source page (DOI, then arXiv, then OpenAlex): it has no page here yet. */
+  readonly url: string | null;
+}
+
+/** Where a new paper can be read before it reaches the static index. */
+export function sourceUrl(r: {
+  readonly doi: string | null;
+  readonly arxiv_id: string | null;
+  readonly openalex_id: number | null;
+}): string | null {
+  if (r.doi) return `https://doi.org/${r.doi}`;
+  if (r.arxiv_id) return `https://arxiv.org/abs/${r.arxiv_id}`;
+  if (r.openalex_id) return `https://openalex.org/W${r.openalex_id}`;
+  return null;
 }
 
 export interface DeltaResult {
@@ -82,6 +96,9 @@ interface Row {
   field: number | null;
   subfield: number | null;
   flags: number;
+  doi: string | null;
+  arxiv_id: string | null;
+  openalex_id: number | null;
 }
 
 export async function searchDelta(
@@ -106,7 +123,7 @@ export async function searchDelta(
   const res = await db
     .prepare(
       `SELECT p.id, p.title, p.abstract, p.authors_json, p.venue_name, p.year, p.field,
-              p.subfield, p.flags
+              p.subfield, p.flags, p.doi, p.arxiv_id, p.openalex_id
        FROM delta_fts JOIN delta_papers p ON p.id = delta_fts.rowid
        WHERE delta_fts MATCH ?1
          AND (?2 IS NULL OR p.year >= ?2) AND (?3 IS NULL OR p.year <= ?3)
@@ -153,6 +170,7 @@ export async function searchDelta(
       snippet: snippet(r.abstract ?? ""),
       is_oa: (r.flags & 1) !== 0,
       retracted: (r.flags & 2) !== 0,
+      url: sourceUrl(r),
     });
   }
   return { ids, cards, rowsRead };

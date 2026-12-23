@@ -55,7 +55,7 @@ Response `200`:
   "rerank_token": "v1.eyJxIjoi…"
 }
 ```
-Result cards are **not** in the response for base-index papers (ADR-025): the browser reads them from `/idx/vN/card/c{doc>>9}.bin`, which is free and HTTP-cached, and highlights query terms itself. Delta papers (`is_new: true`) are not in the static index yet, so their `card` is included inline from D1: `{ "title", "authors", "n_authors", "venue", "year", "cites", "snippet", "is_oa", "retracted" }`. `rerank_token` is present only when query performance prediction says reranking will help and the budget allows it.
+Result cards are **not** in the response for base-index papers (ADR-025): the browser reads them from `/idx/vN/card/c{doc>>9}.bin`, which is free and HTTP-cached, and highlights query terms itself. Delta papers (`is_new: true`) are not in the static index yet, so their `card` is included inline from D1: `{ "title", "authors", "n_authors", "venue", "year", "cites", "snippet", "is_oa", "retracted", "url" }`, where `url` is the source page (DOI, then arXiv, then OpenAlex) or null. `rerank_token` is present only when query performance prediction says reranking will help and the budget allows it.
 
 **`degraded` values** (the search still answers; each names what is missing):
 | Value | Meaning |

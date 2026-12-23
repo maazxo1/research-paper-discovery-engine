@@ -73,13 +73,66 @@ test("lookup by keyboard, and not-found for unknown ids", async ({ page }) => {
   await settled(page);
   await expectNoHorizontalOverflow(page);
   await page.screenshot({ path: `test-results/home-${test.info().project.name}.png` });
-  const box = page.getByLabel(/Look up by DOI, arXiv or OpenAlex id/);
-  await box.fill("garbage");
-  await box.press("Enter");
-  await expect(page.getByRole("alert")).toContainText("doesn't look like");
+  const box = page.getByLabel(/Search papers, or paste a DOI/);
+  await expect(box).toBeFocused();
   await box.fill("W1");
   await box.press("Enter");
   await expect(page.getByText("We couldn't find that paper.")).toBeVisible();
+});
+
+test("search by keyboard: results come from the Worker, cards from static files", async ({
+  page,
+}) => {
+  const { paper42 } = fixture();
+  const searches: string[] = [];
+  page.on("request", (r) => {
+    const u = new URL(r.url());
+    if (u.pathname.startsWith("/v1/")) searches.push(u.pathname);
+  });
+  await page.goto("/");
+  const box = page.getByLabel(/Search papers, or paste a DOI/);
+  await box.fill(paper42.title);
+  await box.press("Enter");
+  await expect(page).toHaveURL(/\/search\?q=/);
+  const hit = page.getByRole("link", {
+    name: new RegExp(`^\\d+\\.\\s*${escapeRegExp(paper42.title)}`),
+  });
+  await expect(hit).toBeVisible();
+  // The paper's own title words are highlighted.
+  expect(await hit.locator("mark").count()).toBeGreaterThan(0);
+  await settled(page);
+  await expectNoHorizontalOverflow(page);
+  await page.screenshot({
+    path: `test-results/search-${test.info().project.name}.png`,
+    fullPage: true,
+  });
+  expect(searches).toEqual(["/v1/search"]);
+
+  await hit.click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(paper42.title);
+  await page.goBack();
+  await expect(hit).toBeVisible();
+});
+
+test("search filters and paging live in the URL", async ({ page }) => {
+  await page.goto("/search?q=learning");
+  await expect(page.getByRole("navigation", { name: "Result pages" })).toBeVisible();
+  await page
+    .getByRole("navigation", { name: "Result pages" })
+    .getByRole("link", { name: "2" })
+    .click();
+  await expect(page).toHaveURL(/page=2/);
+  // Phones fold the filters behind a "Refine" button; desktops show them.
+  const refine = page.getByRole("button", { name: /Refine/ });
+  if (await refine.isVisible()) {
+    await refine.click();
+    await expect(refine).toHaveAttribute("aria-expanded", "true");
+  }
+  await page.getByLabel("Sort").selectOption("recent");
+  await expect(page).toHaveURL(/sort=recent/);
+  await expect(page).not.toHaveURL(/page=2/);
+  await page.getByLabel("Show ranking details").check();
+  await expect(page.getByText(/index reads/)).toBeVisible();
 });
 
 test("no serious accessibility violations (WCAG 2.2 AA)", async ({ page }) => {
@@ -92,4 +145,13 @@ test("no serious accessibility violations (WCAG 2.2 AA)", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(paper42.title);
   await settled(page);
   expect(await seriousViolations(page)).toEqual([]);
+  await page.goto("/search?q=learning&explain=true");
+  await expect(page.getByRole("navigation", { name: "Result pages" })).toBeVisible();
+  await settled(page);
+  expect(await seriousViolations(page)).toEqual([]);
 });
+
+/** Escapes a title for use inside a RegExp. */
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}

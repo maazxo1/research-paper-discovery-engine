@@ -1,12 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useRouterState } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useIndexClient } from "../context.js";
 import { indexQuery } from "../lib/index-client.js";
+import { SearchBox } from "./SearchBox.js";
 
 export function Shell({ children }: { children: ReactNode }) {
   const client = useIndexClient();
   const index = useQuery(indexQuery(client));
+  const location = useRouterState({ select: (s) => s.location });
+  const onHome = location.pathname === "/";
+  const q =
+    location.pathname === "/search" ? String((location.search as { q?: unknown }).q ?? "") : "";
   return (
     <>
       <a
@@ -15,7 +20,7 @@ export function Shell({ children }: { children: ReactNode }) {
       >
         Skip to content
       </a>
-      <header className="mx-auto flex max-w-6xl items-baseline justify-between gap-6 border-b border-ink px-6 pb-3 pt-8">
+      <header className="mx-auto flex max-w-6xl flex-wrap items-baseline justify-between gap-x-6 gap-y-3 border-b border-ink px-6 pb-3 pt-8">
         <Link to="/" className="group flex items-baseline gap-3">
           <span className="display text-3xl font-semibold tracking-tight">
             RPDE<span className="text-accent">.</span>
@@ -24,7 +29,12 @@ export function Shell({ children }: { children: ReactNode }) {
             Research Paper Discovery Engine
           </span>
         </Link>
-        <span className="font-mono text-xs text-ink-faint">
+        {!onHome && (
+          <div className="order-3 w-full md:order-2 md:w-auto md:flex-1 md:max-w-md">
+            <SearchBox variant="compact" initial={q} />
+          </div>
+        )}
+        <span className="order-2 font-mono text-xs text-ink-faint md:order-3">
           {index.data
             ? `index v${index.data.v} · ${index.data.manifest.corpus.n_docs.toLocaleString("en")} papers`
             : index.isError

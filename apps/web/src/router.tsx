@@ -6,8 +6,10 @@ import {
   type RouterHistory,
 } from "@tanstack/react-router";
 import { Shell } from "./components/Shell.js";
+import { validateSearchState } from "./lib/search-api.js";
 import { Home } from "./routes/Home.js";
 import { PaperRoute } from "./routes/Paper.js";
+import { SearchRoute } from "./routes/Search.js";
 
 const root = createRootRoute({
   component: () => (
@@ -27,7 +29,14 @@ const home = createRoute({ getParentRoute: () => root, path: "/", component: Hom
 // Splat: DOI keys contain slashes (`/p/doi:10.1145/abc`).
 const paper = createRoute({ getParentRoute: () => root, path: "/p/$", component: PaperRoute });
 
-const routeTree = root.addChildren([home, paper]);
+const search = createRoute({
+  getParentRoute: () => root,
+  path: "/search",
+  validateSearch: (raw: Record<string, unknown>) => validateSearchState(raw),
+  component: SearchRoute,
+});
+
+const routeTree = root.addChildren([home, search, paper]);
 
 export function makeRouter(history?: RouterHistory) {
   return createRouter({

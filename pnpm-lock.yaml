@@ -35,6 +35,9 @@ importers:
       '@rpde/index-format':
         specifier: workspace:*
         version: link:../../packages/index-format
+      '@rpde/tokenizer':
+        specifier: workspace:*
+        version: link:../../packages/tokenizer
       '@tanstack/react-query':
         specifier: ^5.108.9
         version: 5.108.9(@types/react@19.3.4)(react@19.3.1)

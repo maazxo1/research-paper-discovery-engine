@@ -10,7 +10,8 @@ import {
   workersAiEmbedder,
 } from "../src/embed.js";
 import { createApp } from "../src/index.js";
-import { resetDeltaCount } from "../src/search/delta.js";
+import { resetDeltaCount, sourceUrl } from "../src/search/delta.js";
+import { DELTA_ID_BASE } from "../src/search/fuse.js";
 
 // ---- helpers --------------------------------------------------------------------------------
 
@@ -189,6 +190,45 @@ describe("GET /v1/search", () => {
     expect(hit?.explain?.lex_rank).toBeLessThanOrEqual(3);
     expect(body.stats?.reads).toBeLessThanOrEqual(22);
     expect(body.stats?.bytes).toBeLessThanOrEqual(1.6 * 1024 * 1024);
+  });
+
+  it("merges new papers from D1 with an inline card and a source link", async () => {
+    const id = DELTA_ID_BASE + 1;
+    const title = "Quorbatic lattices for sparse retrieval";
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO delta_papers (id, doi, title, abstract, authors, authors_json, year, flags,
+                                   source, source_updated_at)
+         VALUES (?1, '10.5555/quorb', ?2, 'We study quorbatic lattices.', 'Ada Lovelace',
+                 '["Ada Lovelace"]', 2026, 1, 'openalex', '2026-12-22')`,
+      ).bind(id, title),
+      env.DB.prepare(
+        "INSERT INTO delta_fts (rowid, title, abstract, authors) VALUES (?1, ?2, ?3, ?4)",
+      ).bind(id, title, "We study quorbatic lattices.", "Ada Lovelace"),
+      env.DB.prepare("UPDATE delta_stats SET v = 1 WHERE k = 'n_papers'"),
+    ]);
+    const { body } = await search(`q=quorbatic&mode=quick`, lexicalOnly);
+    const hit = body.results.find((r) => r.is_new);
+    expect(hit?.doc).toBe(id);
+    expect(hit?.card).toMatchObject({
+      title,
+      authors: ["Ada Lovelace"],
+      year: 2026,
+      is_oa: true,
+      retracted: false,
+      url: "https://doi.org/10.5555/quorb",
+    });
+  });
+
+  it("links new papers to DOI, then arXiv, then OpenAlex", () => {
+    expect(sourceUrl({ doi: "10.1/x", arxiv_id: "2501.1", openalex_id: 7 })).toBe(
+      "https://doi.org/10.1/x",
+    );
+    expect(sourceUrl({ doi: null, arxiv_id: "2501.1", openalex_id: 7 })).toBe(
+      "https://arxiv.org/abs/2501.1",
+    );
+    expect(sourceUrl({ doi: "", arxiv_id: null, openalex_id: 7 })).toBe("https://openalex.org/W7");
+    expect(sourceUrl({ doi: null, arxiv_id: null, openalex_id: null })).toBeNull();
   });
 
   it("degrades to lexical-only when the embedding budget is exhausted", async () => {
