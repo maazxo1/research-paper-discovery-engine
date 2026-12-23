@@ -57,7 +57,8 @@ export function writeCentroids(cs: Centroids): Uint8Array {
   w.bytes(f16Bytes(cs.scale));
   w.bytes(new Uint8Array(cs.c.buffer, cs.c.byteOffset, cs.c.byteLength));
   for (const d of cs.firstDoc) w.u32(d);
-  return writeFile(Kind.centroids, k, w.finish(), { deflate: true });
+  // Stored raw: int8 centroids barely compress, and inflating them costs CPU (doc 04 §3).
+  return writeFile(Kind.centroids, k, w.finish());
 }
 
 export function readCentroids(file: Uint8Array, opts: ReadOptions = {}): Centroids {

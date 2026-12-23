@@ -1,4 +1,4 @@
-export { Accumulator } from "./accumulator.js";
+export { Accumulator, AccumulatorPool, type RankedDocs } from "./accumulator.js";
 export {
   CodeScorer,
   centroidScores,

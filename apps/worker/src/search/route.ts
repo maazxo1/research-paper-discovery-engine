@@ -20,6 +20,7 @@ import { FEATURE_CHUNK_DOCS } from "@rpde/index-format";
 import { plan as makePlan } from "@rpde/query-parser";
 import type { RankedList } from "@rpde/ranking";
 import {
+  AccumulatorPool,
   DELTA_ID_BASE,
   type DenseResult,
   facets,
@@ -42,6 +43,8 @@ import { parseSearchParams } from "./params.js";
 /** Wave A reads shared by lexical packs and dense clusters (doc 04 §2.1). */
 export const WAVE_A_READS = 20;
 const MAX_PINS = 3;
+/** Lexical score tables, reused by the isolate's searches (one per in-flight search). */
+const accumulators = new AccumulatorPool();
 
 export interface SearchDeps {
   embedder(env: Env): Embedder;
@@ -113,12 +116,20 @@ export function searchRoute(deps: SearchDeps) {
     const lexP: Promise<LexicalResult | null> =
       lexTerms.length === 0
         ? Promise.resolve(null)
-        : timer
-            .mark(
-              "lex",
-              searchLexical(source, handle, lexTerms, { excludeTerms: plan.excludeTerms, accept }),
-            )
-            .catch(onEngineError("lexical"));
+        : (() => {
+            const accumulator = accumulators.acquire();
+            return timer
+              .mark(
+                "lex",
+                searchLexical(source, handle, lexTerms, {
+                  excludeTerms: plan.excludeTerms,
+                  accept,
+                  accumulator,
+                }),
+              )
+              .finally(() => accumulators.release(accumulator))
+              .catch(onEngineError("lexical"));
+          })();
 
     const denseP: Promise<DenseResult | null> =
       plan.denseText.length === 0

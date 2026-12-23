@@ -54,8 +54,9 @@ export function writeFeatureChunk(records: readonly Features[]): Uint8Array {
     out[o + 10] = u8(f.venuePrior, "venuePrior");
     out[o + 11] = 0;
   });
-  // Deflated: a hot-set file is read once per isolate, and fewer bytes means less CPU (§2.3).
-  return writeFile(Kind.feature, records.length, out, { deflate: true });
+  // Stored raw: inflating 384 KiB in JavaScript costs more Worker CPU than receiving the extra
+  // bytes (Phase 2 exit profile, doc 04 §3).
+  return writeFile(Kind.feature, records.length, out);
 }
 
 /**

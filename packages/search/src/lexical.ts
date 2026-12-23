@@ -28,7 +28,6 @@ import {
   type TermEntry,
 } from "@rpde/index-format";
 import type { LexTerm } from "@rpde/query-parser";
-import { TopK } from "@rpde/ranking";
 import { Accumulator } from "./accumulator.js";
 
 export interface LexicalOptions {
@@ -158,7 +157,9 @@ export async function searchLexical(
     addAll(new TailFileReader(bytes).list(e.tailOff, e.tailLen));
   });
   const tailQuota = maxTails - readableExcl.length;
-  const accept = (doc: number): boolean => !excluded.has(doc) && (opts.accept?.(doc) ?? true);
+  const userAccept = opts.accept;
+  const accept: ((doc: number) => boolean) | undefined =
+    excluded.size === 0 ? userAccept : (doc) => !excluded.has(doc) && (userAccept?.(doc) ?? true);
 
   // ---- merge -------------------------------------------------------------------------
   let postings = 0;
@@ -166,21 +167,17 @@ export async function searchLexical(
   let earlyStop = false;
   let budgetExhausted = false;
   let sinceCheck = 0;
-  const top = new TopK(k + 1);
 
   /** Highest impact still unread for a term: its next head segment, else its unread tail. */
   const potential = (s: TermState): number =>
     s.next > 0 ? s.next : s.entry.tailFile !== NO_TAIL && !s.tailRead ? s.entry.tailMaxImpact : 0;
 
-  /** kth and (k+1)th best accepted scores. */
+  /** kth and (k+1)th best accepted scores; both -Infinity until k+1 documents are accepted. */
   const thresholds = (): { kth: number; next: number } => {
-    top.reset();
-    acc.forEach((doc, score) => {
-      if (accept(doc)) top.push(doc, score);
-    });
-    if (top.size <= k) return { kth: Number.NEGATIVE_INFINITY, next: Number.NEGATIVE_INFINITY };
-    const sorted = top.sorted().scores;
-    return { kth: sorted[k - 1] as number, next: sorted[k] as number };
+    const r = acc.rankScores(k, accept);
+    return r.next === Number.NEGATIVE_INFINITY
+      ? { kth: Number.NEGATIVE_INFINITY, next: Number.NEGATIVE_INFINITY }
+      : { kth: r.at, next: r.next };
   };
 
   const consume = (s: TermState, c: PostingCursor): void => {
@@ -211,6 +208,9 @@ export async function searchLexical(
     if (sinceCheck >= (opts.checkEvery ?? 20_000)) {
       sinceCheck = 0;
       const remaining = states.reduce((sum, s) => sum + potential(s), 0);
+      // Stopping needs next + remaining <= kth <= maxScore with next >= 1: skip the full
+      // pass while that is impossible (it usually is for long queries).
+      if (remaining >= acc.maxScore) continue;
       const t = thresholds();
       // The top k is full and no document outside it can reach the kth score: the set is final.
       if (t.kth > Number.NEGATIVE_INFINITY && t.next + remaining <= t.kth) {
@@ -252,24 +252,12 @@ export async function searchLexical(
   }
 
   // ---- top k with title hits ------------------------------------------------------------
-  const final = new TopK(k);
-  const hits = new Map<number, number>();
-  acc.forEach((doc, score, titleHits) => {
-    if (!accept(doc)) return;
-    final.push(doc, score);
-    if (titleHits > 0) hits.set(doc, titleHits);
-  });
-  const { ids, scores } = final.sorted();
-  // Deterministic ties: equal scores ordered by doc id.
-  const order = Array.from(ids, (_, i) => i).sort(
-    (a, b) =>
-      (scores[b] as number) - (scores[a] as number) || (ids[a] as number) - (ids[b] as number),
-  );
-  const outIds = Uint32Array.from(order, (i) => ids[i] as number);
+  // Deterministic: equal scores ordered by doc id, also at the cut-off.
+  const final = acc.topK(k, accept);
   return {
-    ids: outIds,
-    scores: Float64Array.from(order, (i) => scores[i] as number),
-    titleHits: Uint8Array.from(outIds, (d) => hits.get(d) ?? 0),
+    ids: final.ids,
+    scores: final.scores,
+    titleHits: final.titleHits,
     df,
     stats: {
       postings,

@@ -7,7 +7,7 @@
  *
  * Gates (doc 10, Phase 2 exit): CPU p99 ≤ 9 ms; ≤ 22 index reads per search. Bytes are
  * reported against the soft 1.6 MB budget. Writes docs/results/cloudflare-exit-check.{md,json}.
- * Each search costs one bge-m3 query embedding (~0.03 neurons) unless it is cached.
+ * Each search costs one query embedding (~0.03–0.05 neurons, ADR-030) unless it is cached.
  */
 import { type ChildProcess, spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -31,6 +31,8 @@ interface Sample {
   readonly degraded: readonly string[];
   readonly serverTotalMs: number | null;
   readonly requestId: string | null;
+  /** Why a non-200 search failed: the problem type, or Cloudflare's error code (e.g. 1102). */
+  readonly failure: string | null;
 }
 
 interface TailEvent {
@@ -74,10 +76,18 @@ async function search(base: string, q: string): Promise<Omit<Sample, "pass" | "k
   const url = `${base}/v1/search?${new URLSearchParams({ q, mode: "quick", explain: "true" })}`;
   const t0 = performance.now();
   const res = await fetch(url, { headers: { accept: "application/json" } });
-  const body = (await res.json().catch(() => ({}))) as {
+  const text = await res.text();
+  let body: {
     degraded?: string[];
     stats?: { reads?: number; bytes?: number };
-  };
+    type?: string;
+    title?: string;
+  } = {};
+  try {
+    body = JSON.parse(text) as typeof body;
+  } catch {
+    // Cloudflare's own error pages are HTML, e.g. "Error 1102" (Worker exceeded CPU).
+  }
   const clientMs = performance.now() - t0;
   const total = /total;dur=([\d.]+)/.exec(res.headers.get("server-timing") ?? "");
   return {
@@ -88,7 +98,25 @@ async function search(base: string, q: string): Promise<Omit<Sample, "pass" | "k
     degraded: body.degraded ?? [],
     serverTotalMs: total ? Number(total[1]) : null,
     requestId: res.headers.get("x-request-id"),
+    failure: res.ok ? null : failureOf(res.status, body, text),
   };
+}
+
+/** A short label for a failed search. */
+export function failureOf(status: number, body: { type?: string; title?: string }, text: string) {
+  if (body.type !== undefined) return `${status} ${body.type.split("/").pop() ?? body.type}`;
+  const cf = /Error (1\d{3})/.exec(text);
+  return cf ? `${status} cloudflare-${cf[1]}` : `${status}`;
+}
+
+/** Stops wrangler tail and its children (on Windows `kill` stops only the shell). */
+function stopTail(proc: ChildProcess): void {
+  if (proc.pid === undefined || proc.exitCode !== null) return;
+  if (process.platform === "win32") {
+    spawn("taskkill", ["/pid", String(proc.pid), "/T", "/F"], { stdio: "ignore" });
+  } else {
+    proc.kill();
+  }
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -100,6 +128,7 @@ async function main(): Promise<void> {
       n: { type: "string", default: "200" },
       passes: { type: "string", default: "2" },
       in: { type: "string", default: join(REPO, "out/sample") },
+      "gap-ms": { type: "string", default: "0" },
     },
   });
   if (!values.base) throw new Error("--base is required");
@@ -119,16 +148,29 @@ async function main(): Promise<void> {
   await sleep(8000); // let the tail session connect before the first request
   const samples: Sample[] = [];
   for (let pass = 1; pass <= Number(values.passes); pass++) {
-    for (const w of work) samples.push({ pass, kind: w.kind, ...(await search(base, w.q)) });
+    for (const w of work) {
+      samples.push({ pass, kind: w.kind, ...(await search(base, w.q)) });
+      if (Number(values["gap-ms"]) > 0) await sleep(Number(values["gap-ms"]));
+    }
     console.log(`pass ${pass}: ${work.length} searches`);
   }
   await sleep(10_000); // tail events arrive a few seconds after the response
-  tail.proc.kill();
+  stopTail(tail.proc);
 
   const cpu = tail.events
     .filter((e) => e.event?.request?.url?.includes("/v1/search") && typeof e.cpuTime === "number")
     .map((e) => e.cpuTime as number);
   const ok = samples.filter((s) => s.status === 200);
+  const failures = new Map<string, number>();
+  for (const s of samples) {
+    if (s.failure !== null) failures.set(s.failure, (failures.get(s.failure) ?? 0) + 1);
+  }
+  const outcomes = new Map<string, number>();
+  for (const e of tail.events) {
+    if (!e.event?.request?.url?.includes("/v1/search")) continue;
+    const o = e.outcome ?? "unknown";
+    outcomes.set(o, (outcomes.get(o) ?? 0) + 1);
+  }
   const reads = ok.map((s) => s.reads).filter((x): x is number => x !== null);
   const bytes = ok.map((s) => s.bytes).filter((x): x is number => x !== null);
   const degraded = new Map<string, number>();
@@ -159,6 +201,8 @@ async function main(): Promise<void> {
       Array.from({ length: Number(values.passes) }, (_, i) => [i + 1, byPass(i + 1)]),
     ),
     degraded: Object.fromEntries(degraded),
+    failures: Object.fromEntries(failures),
+    tail_outcomes: Object.fromEntries(outcomes),
     gates,
   };
   await writeReport(summary);
@@ -169,6 +213,13 @@ async function main(): Promise<void> {
 const fmt = (d: Dist, unit = "", scale = 1) =>
   `p50 ${(d.p50 / scale).toFixed(1)}${unit}, p90 ${(d.p90 / scale).toFixed(1)}${unit}, ` +
   `p99 ${(d.p99 / scale).toFixed(1)}${unit}, max ${(d.max / scale).toFixed(1)}${unit} (n = ${d.n})`;
+
+const list = (m: Record<string, number>): string =>
+  Object.keys(m).length === 0
+    ? "none"
+    : Object.entries(m)
+        .map(([k, v]) => `${k} ${v}`)
+        .join(", ");
 
 async function writeReport(s: {
   base: string;
@@ -182,6 +233,8 @@ async function writeReport(s: {
   server_total_ms: Dist;
   client_ms_by_pass: Record<string, Dist>;
   degraded: Record<string, number>;
+  failures: Record<string, number>;
+  tail_outcomes: Record<string, number>;
   gates: Record<string, { value: number; limit: number; pass: boolean }>;
 }): Promise<void> {
   const dir = join(REPO, "docs/results");
@@ -214,6 +267,8 @@ async function writeReport(s: {
             .map(([k, v]) => `${k} ${v}`)
             .join(", ")
     }`,
+    `- **Failures:** ${list(s.failures)}`,
+    `- **Cloudflare outcomes (tail):** ${list(s.tail_outcomes)}`,
     "",
   ].join("\n");
   await writeFile(join(dir, "cloudflare-exit-check.md"), md);
@@ -221,8 +276,10 @@ async function writeReport(s: {
 }
 
 if (process.argv[1]?.endsWith("probe.ts")) {
-  main().catch((e: unknown) => {
-    console.error(e);
-    process.exit(1);
-  });
+  main()
+    .then(() => process.exit(process.exitCode ?? 0))
+    .catch((e: unknown) => {
+      console.error(e);
+      process.exit(1);
+    });
 }
