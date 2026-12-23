@@ -5,13 +5,23 @@ description = "RPDE offline pipeline: corpus selection, normalisation, embedding
 requires-python = ">=3.12,<3.13"
 dependencies = [
   "duckdb>=1.4",
+  "faiss-cpu>=1.16.1",
+  "httpx>=0.29.0",
+  "numpy>=2.5.5",
+  "pyarrow>=27.0.0",
+  "scipy>=1.18.1",
 ]
 
 [project.scripts]
 rpde = "rpde_pipeline.cli:main"
 
 [dependency-groups]
-dev = ["ruff>=0.14", "mypy>=1.18", "pytest>=8.4"]
+dev = [
+    "ruff>=0.14",
+    "mypy>=1.18",
+    "pytest>=8.4",
+    "hypothesis>=6.177.3",
+]
 # One-time GPU jobs on the developer PC (ADR-023): uv sync --group gpu
 gpu = ["torch>=2.8", "sentence-transformers>=5.1"]
 
@@ -39,10 +49,13 @@ target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "N", "S"]
-ignore = ["S608"]  # SQL is built from constants and validated identifiers, never user input
+ignore = [
+  "S608",  # SQL is built from constants and validated identifiers, never user input
+  "RUF001", "RUF002", "RUF003",  # math notation (α, ρ, ×) in scientific docstrings is intended
+]
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["S101"]
+"tests/*" = ["S101", "S105", "S106"]
 "spikes/*" = ["E501"]  # throwaway Phase-0 measurement scripts
 
 [tool.mypy]
@@ -51,3 +64,7 @@ python_version = "3.12"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[[tool.mypy.overrides]]
+module = ["pyarrow", "pyarrow.*", "faiss", "faiss.*", "scipy", "scipy.*", "sentence_transformers", "sentence_transformers.*"]
+ignore_missing_imports = true

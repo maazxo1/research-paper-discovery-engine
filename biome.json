@@ -8,7 +8,8 @@
       "!**/worker-configuration.d.ts",
       "!docs",
       "!**/*.md",
-      "!**/test/fixtures"
+      "!**/test/fixtures",
+      "!**/tests/fixtures"
     ]
   },
   "formatter": {
