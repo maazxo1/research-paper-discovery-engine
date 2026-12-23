@@ -271,7 +271,8 @@ u8    codes[n × 128]             1024-bit sign codes of the full vector (bit i 
   4. Return the top 100.
 - **Delta segment:** the D1 delta pack stores the same 1024-bit codes and is scored the same way.
 - **Quality contract:** the pipeline measures **10@100**, the share of the exact top 10 found in the ANN top 100, using 1,000 held-out paper vectors as queries (each paper excluded from its own lists). The build **MUST** fail below **0.80**. It also reports 100@100 (the exact top-100 overlap) without a gate. Both values go into the manifest. End-task quality is measured on LitSearch in [08](08-evaluation-plan.md) (ablation B vs B1).
-- **Scale levers for 1M papers (Phase 3):** probing ~2,050 centroids costs ~2M int8 multiply-adds per query. If that breaks the CPU budget, a two-level probe (~45 coarse groups, then the members of the best groups) cuts it ~10×. If recall drops at 1M, spilling (assigning boundary documents to a second cluster, as in SOAR) raises probe recall at the cost of larger files.
+- **Measured CPU** (`pnpm --filter @rpde/bench bench:dense`, Node on the dev PC): probe choice 0.16 ms at K = 213 and **1.49 ms at K = 2,050**; lookup-table build plus scoring 3,904 / 5,856 codes with top 100: 0.45 / 0.73 ms (p50).
+- **Scale levers for 1M papers (Phase 3):** probing ~2,050 centroids costs ~2M int8 multiply-adds (~1.5 ms) per query. If that breaks the CPU budget, a two-level probe (~45 coarse groups, then the members of the best groups) cuts it ~10×. If recall drops at 1M, spilling (assigning boundary documents to a second cluster, as in SOAR) raises probe recall at the cost of larger files.
 
 ### 8.1 Why this layout (measured on the 98,821-paper sample, 2026-12-23)
 The first layout (PCA-128 projection, ~244 docs per cluster, probing in the projected space, Hamming top-400, int8 rescoring in 128-d) measured **Recall@100 = 0.55** against exact cosine, far below its 0.93 gate. A stage-by-stage diagnosis found:

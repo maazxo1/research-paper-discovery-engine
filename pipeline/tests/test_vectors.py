@@ -75,3 +75,11 @@ def test_asymmetric_rescoring_ranks_like_the_signed_dot_product() -> None:
     signs = np.where(np.unpackbits(ivf.codes, axis=1, bitorder="little")[:, :64] > 0, 1.0, -1.0)
     want = np.argsort(-(signs @ q), kind="stable")[:50]
     assert got.tolist() == want.tolist()
+
+
+def test_ivf_parity_fixture_is_current() -> None:
+    # The TypeScript dense engine replays this fixture; regenerate it when the search changes:
+    #   uv run python tests/ivf_parity.py
+    import ivf_parity
+
+    assert ivf_parity.PATH.read_text(encoding="utf-8") == ivf_parity.dumps(ivf_parity.make())

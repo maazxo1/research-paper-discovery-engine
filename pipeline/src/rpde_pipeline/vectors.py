@@ -107,11 +107,16 @@ class Ivf:
     codes: npt.NDArray[np.uint8]  # N x D/8 (doc-id order)
 
 
-def build_ivf(x: F32, years: npt.NDArray[np.int64], seed: int = 1234) -> Ivf:
+def build_ivf(
+    x: F32,
+    years: npt.NDArray[np.int64],
+    seed: int = 1234,
+    docs_per_cluster: int = DOCS_PER_CLUSTER,
+) -> Ivf:
     """Cluster in the full space, order docs cluster-major (year descending inside a cluster),
     encode."""
     x = l2n(x)
-    k = max(1, round(len(x) / DOCS_PER_CLUSTER))
+    k = max(1, round(len(x) / docs_per_cluster))
     assign = balanced_kmeans(x, k, seed)
     n_k = int(assign.max()) + 1
     cents = l2n(np.stack([x[assign == c].mean(axis=0) for c in range(n_k)]).astype(np.float32))
@@ -138,20 +143,32 @@ def build_ivf(x: F32, years: npt.NDArray[np.int64], seed: int = 1234) -> Ivf:
     )
 
 
+def probe_order(ivf: Ivf, q: F32) -> tuple[I64, npt.NDArray[np.float64]]:
+    """Clusters by descending centroid score (int8 centroid · float query x scale), and the
+    scores. Ties keep the lower cluster id (stable sort), as the Worker does."""
+    cent = (ivf.centroids_q.astype(np.float64) @ q.astype(np.float64)) * ivf.centroids_scale
+    return np.argsort(-cent, kind="stable").astype(np.int64), cent
+
+
+def code_scores(codes: npt.NDArray[np.uint8], q: F32) -> npt.NDArray[np.float64]:
+    """Asymmetric score of each code: the sum of q[i] over its set bits (float64)."""
+    bits = np.unpackbits(codes, axis=1, bitorder="little").astype(np.float64)
+    return bits @ q.astype(np.float64)
+
+
 def ivf_search(ivf: Ivf, q: F32, nprobe: int = NPROBE, top: int = TOP) -> I64:
     """The Worker's query path (doc 04 §8), returning doc ids: float query · int8 centroids →
     top `nprobe` clusters → asymmetric score Σ q_i over the set code bits of every candidate
     (rank-equivalent to q · sign(x)) → top `top`."""
-    cent = (ivf.centroids_q.astype(np.float32) @ q) * ivf.centroids_scale
-    probes = np.argsort(-cent, kind="stable")[:nprobe]
+    probes = probe_order(ivf, q)[0][:nprobe]
     cand = np.concatenate(
         [np.arange(ivf.first_doc[c], ivf.first_doc[c + 1]) for c in probes]
     ).astype(np.int64)
     if len(cand) == 0:
         return cand
-    bits = np.unpackbits(ivf.codes[cand], axis=1, bitorder="little").astype(np.float32)
-    score = bits @ q.astype(np.float32)
-    return cand[np.argsort(-score, kind="stable")[:top]]
+    score = code_scores(ivf.codes[cand], q)
+    # Ties: lower doc id first (the Worker's order).
+    return cand[np.lexsort((cand, -score))[:top]]
 
 
 @dataclass(frozen=True)

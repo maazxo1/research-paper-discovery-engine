@@ -285,9 +285,15 @@ importers:
       '@rpde/codecs':
         specifier: workspace:*
         version: link:../../packages/codecs
+      '@rpde/index-format':
+        specifier: workspace:*
+        version: link:../../packages/index-format
       '@rpde/ranking':
         specifier: workspace:*
         version: link:../../packages/ranking
+      '@rpde/search':
+        specifier: workspace:*
+        version: link:../../packages/search
       '@rpde/tokenizer':
         specifier: workspace:*
         version: link:../../packages/tokenizer

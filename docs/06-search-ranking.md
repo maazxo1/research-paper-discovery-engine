@@ -151,7 +151,7 @@ Rerank only when it is likely to help **and** budget remains:
 | Wave A reads: ≤ 12 packs + 8–12 clusters (~1.1–1.3 MB) | ~3.5 ms | ≤ 20 asset reads |
 | Wave B reads: ≤ 2 tails (≤ 256 KB), only if needed | ~0.5 ms | ≤ 2 asset reads |
 | Lexical scoring (≤ 200k postings) | 0.8–2.2 ms | — |
-| Dense (centroid probe + asymmetric code scan, ~4–6k candidates) | ~1.0 ms (to be measured in step 2.3) | 1 AI call |
+| Dense (centroid probe + asymmetric code scan, ~4–6k candidates) | 0.6–0.9 ms at 100k papers; ~2.2 ms at 1M until the two-level probe ([04](04-storage-and-index-format.md) §8) | 1 AI call |
 | Delta | 0.3 ms | 1 D1 batch |
 | RRF + features + LTR | ~0.8 ms | — |
 | Diversify + JSON | 0.3 ms | — |
