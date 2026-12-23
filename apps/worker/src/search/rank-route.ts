@@ -11,8 +11,10 @@
 import type { RetrievedLists } from "@rpde/ranking";
 import { BROWSER_BUDGET, BROWSER_FILTERED_BUDGET } from "@rpde/search";
 import * as z from "zod/mini";
+import { rerankShareLeft } from "../budget.js";
 import { ProblemError } from "../http/problem.js";
 import { type Ctx, log, openIndexOr503, prepareSearch, Timer } from "./common.js";
+import { rerankConfig } from "./rerank-token.js";
 import { MAX_PINS } from "./route.js";
 import { rankAndShape } from "./shape.js";
 
@@ -174,6 +176,7 @@ export function rankRoute() {
       },
       log: warn,
       time: (name, p) => timer.mark(name, p),
+      rerank: rerankConfig(c.env, rerankShareLeft),
     });
 
     c.header("x-index-version", String(idx.handle.v));

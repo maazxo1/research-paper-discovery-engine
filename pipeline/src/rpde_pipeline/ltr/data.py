@@ -120,6 +120,8 @@ def embed(parsed: Path, out: Path) -> int:
 
 
 def build(out: Path, site: Path, splits: tuple[str, ...] = SPLITS) -> Path:
+    # The runner resolves paths from its own package directory: pass absolute ones.
+    out, site = out.resolve(), site.resolve()
     ltr = out / "ltr"
     doc_of = doc_ids_by_openalex(out / "docs.parquet")
     for split in splits:

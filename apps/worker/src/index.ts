@@ -5,6 +5,7 @@ import { tryGetIndex } from "./index-state.js";
 import { getPaper } from "./routes/papers.js";
 import { embedRoute } from "./search/embed-route.js";
 import { rankRoute } from "./search/rank-route.js";
+import { rerankRoute } from "./search/rerank-route.js";
 import { type SearchDeps, searchRoute } from "./search/route.js";
 
 export { BudgetDO } from "./budget.js";
@@ -61,6 +62,7 @@ export function createApp(deps: SearchDeps = PROD_DEPS): Hono<AppEnv> {
   // The web app's search: retrieval runs in the browser (ADR-031).
   app.get("/v1/search/embed", embedRoute(deps));
   app.post("/v1/search/rank", rankRoute());
+  app.post("/v1/search/rerank", rerankRoute());
 
   app.notFound((c) =>
     problemResponse("not-found", { instance: c.req.path, requestId: c.get("requestId") }),

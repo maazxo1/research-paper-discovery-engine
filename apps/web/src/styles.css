@@ -126,6 +126,11 @@
     animation-delay: calc(var(--i, 0) * 70ms);
   }
 
+  /* A refined (reordered) list: moved rows are re-inserted and must not rise again. */
+  [data-reordered] > .rise {
+    animation: none;
+  }
+
   .shimmer {
     background: linear-gradient(
       90deg,

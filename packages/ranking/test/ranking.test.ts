@@ -2,6 +2,7 @@ import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import featuresJson from "../features.json" with { type: "json" };
 import {
+  blendOrder,
   contributions,
   extractFeatures,
   F,
@@ -19,6 +20,7 @@ import {
   type StaticFeatureSource,
   TopK,
   WorkGovernor,
+  zScores,
 } from "../src/index.js";
 
 describe("TopK", () => {
@@ -303,5 +305,52 @@ describe("WorkGovernor", () => {
     expect(g.charge(6)).toBe(false);
     expect(g.exhausted).toBe(true);
     expect(g.spent).toBe(12);
+  });
+});
+
+describe("rerank blend", () => {
+  it("z-scores have mean 0 and sd 1, or are all zero without spread", () => {
+    const z = zScores([1, 2, 3, 4]);
+    expect(z.reduce((a, b) => a + b, 0)).toBeCloseTo(0);
+    expect(Math.sqrt(z.reduce((a, b) => a + b * b, 0) / 4)).toBeCloseTo(1);
+    expect([...zScores([7, 7])]).toEqual([0, 0]);
+  });
+
+  it("alpha moves the order from LTR (0) to the cross-encoder (1)", () => {
+    const ce = [0.1, 0.9, 0.5];
+    const ltr = [3, 1, 2];
+    expect(blendOrder(ce, ltr, 0).order).toEqual([0, 2, 1]);
+    expect(blendOrder(ce, ltr, 1).order).toEqual([1, 2, 0]);
+    // Equal blends keep the LTR (input) order.
+    expect(blendOrder([1, 1], [1, 1], 0.5).order).toEqual([0, 1]);
+    // A spread at rounding level is no signal: it must not reorder anything.
+    expect(blendOrder([4e-162, 0, 0], [3, 2, 1], 1).order).toEqual([0, 1, 2]);
+    expect(Array.from(zScores([4e-162, 0, 0]))).toEqual([0, 0, 0]);
+  });
+
+  it("is invariant to shifting and scaling either score list", () => {
+    fc.assert(
+      fc.property(
+        // Scores on a 0.001 grid: real spreads, not sub-ulp ones (see MIN_SPREAD).
+        fc.array(
+          fc.integer({ min: -5000, max: 5000 }).map((k) => k / 1000),
+          { minLength: 2, maxLength: 25 },
+        ),
+        fc.double({ min: 0.1, max: 10, noNaN: true }),
+        fc.double({ min: -10, max: 10, noNaN: true }),
+        (ce, a, b) => {
+          const ltr = ce.map((_, i) => ce.length - i);
+          const moved = ce.map((x) => a * x + b);
+          const s1 = blendOrder(ce, ltr, 0.5).scores;
+          const s2 = blendOrder(moved, ltr, 0.5).scores;
+          return s1.every((v, i) => Math.abs(v - (s2[i] as number)) < 1e-9);
+        },
+      ),
+    );
+  });
+
+  it("rejects mismatched lengths and alpha outside [0, 1]", () => {
+    expect(() => blendOrder([1], [1, 2])).toThrow(/one cross-encoder score/);
+    expect(() => blendOrder([1], [1], 1.5)).toThrow(RangeError);
   });
 });

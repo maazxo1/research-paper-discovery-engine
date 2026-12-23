@@ -1,8 +1,12 @@
 /**
  * BudgetDO (doc 03 §3, doc 06 §10): one global SQLite-backed Durable Object holding the daily
- * Workers AI neuron budget per bucket. A DO runs one request at a time, so reserve() is atomic
- * without locks. Callers reserve an estimate before calling Workers AI and reconcile with the
- * exact `neurons` the response reports.
+ * Workers AI neuron budget per bucket, the single-use rerank-token nonces and fixed-window
+ * rate counters. A DO runs one request at a time, so every method is atomic without locks.
+ * Callers reserve an estimate before calling Workers AI and reconcile with the exact
+ * `neurons` the response reports. Expired nonces and counters are purged by an alarm.
+ *
+ * Every method takes an optional `nowMs`, defaulting to the clock, so a whole day can be
+ * replayed in a test (test/budget-sim.test.ts). Only this Worker can reach the DO.
  */
 import { DurableObject } from "cloudflare:workers";
 
@@ -16,15 +20,28 @@ export const BUCKETS = {
 } as const;
 export type Bucket = keyof typeof BUCKETS;
 
+/** From this UTC hour, `rerank` may borrow what is left of `reserve` (doc 06 §10). */
+export const BORROW_AFTER_UTC_HOUR = 18;
+
 export interface Reservation {
   readonly ok: boolean;
   /** UTC day the reservation was charged to (pass it back to reconcile). */
   readonly day: string;
+  /** The bucket actually charged: `reserve` when `rerank` borrowed (pass it to reconcile). */
+  readonly bucket: Bucket;
   readonly used: number;
   readonly cap: number;
 }
 
+export interface RateResult {
+  readonly ok: boolean;
+  readonly count: number;
+  /** When the current window ends, Unix seconds. */
+  readonly resetS: number;
+}
+
 const KEEP_DAYS = 14;
+const DAY_MS = 86_400_000;
 
 /** Whether a reservation request is well formed (checked by the caller, before the RPC). */
 export function validReservation(bucket: string, amount: number): bucket is Bucket {
@@ -44,6 +61,13 @@ export class BudgetDO extends DurableObject<Env> {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS spend (
       day TEXT NOT NULL, bucket TEXT NOT NULL, used REAL NOT NULL,
       PRIMARY KEY (day, bucket)
+    )`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS nonces (
+      n TEXT PRIMARY KEY, exp INTEGER NOT NULL
+    )`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS rates (
+      subject TEXT NOT NULL, until INTEGER NOT NULL, n INTEGER NOT NULL,
+      PRIMARY KEY (subject, until)
     )`);
   }
 
@@ -65,19 +89,30 @@ export class BudgetDO extends DurableObject<Env> {
     );
   }
 
-  /** Charge `amount` neurons to today's bucket if it fits under the cap. */
-  reserve(bucket: Bucket, amount: number): Reservation {
+  /**
+   * Charge `amount` neurons to today's bucket if it fits under the cap. After 18:00 UTC a
+   * `rerank` reservation that does not fit may be charged to `reserve` instead.
+   */
+  reserve(bucket: Bucket, amount: number, nowMs: number = Date.now()): Reservation {
     if (!validReservation(bucket, amount)) throw new RangeError("budget: bad reservation");
-    const day = utcDay(Date.now());
-    const cap = BUCKETS[bucket];
+    const day = utcDay(nowMs);
     const used = this.used(day, bucket);
-    if (used + amount > cap) return { ok: false, day, used, cap };
-    this.add(day, bucket, amount);
     if (used === 0) {
       // First charge of the day for this bucket: drop days nobody will ask about again.
-      this.sql.exec("DELETE FROM spend WHERE day < ?", utcDay(Date.now() - KEEP_DAYS * 86_400_000));
+      this.sql.exec("DELETE FROM spend WHERE day < ?", utcDay(nowMs - KEEP_DAYS * DAY_MS));
     }
-    return { ok: true, day, used: used + amount, cap };
+    if (used + amount <= BUCKETS[bucket]) {
+      this.add(day, bucket, amount);
+      return { ok: true, day, bucket, used: used + amount, cap: BUCKETS[bucket] };
+    }
+    if (bucket === "rerank" && new Date(nowMs).getUTCHours() >= BORROW_AFTER_UTC_HOUR) {
+      const spare = this.used(day, "reserve");
+      if (spare + amount <= BUCKETS.reserve) {
+        this.add(day, "reserve", amount);
+        return { ok: true, day, bucket: "reserve", used: spare + amount, cap: BUCKETS.reserve };
+      }
+    }
+    return { ok: false, day, bucket, used, cap: BUCKETS[bucket] };
   }
 
   /** Replace an estimate with the exact cost (may push the bucket over its cap, never below 0). */
@@ -88,17 +123,145 @@ export class BudgetDO extends DurableObject<Env> {
     this.add(day, bucket, actual - reserved);
   }
 
-  /** Today's usage per bucket (for /v1/health and ops). */
-  snapshot(): Record<Bucket, { used: number; cap: number }> {
-    const day = utcDay(Date.now());
+  /** Today's usage per bucket (for /v1/health, ops and query performance prediction). */
+  snapshot(nowMs: number = Date.now()): Record<Bucket, { used: number; cap: number }> {
+    const day = utcDay(nowMs);
     const out = {} as Record<Bucket, { used: number; cap: number }>;
     for (const b of Object.keys(BUCKETS) as Bucket[]) {
       out[b] = { used: this.used(day, b), cap: BUCKETS[b] };
     }
     return out;
   }
+
+  /**
+   * Claim a single-use nonce until `expS` (Unix seconds). False if it was already claimed
+   * or has expired: a rerank token reranks once.
+   */
+  async claim(nonce: string, expS: number, nowMs: number = Date.now()): Promise<boolean> {
+    if (nonce.length === 0 || nonce.length > 64 || !Number.isInteger(expS)) {
+      throw new RangeError("budget: bad nonce");
+    }
+    if (expS * 1000 < nowMs) return false;
+    // Check, then insert: one request at a time, so this is atomic. (`rowsWritten` would also
+    // count the primary-key index, so it cannot tell a new row from an ignored one.)
+    const seen = this.sql.exec("SELECT 1 FROM nonces WHERE n = ?", nonce).toArray().length > 0;
+    if (seen) return false;
+    this.sql.exec("INSERT INTO nonces (n, exp) VALUES (?, ?)", nonce, expS);
+    await this.purgeAt(expS * 1000 + 1000);
+    return true;
+  }
+
+  /** Fixed-window counter: at most `limit` events per `windowS` seconds for `subject`. */
+  async rate(
+    subject: string,
+    windowS: number,
+    limit: number,
+    nowMs: number = Date.now(),
+  ): Promise<RateResult> {
+    if (subject.length === 0 || subject.length > 128 || !(windowS >= 1) || !(limit >= 0)) {
+      throw new RangeError("budget: bad rate");
+    }
+    const nowS = Math.floor(nowMs / 1000);
+    const until = (Math.floor(nowS / windowS) + 1) * windowS;
+    const row = this.sql
+      .exec<{ n: number }>(
+        `INSERT INTO rates (subject, until, n) VALUES (?1, ?2, 1)
+         ON CONFLICT (subject, until) DO UPDATE SET n = n + 1
+         RETURNING n`,
+        subject,
+        until,
+      )
+      .one();
+    if (row.n === 1) await this.purgeAt(until * 1000 + 1000);
+    return { ok: row.n <= limit, count: row.n, resetS: until };
+  }
+
+  /**
+   * Everything a rerank call needs, in one round trip: the per-subject rate limit, the
+   * token's single use, then the neurons. Checked in that order, so a rate-limited or
+   * replayed request spends nothing.
+   */
+  async admitRerank(
+    a: {
+      readonly subject: string;
+      readonly nonce: string;
+      readonly expS: number;
+      readonly neurons: number;
+      readonly perMinute: number;
+    },
+    nowMs: number = Date.now(),
+  ): Promise<
+    | { readonly status: "ok"; readonly reservation: Reservation }
+    | { readonly status: "rate-limited"; readonly resetS: number }
+    | { readonly status: "reused" | "budget" }
+  > {
+    const r = await this.rate(a.subject, 60, a.perMinute, nowMs);
+    if (!r.ok) return { status: "rate-limited", resetS: r.resetS };
+    if (!(await this.claim(a.nonce, a.expS, nowMs))) return { status: "reused" };
+    const reservation = this.reserve("rerank", a.neurons, nowMs);
+    return reservation.ok ? { status: "ok", reservation } : { status: "budget" };
+  }
+
+  /** Make sure an alarm fires by `atMs` to purge expired nonces and counters. */
+  private async purgeAt(atMs: number): Promise<void> {
+    const current = await this.ctx.storage.getAlarm();
+    if (current === null || current > atMs) await this.ctx.storage.setAlarm(atMs);
+  }
+
+  /** Purge expired rows; reschedule for the next expiry if any rows remain. */
+  override async alarm(): Promise<void> {
+    await this.purge(Date.now());
+  }
+
+  /** The alarm's work, callable with a test clock. Returns the rows left. */
+  async purge(nowMs: number): Promise<{ nonces: number; rates: number }> {
+    const nowS = Math.floor(nowMs / 1000);
+    this.sql.exec("DELETE FROM nonces WHERE exp < ?", nowS);
+    this.sql.exec("DELETE FROM rates WHERE until <= ?", nowS);
+    const next = this.sql
+      .exec<{ t: number | null }>(
+        "SELECT min(t) AS t FROM (SELECT min(exp) AS t FROM nonces UNION ALL SELECT min(until) AS t FROM rates)",
+      )
+      .one().t;
+    if (next !== null) await this.ctx.storage.setAlarm(next * 1000 + 1000);
+    const count = (table: string) =>
+      this.sql.exec<{ c: number }>(`SELECT count(*) AS c FROM ${table}`).one().c;
+    return { nonces: count("nonces"), rates: count("rates") };
+  }
 }
 
 export function budget(env: Env): DurableObjectStub<BudgetDO> {
   return env.BUDGET.get(env.BUDGET.idFromName("global"));
+}
+
+const SHARE_TTL_MS = 30_000;
+let shareCache: { at: number; share: number } | null = null;
+
+/**
+ * Remaining share (0..1) of today's rerank budget, cached per isolate for 30 s so a search
+ * does not pay a Durable Object call. Borrowable `reserve` counts after 18:00 UTC. On error,
+ * 0: no rerank token is issued.
+ */
+export async function rerankShareLeft(env: Env, nowMs: number = Date.now()): Promise<number> {
+  if (shareCache !== null && nowMs - shareCache.at < SHARE_TTL_MS) return shareCache.share;
+  let share = 0;
+  try {
+    const s = await budget(env).snapshot(nowMs);
+    let left = Math.max(0, s.rerank.cap - s.rerank.used);
+    if (new Date(nowMs).getUTCHours() >= BORROW_AFTER_UTC_HOUR) {
+      left += Math.max(0, s.reserve.cap - s.reserve.used);
+    }
+    share = Math.min(1, left / s.rerank.cap);
+  } catch (e) {
+    console.warn(
+      JSON.stringify({ level: "warn", msg: "budget snapshot failed", error: String(e) }),
+    );
+  }
+  shareCache = { at: nowMs, share };
+  return share;
+}
+
+/** Tests only. */
+export function resetShareCache(): void {
+  shareCache = null;
 }

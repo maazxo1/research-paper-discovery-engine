@@ -74,12 +74,14 @@ describe("BudgetDO", () => {
   it("charges reservations up to the daily cap and reconciles to the exact cost", async () => {
     const stub = budget(env);
     const cap = BUCKETS.rerank;
-    const a = await stub.reserve("rerank", cap - 1);
-    expect(a).toMatchObject({ ok: true, used: cap - 1, cap });
-    expect((await stub.reserve("rerank", 2)).ok).toBe(false); // would exceed the cap
+    // Noon UTC: before 18:00 rerank cannot borrow from reserve.
+    const noon = Date.UTC(2026, 11, 23, 12);
+    const a = await stub.reserve("rerank", cap - 1, noon);
+    expect(a).toMatchObject({ ok: true, used: cap - 1, cap, bucket: "rerank" });
+    expect((await stub.reserve("rerank", 2, noon)).ok).toBe(false); // would exceed the cap
     await stub.reconcile("rerank", a.day, cap - 1, cap - 3); // the call cost less
-    expect((await stub.reserve("rerank", 2)).ok).toBe(true);
-    const snap = await stub.snapshot();
+    expect((await stub.reserve("rerank", 2, noon)).ok).toBe(true);
+    const snap = await stub.snapshot(noon);
     expect(snap.rerank.used).toBeCloseTo(cap - 1, 6);
     expect(snap.deep.used).toBe(0); // buckets are independent
   });

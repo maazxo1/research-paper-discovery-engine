@@ -113,6 +113,44 @@ test("search by keyboard: retrieval in the browser, ranking in the Worker", asyn
   await expect(hit).toBeVisible();
 });
 
+test("a refined order moves rows without losing keyboard focus", async ({ page }) => {
+  // The local Worker has no RERANK_KEY, so the token and the reranker answer are stubbed:
+  // this checks the page's half of the contract (ADR-033), not the model.
+  let refined: number[] = [];
+  await page.route(/\/v1\/search\/rank(\?|$)/, async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    const docs: number[] = body.results.slice(0, 5).map((r: { doc: number }) => r.doc);
+    refined = [...docs].reverse();
+    await route.fulfill({
+      response: res,
+      json: { ...body, rerank_token: "v1.stub.sig", rerank_docs: docs },
+    });
+  });
+  await page.route(/\/v1\/search\/rerank(\?|$)/, async (route) => {
+    const sent = route.request().postDataJSON();
+    expect(sent.rerank_token).toBe("v1.stub.sig");
+    expect(sent.items).toHaveLength(5);
+    await new Promise((r) => setTimeout(r, 300)); // let the user reach a row first
+    await route.fulfill({
+      json: { order: refined, ce: refined.map(() => 0), alpha: 0.5, degraded: [] },
+    });
+  });
+  await page.goto("/search?q=learning");
+  const rows = page.locator("[data-flip-key]");
+  await expect(rows.first()).toBeVisible();
+  const first = await rows.first().getAttribute("data-flip-key");
+  await rows.first().getByRole("link").first().focus();
+  await expect(page.getByText("order refined")).toBeAttached();
+  // The focused paper moved to the fifth slot, and focus went with it.
+  await expect(rows.nth(4)).toHaveAttribute("data-flip-key", first ?? "");
+  const focused = await page.evaluate(
+    () => document.activeElement?.closest("[data-flip-key]")?.getAttribute("data-flip-key") ?? null,
+  );
+  expect(focused).toBe(first);
+  await expect(rows.first().getByRole("link").first()).toHaveText(/^1\./);
+});
+
 test("search filters and paging live in the URL", async ({ page }) => {
   await page.goto("/search?q=learning");
   await expect(page.getByRole("navigation", { name: "Result pages" })).toBeVisible();

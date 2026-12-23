@@ -144,7 +144,7 @@ export function workersAiEmbedder(env: Env): Embedder {
       }
       const vector = toVector(out);
       const neurons = reportedNeurons(out) ?? (vector === null ? 0 : reserve);
-      ctx.waitUntil(stub.reconcile(BUCKET, r.day, reserve, neurons));
+      ctx.waitUntil(stub.reconcile(r.bucket, r.day, reserve, neurons));
       if (vector === null) return { ok: false, reason: "error" };
 
       memory.set(key, vector);

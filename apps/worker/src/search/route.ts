@@ -12,10 +12,12 @@
 import { PaperReader } from "@rpde/index-access";
 import { wireLists } from "@rpde/ranking";
 import { AccumulatorPool, retrieve, SERVER_BUDGET } from "@rpde/search";
+import { rerankShareLeft } from "../budget.js";
 import type { Embedder } from "../embed.js";
 import { EMBED_MODEL, embedderMatches } from "../embedder.js";
 import { type Ctx, log, openIndexOr503, prepareSearch, Timer } from "./common.js";
 import { acceptFor } from "./filters.js";
+import { rerankConfig } from "./rerank-token.js";
 import { rankAndShape } from "./shape.js";
 
 export const MAX_PINS = 3;
@@ -128,6 +130,7 @@ export function searchRoute(deps: SearchDeps) {
       },
       log: warn,
       time: (name, p) => timer.mark(name, p),
+      rerank: rerankConfig(c.env, rerankShareLeft),
     });
 
     c.header("x-index-version", String(handle.v));

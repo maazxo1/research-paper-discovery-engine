@@ -1,3 +1,4 @@
+export { blendOrder, DEFAULT_ALPHA, zScores } from "./blend.js";
 export {
   type CandidateSignals,
   extractFeatures,

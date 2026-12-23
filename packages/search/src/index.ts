@@ -36,6 +36,17 @@ export {
 } from "./lexical.js";
 export { ltrReorder, querySignals } from "./ltr.js";
 export {
+  EASY_GAP,
+  EASY_OVERLAP,
+  NL_ALWAYS_ABOVE,
+  overlapAt10,
+  type QppDecision,
+  type QppSignals,
+  qppDecide,
+  RERANK_TOP,
+  scoreGap,
+} from "./qpp.js";
+export {
   BROWSER_BUDGET,
   BROWSER_FILTERED_BUDGET,
   type RetrievalBudget,

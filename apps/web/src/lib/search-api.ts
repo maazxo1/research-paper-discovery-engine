@@ -124,6 +124,10 @@ export interface SearchResponse {
     readonly card: InlineCard | null;
     readonly explain?: Explain;
   }[];
+  /** Present when a cross-encoder pass should improve the first page (doc 06 §7). */
+  readonly rerank_token?: string;
+  /** The docs that token reranks: the first page's index papers, in order. */
+  readonly rerank_docs?: readonly number[];
   readonly facets: {
     readonly year: readonly (readonly [number, number])[];
     readonly field: readonly (readonly [number, number])[];

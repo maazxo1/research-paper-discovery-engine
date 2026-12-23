@@ -12,6 +12,7 @@ export type ProblemType =
   | "upstream-unavailable"
   | "index-unavailable"
   | "index-version-mismatch"
+  | "rerank-token-used"
   | "internal";
 
 const STATUS: Record<ProblemType, number> = {
@@ -24,6 +25,7 @@ const STATUS: Record<ProblemType, number> = {
   "upstream-unavailable": 503,
   "index-unavailable": 503,
   "index-version-mismatch": 409,
+  "rerank-token-used": 409,
   internal: 500,
 };
 
@@ -37,6 +39,7 @@ const TITLE: Record<ProblemType, string> = {
   "upstream-unavailable": "Upstream service unavailable",
   "index-unavailable": "Search index unavailable",
   "index-version-mismatch": "Index version changed",
+  "rerank-token-used": "Rerank token expired or already used",
   internal: "Internal error",
 };
 

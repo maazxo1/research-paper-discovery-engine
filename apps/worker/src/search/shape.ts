@@ -15,20 +15,27 @@ import {
   type RankedList,
   type RetrievedLists,
   type StaticLookup,
+  wireScore,
 } from "@rpde/ranking";
 import {
   DELTA_ID_BASE,
   facets,
   fuse,
   ltrReorder,
+  overlapAt10,
   type PoolEntry,
+  type QppDecision,
+  qppDecide,
   querySignals,
+  RERANK_TOP,
+  scoreGap,
   sortPool,
 } from "@rpde/search";
 import type { IndexState } from "../index-state.js";
 import { type DeltaResult, searchDelta } from "./delta.js";
 import { type DocFilter, passes } from "./filters.js";
 import type { SearchParams } from "./params.js";
+import { newNonce, signToken, TOKEN_TTL_S } from "./rerank-token.js";
 
 export interface Candidates {
   /** Lexical candidates, best first; null when the lexical engine did not run. */
@@ -67,6 +74,11 @@ export interface ShapeInput {
   readonly log: (msg: string, e: unknown) => void;
   /** Wraps the delta query for `server-timing`. */
   readonly time: <T>(name: string, p: Promise<T>) => Promise<T>;
+  /**
+   * The rerank token's key and the rerank budget left (0..1), asked only when a token could
+   * be issued; null when reranking is not configured.
+   */
+  readonly rerank?: () => Promise<{ key: CryptoKey; share: number } | null>;
 }
 
 export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknown>> {
@@ -197,6 +209,43 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
     };
   });
 
+  // Adaptive cascade (doc 06 §7): a rerank token for the top results when it should help.
+  let rerankToken: string | null = null;
+  let rerankDocs: number[] = [];
+  let qpp: QppDecision | null = null;
+  // Not for the browser's early keyword-only answer: the full answer replaces it moments later.
+  if (ltr !== null && p.page === 1 && s.rerank !== undefined && !degraded.has("dense_pending")) {
+    // The first page's base papers (at most 25): the browser has their titles and snippets.
+    const top = pool
+      .slice(0, Math.min(RERANK_TOP, p.size))
+      .filter((e) => !e.pinned && (ltr as { scores: Map<number, number> }).scores.has(e.id));
+    const scores = top.map((e) => wireScore(ltr?.scores.get(e.id) as number));
+    const cfg = await s.rerank().catch((e: unknown) => {
+      s.log("rerank config failed", e);
+      return null;
+    });
+    if (cfg !== null) {
+      qpp = qppDecide({
+        queryClass: plan.class,
+        overlap10: overlapAt10(c.lex, c.dense),
+        gap: scoreGap(scores),
+        budgetLeft: cfg.share,
+        candidates: top.length,
+      });
+      if (qpp === "rerank") {
+        rerankDocs = top.map((e) => e.id);
+        rerankToken = await signToken(cfg.key, {
+          q: p.q,
+          ids: top.map((e) => e.id),
+          s: scores,
+          v: handle.v,
+          exp: Math.floor(Date.now() / 1000) + TOKEN_TTL_S,
+          n: newNonce(),
+        });
+      }
+    }
+  }
+
   return {
     index_version: handle.v,
     query: {
@@ -216,6 +265,7 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
     page: p.page,
     size: p.size,
     results,
+    ...(rerankToken === null ? {} : { rerank_token: rerankToken, rerank_docs: rerankDocs }),
     facets: facets(pool, hot),
     ...(p.explain
       ? {
@@ -224,6 +274,7 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
             delta_rows_read: delta?.rowsRead ?? 0,
             features_loaded: prep.loaded.length,
             ltr_model: ltr?.model.meta.modelVersion ?? null,
+            qpp,
           },
         }
       : {}),

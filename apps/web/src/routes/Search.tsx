@@ -12,9 +12,11 @@ import {
   useState,
 } from "react";
 import { CitationRule } from "../components/CitationRule.js";
+import { ReorderableList } from "../components/ReorderableList.js";
 import { useIndexClient, useSearchApi } from "../context.js";
 import { highlight } from "../lib/highlight.js";
 import { indexQuery } from "../lib/index-client.js";
+import { applyRefined, type Refined, refineQuery, rerankItems } from "../lib/rerank.js";
 import {
   degradedNotes,
   MAX_PAGE,
@@ -65,6 +67,15 @@ export function SearchRoute() {
   const shown = useDeferredValue(q.data);
   const index = useQuery(indexQuery(client));
   const headingRef = useRef<HTMLHeadingElement>(null);
+  // Refinement (doc 06 §6): once every row of the first page is on screen, send their titles
+  // and snippets for a cross-encoder pass; the page reorders if a better order comes back.
+  const complete = shown !== undefined && !shown.loading ? shown : undefined;
+  const token = complete?.response.rerank_token;
+  const items =
+    complete !== undefined && token !== undefined
+      ? rerankItems(complete.response.rerank_docs ?? [], complete.hits)
+      : null;
+  const refined = useQuery(refineQuery(token, items));
 
   useEffect(() => {
     document.title = state.q ? `${state.q} · RPDE search` : "Search · RPDE";
@@ -94,7 +105,16 @@ export function SearchRoute() {
         ) : shown === undefined ? (
           <ResultsSkeleton />
         ) : (
-          <Results state={state} result={shown} stale={q.isPlaceholderData && q.isFetching} />
+          <Results
+            state={state}
+            result={shown}
+            refined={
+              token !== undefined && shown.response.rerank_token === token
+                ? (refined.data ?? null)
+                : null
+            }
+            stale={q.isPlaceholderData && q.isFetching}
+          />
         )}
       </section>
     </div>
@@ -106,13 +126,17 @@ export function SearchRoute() {
 function Results({
   state,
   result,
+  refined,
   stale,
 }: {
   state: SearchState;
   result: SearchResult;
+  /** The cross-encoder's order for the first page, once it has arrived. */
+  refined: Refined | null;
   stale: boolean;
 }) {
-  const { response, hits, terms } = result;
+  const { response, terms } = result;
+  const hits = refined === null ? result.hits : applyRefined(result.hits, refined);
   const notes = degradedNotes(response.degraded, response.partial);
   const pages = Math.min(MAX_PAGE, Math.ceil(response.pool / response.size));
   const hasFilters =
@@ -141,6 +165,14 @@ function Results({
           )}
         </p>
         <output className="font-mono text-xs text-ink-faint" aria-live="polite">
+          {refined !== null && (
+            <span
+              className="refined mr-3 text-accent-deep"
+              title="Reordered by a second, closer reading of each result"
+            >
+              order refined
+            </span>
+          )}
           {response.pool > 0 && `page ${response.page} of ${pages}`}
         </output>
       </div>
@@ -170,11 +202,14 @@ function Results({
           </ul>
         </div>
       ) : (
-        <ol className="mt-2 divide-y divide-rule/70">
+        <ReorderableList
+          className="mt-2 divide-y divide-rule/70"
+          orderKey={hits.map((h) => h.doc).join(",")}
+        >
           {hits.map((h, i) => (
             <ResultItem key={h.doc} hit={h} terms={terms} i={i} />
           ))}
-        </ol>
+        </ReorderableList>
       )}
 
       {pages > 1 && <Pager page={response.page} pages={pages} />}
@@ -215,6 +250,7 @@ function LoadingItem({ hit, i }: { hit: Hit; i: number }) {
     <li
       className="result-row rise grid grid-cols-[2.25rem_1fr] gap-x-3 py-5 sm:grid-cols-[2.75rem_1fr_auto]"
       style={stagger(i)}
+      data-flip-key={hit.doc}
       aria-busy="true"
     >
       <span
@@ -271,6 +307,7 @@ const ResultItem = memo(function ResultItem({ hit, terms, i }: ResultItemProps) 
     <li
       className="result-row rise grid grid-cols-[2.25rem_1fr] gap-x-3 py-5 sm:grid-cols-[2.75rem_1fr_auto]"
       style={stagger(i)}
+      data-flip-key={hit.doc}
     >
       <span
         className="display pt-0.5 text-right text-xl text-ink-faint tabular-nums"
