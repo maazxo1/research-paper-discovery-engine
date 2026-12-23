@@ -59,7 +59,10 @@ def _rows(path: Path) -> Iterator[dict[str, Any]]:
 
 
 def map_queries(src: Path, dest: Path, doc_of: dict[int, int]) -> MapStats:
-    """Rewrites grades onto doc ids; drops queries left without a grade-3 target."""
+    """Rewrites grades onto doc ids; drops queries left without a grade-3 target.
+
+    The dump stores (qid, doc) pairs as int32, so each kept query gets a dense integer `qid`
+    (0, 1, 2, … in file order); the source id (CitCtx: a hex string) is kept as `key`."""
     n_in = n_out = missing = 0
     dest.parent.mkdir(parents=True, exist_ok=True)
     with dest.open("w", encoding="utf-8") as f:
@@ -74,7 +77,13 @@ def map_queries(src: Path, dest: Path, doc_of: dict[int, int]) -> MapStats:
                 grades[str(doc)] = int(g)
             if 3 not in grades.values():
                 continue
-            out = {"qid": row["qid"], "split": row["split"], "query": row["text"], "grades": grades}
+            out = {
+                "qid": n_out,
+                "key": str(row["qid"]),
+                "split": row["split"],
+                "query": row["text"],
+                "grades": grades,
+            }
             f.write(json.dumps(out, ensure_ascii=False) + "\n")
             n_out += 1
     return MapStats(n_in, n_out, missing)

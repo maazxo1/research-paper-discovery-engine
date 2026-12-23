@@ -37,4 +37,11 @@ describe("parseLtrQuery", () => {
     expect([q.class, q.dense_text]).toEqual([p.class, p.denseText]);
     expect(q.dense_text.length).toBeGreaterThan(0);
   });
+
+  it("refuses a qid the int32 dump cannot hold", () => {
+    const base = { split: "dev", query: "graph neural networks", grades: { "1": 3 } };
+    for (const qid of ["00ab" as unknown as number, -1, 1.5, 2 ** 31]) {
+      expect(() => parseLtrQuery({ ...base, qid })).toThrow(/int32/);
+    }
+  });
 });

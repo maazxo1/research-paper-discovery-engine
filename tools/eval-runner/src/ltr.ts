@@ -29,7 +29,9 @@ const REPO = resolve(import.meta.dirname, "../../..");
 export const DEFAULT_AS_OF = 2026;
 
 export interface LtrQueryIn {
+  /** Dense int32 id (written by `rpde … ltr data`); the source id is `key`. */
   readonly qid: number;
+  readonly key?: string;
   readonly split: string;
   readonly query: string;
   /** Graded relevance by base doc id. */
@@ -48,6 +50,10 @@ const readJsonl = async <T>(path: string): Promise<T[]> =>
     .map((l) => JSON.parse(l) as T);
 
 export function parseLtrQuery(q: LtrQueryIn): LtrParsed {
+  // ids.i4.npy stores qids as int32: anything else would silently become 0.
+  if (!Number.isInteger(q.qid) || q.qid < 0 || q.qid > 0x7fffffff) {
+    throw new Error(`ltr: qid must be a non-negative int32, got ${JSON.stringify(q.qid)}`);
+  }
   const p = makePlan(q.query);
   return { ...q, class: p.class, dense_text: p.denseText };
 }

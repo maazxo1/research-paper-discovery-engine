@@ -127,13 +127,18 @@ def test_export_refuses_a_partial_feature_set(
 def test_map_queries_moves_grades_onto_doc_ids(tmp_path: Path) -> None:
     src = tmp_path / "in.jsonl"
     rows = [
-        {"qid": 1, "split": "dev", "text": "a b c d", "grades": {"W10": 3, "W11": 1}},
-        {"qid": 2, "split": "dev", "text": "e f g h", "grades": {"W12": 3, "W10": 1}},
+        {"qid": "00ab", "split": "dev", "text": "x y z w", "grades": {"W11": 3}},
+        {"qid": "1f", "split": "dev", "text": "a b c d", "grades": {"W10": 3, "W11": 1}},
+        {"qid": "2e", "split": "dev", "text": "e f g h", "grades": {"W12": 3, "W10": 1}},
     ]
     src.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
     dest = tmp_path / "out.jsonl"
     stats = data.map_queries(src, dest, {10: 0, 11: 7})
     out = [json.loads(line) for line in dest.read_text(encoding="utf-8").splitlines()]
-    # Query 2's cited paper is not in the index: dropped, and counted.
-    assert out == [{"qid": 1, "split": "dev", "query": "a b c d", "grades": {"0": 3, "7": 1}}]
-    assert stats == data.MapStats(queries_in=2, queries_out=1, targets_missing=1)
+    # Query "2e"'s cited paper is not in the index: dropped, and counted. Kept queries get
+    # dense int qids (the dump stores them as int32); the source id stays as `key`.
+    assert out == [
+        {"qid": 0, "key": "00ab", "split": "dev", "query": "x y z w", "grades": {"7": 3}},
+        {"qid": 1, "key": "1f", "split": "dev", "query": "a b c d", "grades": {"0": 3, "7": 1}},
+    ]
+    assert stats == data.MapStats(queries_in=3, queries_out=2, targets_missing=1)
