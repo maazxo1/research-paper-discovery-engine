@@ -83,13 +83,14 @@ Loading the whole hot set (~14 MB) in one request would cost ~20–27 ms CPU (sp
 Until a chunk is loaded, its documents get **missing** feature values. The GBDT's default-direction handling scores them, and the response carries `degraded:["warming"]`. Measured: a cold request loading 4 chunks plus a full search read pattern costs 9–10 ms CPU.
 
 ## 3. Conventions
-- Byte order: **little-endian**. Types: `u8, u16, u32, u64, i8, f16, f32`.
+- Byte order: **little-endian**. Types: `u8, u16, u32, u64, i8, f16, f32`. `f16` is IEEE binary16, rounded to nearest-even from f32 (identical to numpy's `float32 → float16` cast; `@rpde/codecs` `f32ToF16`).
+- Bit arrays (title bits, flag sets): **LSB-first**, bit `i` = `(byte[i >> 3] >> (i & 7)) & 1`.
 - `varint`: unsigned LEB128. `svarint`: zigzag + LEB128.
 - **Bit-packed blocks (BP128):** integers in groups of 128, each group prefixed with a `u8` bit width `b`, then `ceil(128·b/8)` bytes. The final partial group is varint-encoded.
 - **Delta coding:** sorted ID lists store `id[0]` and then the gaps `id[i]−id[i−1]`.
 - Strings: UTF-8, length-prefixed with `varint`. Text is NFC-normalised.
-- Compression: payloads **MAY** be gzip (`flags.bit0`). Readers use the native `DecompressionStream`.
-- Checksum: xxHash32 (seed 0) of the uncompressed payload.
+- Compression: a whole payload **MAY** be raw-deflated (`flags.bit0`), for hot-set files read once per isolate. Block stores compress per record instead (§5). Writers and readers both use fflate (`@rpde/codecs` `deflateRecord` / `inflateRecord`) so rebuilds are byte-identical on any Node version; readers inflate into a buffer pre-sized from `raw_len`.
+- Checksum: xxHash32 (seed 0) of the uncompressed payload. Term hashes are xxHash64 (seed 0) of the term's UTF-8 bytes. Both are pure TypeScript in `@rpde/codecs`, checked against the official xxHash sanity vectors.
 
 ### 3.1 Common file header (32 bytes, every `.bin`)
 | Offset | Type | Field |
@@ -97,7 +98,7 @@ Until a chunk is loaded, its documents get **missing** feature values. The GBDT'
 | 0 | u8[4] | magic `"RPDE"` |
 | 4 | u16 | `kind` (1 doc, 7 proj, 8 centroids, 9 cluster, 10 graph, 11 idmap, 12 suggest, 13 entity, 14 model, 15 lexpack, 16 lextail, 17 card, 18 feature; 2–6 were v1 kinds and are retired) |
 | 6 | u16 | `format_version` (2; v1 was never built) |
-| 8 | u32 | `flags` (bit0 gzip payload) |
+| 8 | u32 | `flags` (bit0 raw-deflate payload) |
 | 12 | u32 | `item_count` |
 | 16 | u32 | `payload_len` (stored bytes) |
 | 20 | u32 | `raw_len` (uncompressed bytes) |
@@ -128,7 +129,7 @@ Readers **MUST** reject unknown `magic` or a `format_version` greater than they 
 The manifest is validated by a Zod schema in `@rpde/index-format` and cached per isolate.
 
 ## 5. Card store and doc store (browser-side)
-The Worker does not read paper text during a search (ADR-025). Text lives in two block stores that the browser reads directly. Both use the same container: block `blk = doc_id >> 9` (512 docs), payload `u32 offsets[item_count+1]` (compressed byte offsets), `u32 raw_len[item_count]` (uncompressed length of each record), then the records, **each compressed individually with raw deflate** (header `flags.bit0 = 0`). A reader inflates only the records it needs into an output buffer pre-sized from `raw_len` (fflate `inflateSync(src, { out })`, ~0.005 ms per record; ADR-021). Pre-sizing matters: the Phase 1 bench measured 25 card-sized records at 0.11 ms pre-sized vs ~1.0 ms with a growing buffer and ~1.8 ms through `DecompressionStream("deflate-raw")` (stream setup dominates for small records). Writers use Node `zlib.deflateRawSync` at level 9.
+The Worker does not read paper text during a search (ADR-025). Text lives in two block stores that the browser reads directly. Both use the same container: block `blk = doc_id >> 9` (512 docs), payload `u32 offsets[item_count+1]` (compressed byte offsets), `u32 raw_len[item_count]` (uncompressed length of each record), then the records, **each compressed individually with raw deflate** (header `flags.bit0 = 0`). A reader inflates only the records it needs into an output buffer pre-sized from `raw_len` (fflate `inflateSync(src, { out })`, ~0.005 ms per record; ADR-021). Pre-sizing matters: the Phase 1 bench measured 25 card-sized records at 0.11 ms pre-sized vs ~1.0 ms with a growing buffer and ~1.8 ms through `DecompressionStream("deflate-raw")` (stream setup dominates for small records). Writers use fflate `deflateSync` at level 9 (deterministic across platforms, unlike zlib across versions).
 
 ### 5.1 Card store (`card/c{blk}.bin`, kind 17)
 Everything a result card shows, and the text the cross-encoder scores.
