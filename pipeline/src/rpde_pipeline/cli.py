@@ -16,6 +16,8 @@ rpde {sample,full} judge pool --site d  pooled top 30 of lexical, dense, RRF, LT
 rpde {sample,full} judge run [--model]  UMBRELA judgements on local Ollama models (resumable)
 rpde {sample,full} judge audit          300 balanced pairs for the human audit (label-ui)
 rpde {sample,full} judge report         judge-vs-judge and judge-vs-human agreement (kappa)
+rpde {sample,full} judge gen sources|run|assemble|pool|filter
+                                        generated training queries (doc 15)
 rpde {sample,full} judge calibrate prepare|run|report
                                         judges vs expert grades (CSFCube, TREC-COVID)
 rpde eval litsearch [--skip-embed]      LitSearch ablation rows → docs/results (doc 08 §4)
@@ -150,6 +152,10 @@ def _judge_parser(stages: Any) -> None:
     jr.add_argument("--model", action="append", help="Ollama model (default: both judges)")
     steps.add_parser("audit", help="sample the human audit pairs")
     steps.add_parser("report", help="agreement between judges and with the human labels")
+    gen = steps.add_parser("gen", help="generated training queries (doc 15 §3)")
+    gen.add_argument("gen_step", choices=("sources", "run", "assemble", "pool", "filter"))
+    gen.add_argument("--site", type=Path, help="built index to pool from (pool step)")
+    gen.add_argument("--depth", type=int, default=20, help="pool depth per system")
     cal = steps.add_parser("calibrate", help="judges vs expert grades (CSFCube, TREC-COVID)")
     cal.add_argument("calibrate_step", choices=("prepare", "run", "report"))
     cal.add_argument("--model", action="append", help="Ollama model (default: both judges)")
@@ -173,6 +179,8 @@ def _judge(args: argparse.Namespace) -> int:
         print(run.write_audit(out, run.audit_sample(a, b)))
     elif args.judge_step == "report":
         print(json.dumps(run.report(out), indent=1))
+    elif args.judge_step == "gen":
+        return _gen(args, out)
     elif args.judge_step == "calibrate":
         from rpde_pipeline.config import RAW_CALIBRATION
         from rpde_pipeline.judge import calibrate
@@ -184,6 +192,31 @@ def _judge(args: argparse.Namespace) -> int:
                 print(m, calibrate.run(out, m), "graded")
         else:
             print(json.dumps(calibrate.report(out), indent=1))
+    return 0
+
+
+def _gen(args: argparse.Namespace, out: Path) -> int:
+    from rpde_pipeline.judge import generate as g
+    from rpde_pipeline.judge import run
+
+    if args.gen_step == "sources":
+        src = g.pick_sources(out / "docs.parquet", g.excluded_docs(out))
+        print(g.write_sources(src, g.sources_path(out)), len(src))
+    elif args.gen_step == "run":
+        ask, client = g.ollama_client()
+        try:
+            print(g.generate(out, g.read_sources(g.sources_path(out)), ask), "generated")
+        finally:
+            client.close()
+    elif args.gen_step == "assemble":
+        qs = g.assemble(out, g.read_sources(g.sources_path(out)))
+        print(g.write_queries(qs, out / "gen" / "queries.jsonl"), len(qs))
+    elif args.gen_step == "pool":
+        if args.site is None:
+            raise SystemExit("judge gen pool needs --site")
+        print(run.make_pool(out, args.site, "gen", args.depth))
+    else:
+        print(json.dumps(g.consistent(out), indent=1))
     return 0
 
 

@@ -48,15 +48,27 @@ def make_queries(out: Path) -> Path:
     return dest
 
 
-def make_pool(out: Path, site: Path) -> Path:
+def make_pool(out: Path, site: Path, query_set: str = "judge", depth: int = 30) -> Path:
+    """Pools `{out}/{query_set}/queries.jsonl` (the judged set, or `gen`, doc 15 §3)."""
     from rpde_pipeline.ltr.data import embed, runner
 
     out, site = out.resolve(), site.resolve()
-    j = out / "judge"
-    runner("prepare", "--in", str(out), script="pool")
+    j = out / query_set
+    runner("prepare", "--in", str(out), "--set", query_set, script="pool")
     n = embed(j / "queries.parsed.jsonl", j / "qvec.f4.npy")
-    log.info("embedded %d judged queries", n)
-    runner("run", "--in", str(out), "--site", str(site), script="pool")
+    log.info("embedded %d %s queries", n, query_set)
+    runner(
+        "run",
+        "--in",
+        str(out),
+        "--site",
+        str(site),
+        "--set",
+        query_set,
+        "--depth",
+        str(depth),
+        script="pool",
+    )
     return j / "pool.jsonl"
 
 

@@ -7,7 +7,12 @@
  *     judge/queries.jsonl → judge/queries.parsed.jsonl (adds the production parser's
  *     dense text, which the pipeline embeds into judge/qvec.f4.npy)
  *   tsx src/pool.ts run --in out/sample --site out/sample/site-v3 [--depth 30]
- *     judge/queries.parsed.jsonl + judge/qvec.f4.npy → judge/pool.jsonl
+ *     judge/queries.parsed.jsonl + judge/qvec.f4.npy → judge/pool.jsonl, judge/pool.meta.jsonl
+ *
+ * `--set gen` reads and writes `gen/` instead of `judge/` (the generated training queries,
+ * doc 15 §3). For a query generated from a paper (`source: "doc:<id>"`), pool.meta.jsonl
+ * gives that paper's rank among the fused candidates the ranker reorders, or null when it
+ * is not among them: the consistency filter keeps only queries whose source is there.
  *
  * Systems: lexical only, dense only, RRF as served (C0) and, when the index carries a
  * learned ranker, RRF reordered by it (E). Each pool row lists the systems that retrieved
@@ -28,6 +33,29 @@ export interface JudgedQueryIn {
   readonly qid: number;
   readonly cls: string;
   readonly query: string;
+  /** "doc:<id>" for a query written from a corpus paper; other sources are not tracked. */
+  readonly source?: string;
+}
+
+export interface PoolMeta {
+  readonly qid: number;
+  readonly source_doc: number | null;
+  /** 1-based rank of the source paper among the fused candidates, null if absent. */
+  readonly source_rank: number | null;
+  readonly candidates: number;
+}
+
+/** Where a query's source paper landed among the candidates. */
+export function metaOf(q: JudgedQueryIn, candidates: readonly number[]): PoolMeta {
+  const m = /^doc:(\d+)$/.exec(q.source ?? "");
+  const doc = m === null ? null : Number(m[1]);
+  const k = doc === null ? -1 : candidates.indexOf(doc);
+  return {
+    qid: q.qid,
+    source_doc: doc,
+    source_rank: k < 0 ? null : k + 1,
+    candidates: candidates.length,
+  };
 }
 
 export interface PoolRow {
@@ -80,11 +108,15 @@ async function main(): Promise<void> {
       in: { type: "string" },
       site: { type: "string" },
       depth: { type: "string", default: "30" },
+      set: { type: "string", default: "judge" },
     },
   });
-  const usage = "usage: pool.ts prepare --in dir | run --in dir --site dir [--depth 30]";
-  if (values.in === undefined) throw new Error(usage);
-  const dir = join(resolve(values.in), "judge");
+  const usage =
+    "usage: pool.ts prepare --in dir [--set judge|gen] | run --in dir --site dir [--depth 30] [--set judge|gen]";
+  if (values.in === undefined || (values.set !== "judge" && values.set !== "gen")) {
+    throw new Error(usage);
+  }
+  const dir = join(resolve(values.in), values.set);
   if (positionals[0] === "prepare") return prepare(dir);
   if (positionals[0] !== "run" || values.site === undefined) throw new Error(usage);
   const depth = Number(values.depth);
@@ -100,6 +132,7 @@ async function main(): Promise<void> {
   const lookup = model === null ? null : await loadStatic(handle, source);
   const pool = new AccumulatorPool();
   const out: PoolRow[] = [];
+  const meta: PoolMeta[] = [];
   for (const [i, q] of queries.entries()) {
     const plan = makePlan(q.query);
     const r = await quickSearch(source, handle, hot, plan, vectors.row(i), pool);
@@ -116,8 +149,18 @@ async function main(): Promise<void> {
       );
     }
     out.push(...poolOf(q.qid, systems, depth));
+    meta.push(
+      metaOf(
+        q,
+        r.fusedNoDiv.map((e) => e.id),
+      ),
+    );
   }
   await writeFile(join(dir, "pool.jsonl"), `${out.map((r) => JSON.stringify(r)).join("\n")}\n`);
+  await writeFile(
+    join(dir, "pool.meta.jsonl"),
+    `${meta.map((r) => JSON.stringify(r)).join("\n")}\n`,
+  );
   console.log(
     `pool: ${queries.length} queries, ${out.length} pairs (depth ${depth}, ${model === null ? "no learned ranker" : "with the learned ranker"})`,
   );
