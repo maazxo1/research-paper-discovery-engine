@@ -3,10 +3,11 @@
  *
  *   pnpm --filter @rpde/index-builder build-index -- \
  *     [--in ../../out/sample] [--out ../../out/sample/site] [--index-version 1] \
- *     [--built-at 2026-12-23T00:00:00Z] [--snapshot litsearch+openalex-sample] [--no-ltr]
+ *     [--built-at 2026-12-23T00:00:00Z] [--snapshot litsearch+openalex-sample] [--ltr-model dir] [--no-ltr]
  *
  * The learned ranker is shipped when `{in}/ltr/model/model.json` exists (from
- * `rpde <profile> ltr train`) and passes the parity gate; `--no-ltr` builds without it.
+ * `rpde <profile> ltr train`) and passes the parity gate; `--ltr-model <dir>` ships another
+ * exported model (an ablation candidate under `{in}/ltr/candidates/`); `--no-ltr` builds without.
  *
  * Writes `{out}/idx/v{N}/…` and `{out}/idx/manifest.json`, then a build report. Exits non-zero
  * when any gate fails; nothing is written in that case.
@@ -57,6 +58,7 @@ async function main(): Promise<void> {
       "index-version": { type: "string", default: "1" },
       "built-at": { type: "string" },
       snapshot: { type: "string", default: "litsearch+openalex-sample" },
+      "ltr-model": { type: "string" },
       "no-ltr": { type: "boolean", default: false },
     },
   });
@@ -74,7 +76,14 @@ async function main(): Promise<void> {
     `loaded ${input.docs.length} docs in ${((performance.now() - t0) / 1e3).toFixed(1)} s`,
   );
 
-  const ltr = values["no-ltr"] ? undefined : await loadLtr(join(inDir, "ltr/model"));
+  if (values["no-ltr"] && values["ltr-model"] !== undefined) {
+    throw new Error("--no-ltr and --ltr-model exclude each other");
+  }
+  const modelDir = resolve(values["ltr-model"] ?? join(inDir, "ltr/model"));
+  const ltr = values["no-ltr"] ? undefined : await loadLtr(modelDir);
+  if (values["ltr-model"] !== undefined && ltr === undefined) {
+    throw new Error(`--ltr-model: no model.json in ${modelDir}`);
+  }
   console.log(
     ltr === undefined ? "no learned ranker: RRF order" : `learned ranker ${ltr.meta.model_version}`,
   );

@@ -47,6 +47,7 @@
 | 031 | Split search: retrieval in the browser, embedding and ranking in the Worker | Accepted |
 | 032 | Graph features: PageRank d = 0.5, CiteRank, learned similar-paper blend, bounded citation map | Accepted |
 | 033 | Adaptive rerank: browser-sent texts under an HMAC token; rerank degrades before dense retrieval | Accepted |
+| 034 | Learned ranker: popularity-balanced CitCtx training; ships only if it beats fusion on judged queries | Accepted |
 
 ---
 
@@ -262,6 +263,21 @@
 - **Trust model:** texts come from the client, so a client can make the cross-encoder score different texts for the signed ids. That only changes its own result order, as with the candidate lists of ADR-031. The token, the size caps, the nonce, the rate limit and the bucket bound what it can spend.
 - **Alternatives:** read the cards on the Worker (over the CPU limit at 1M); rerank every query (budget gone by late morning with no benefit on easy queries); no token, only a rate limit (anyone could spend the bucket with arbitrary texts and ids); independent buckets (the order in which features fail would depend on traffic).
 - **Consequences:** A synthetic busy day (40k searches, Zipf queries, 1.5k new papers, 20 Deep runs) ends with every bucket under its cap. Rerank is refused from 10:58 UTC and query embeddings only from 22:04 UTC. All new papers are embedded, and only 7 tokens are refused for budget against 3,559 reranks (`apps/worker/test/budget-sim.test.ts`). The rerank costs one more Worker request per reranked search.
+
+## ADR-034: The learned ranker trains on citation contexts with popularity balancing, and ships only if it beats fusion on judged queries
+- **Status:** Accepted · 2026-12-24 (Phase 3.6, 3.7; doc 06 §5, doc 08 §2)
+- **Context:** The first LambdaMART model, trained on CitCtx-RPDE (unarXive citing sentences whose cited paper is in the corpus), beat RRF on CitCtx-test (nDCG@10 0.393 vs 0.225) and lost badly on held-out LitSearch (0.199 vs 0.442, row E0). Diagnosis, without tuning anything on LitSearch:
+  1. *Popularity.* CitCtx labels come from citations, so 96% of training queries point at papers in the most cited fifth of the corpus. The citation-graph features carried 62% of the model's gain.
+  2. *Not a corpus-source artefact.* On CitCtx-test the ranker gains as much where the cited paper is from the LitSearch side of the sample (0.207 → 0.416) as from the OpenAlex side.
+  3. *Not train/serve skew.* LitSearch queries put through the training feature path (`ltr.ts dump`) and scored in Python give exactly the served numbers (RRF 0.442; the three models 0.199, 0.257, 0.247).
+  4. *Transfer.* LitSearch targets sit mostly in the middle popularity buckets (30, 25, 114, 291, 137 queries from least to most cited), where CitCtx has almost no training data, and its questions differ from citing sentences. Even with the citation features hidden, the ranker loses (0.247).
+- **Decision:**
+  1. Training weights each query so that every popularity stratum carries equal weight (inverse propensity; strata are corpus-citation quintiles merged upward until each has ≥ 30 dev queries). Candidates are selected on the popularity-stratified dev nDCG@10 (Steck 2011). The first version had no minimum stratum size and picked a model on strata of 1–2 queries; the minimum was added after that run, and both are recorded in the training report.
+  2. The ranker ships only if it beats C0 on held-out queries of the judged pool (UMBRELA grades from two local LLM judges, checked against 300 human labels), after which LitSearch is run once as confirmation. Until then the manifest carries no `ltr` and serving uses the C0 order (`degraded: ["ltr"]` does not apply: no model is the configured state).
+  3. LitSearch reports every variant as its own row: E (balanced, the dev choice), E0 (unweighted), E2 (balanced, citation features hidden).
+- **Evidence (sample, LitSearch nDCG@10):** C0 0.442; E 0.257; E0 0.199; E2 0.247. Balancing is a real improvement over E0 (+0.057, p = 0.003 after Holm), but no CitCtx-trained ranker approaches C0.
+- **Alternatives:** ship E anyway (it is worse than the order it replaces); drop LTR from the project (loses RQ2, and judged labels may fix it); tune on LitSearch (would leave no held-out test).
+- **Consequences:** The search quality served today is C0's. LTR becomes an experiment with a stated ship criterion, and the report can show why citation-context supervision alone misleads a ranker.
 
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).

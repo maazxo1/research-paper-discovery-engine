@@ -57,6 +57,7 @@ def test_load_split_labels_rows_from_grades(tmp_path: Path) -> None:
     assert got.sizes.tolist() == [5, 5, 5, 5]
     assert got.y[:5].tolist() == [0, 3, 0, 0, 1]
     assert got.idcg[0] == pytest.approx(train._idcg([3, 1, 1], 10))
+    assert got.relevant == ((1,),) * 4
     (tmp_path / "dev.dump.json").write_text(json.dumps({"features": ["x"]}), encoding="utf-8")
     with pytest.raises(RuntimeError, match="features"):
         train.load_split(tmp_path, "dev", FEATURES)

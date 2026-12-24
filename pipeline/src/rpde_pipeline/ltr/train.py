@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -60,6 +60,8 @@ class Split:
     #: Ideal DCG@k per query over *all* its graded documents, also those outside the pool,
     #: so a pool that misses the cited paper costs the metric (no inflated nDCG).
     idcg: np.ndarray
+    #: Grade-3 documents of each query, in query order (also those outside the pool).
+    relevant: tuple[tuple[int, ...], ...] = ()
 
 
 def dcg_gain(g: np.ndarray) -> np.ndarray:
@@ -97,7 +99,8 @@ def load_split(ltr_dir: Path, split: str, features: Sequence[str], k: int = EVAL
     if len(set(order_q.tolist())) != len(order_q):
         raise RuntimeError(f"{split}: a query's rows are not contiguous")
     idcg = np.array([_idcg(list(grades[int(q)].values()), k) for q in order_q])
-    return Split(x, qid, doc, y, sizes, idcg)
+    relevant = tuple(tuple(sorted(d for d, g in grades[int(q)].items() if g == 3)) for q in order_q)
+    return Split(x, qid, doc, y, sizes, idcg, relevant)
 
 
 def ndcg_per_query(scores: np.ndarray, s: Split, k: int = EVAL_AT) -> np.ndarray:
@@ -158,15 +161,25 @@ def _trainable(s: Split) -> np.ndarray:
     return keep
 
 
-def _dataset(s: Split, cols: Sequence[int], names: Sequence[str], reference: Any = None) -> Any:
+def _dataset(
+    s: Split,
+    cols: Sequence[int],
+    names: Sequence[str],
+    reference: Any = None,
+    query_weights: np.ndarray | None = None,
+) -> Any:
     import lightgbm as lgb
+
+    from rpde_pipeline.ltr.popularity import row_weights
 
     keep = _trainable(s)
     sizes = [n for n, st in zip(s.sizes.tolist(), _starts(s), strict=True) if keep[st]]
+    weight = None if query_weights is None else row_weights(query_weights, s.sizes)[keep]
     return lgb.Dataset(
         s.x[keep][:, cols],
         label=s.y[keep],
         group=sizes,
+        weight=weight,
         feature_name=list(names),
         reference=reference,
         free_raw_data=False,
@@ -193,14 +206,18 @@ def fit(
     features: Sequence[str],
     monotone: Sequence[str],
     drop: frozenset[str] = frozenset(),
+    weights: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> Trained:
+    """`weights`: per-query weights of (train, dev), e.g. popularity balancing; the dev
+    weights also weight the early-stopping nDCG."""
     import lightgbm as lgb
 
     cols = [i for i, f in enumerate(features) if f not in drop]
     names = [features[i] for i in cols]
     p = params(names, [m for m in monotone if m not in drop])
-    dtrain = _dataset(train, cols, names)
-    ddev = _dataset(dev, cols, names, reference=dtrain)
+    w_train, w_dev = weights if weights is not None else (None, None)
+    dtrain = _dataset(train, cols, names, query_weights=w_train)
+    ddev = _dataset(dev, cols, names, reference=dtrain, query_weights=w_dev)
     booster = lgb.train(
         p,
         dtrain,
@@ -245,13 +262,17 @@ def drop_group_ablation(
     features: Sequence[str],
     monotone: Sequence[str],
     full_test: np.ndarray,
+    weights: tuple[np.ndarray, np.ndarray] | None = None,
+    aggregate: Callable[[np.ndarray], float] = lambda v: float(v.mean()),
 ) -> dict[str, dict[str, float]]:
-    """Retrain without each group; mean test nDCG@10 and the change from the full model."""
+    """Retrain without each group; test nDCG@10 (as `aggregate` summarises the per-query
+    values) and the change from the full model."""
     out: dict[str, dict[str, float]] = {}
+    full = aggregate(full_test)
     for g, fs in GROUPS.items():
-        t = fit(train, dev, features, monotone, drop=frozenset(fs))
-        nd = ndcg_per_query(predict(t, test, features), test)
-        out[g] = {"ndcg10": float(nd.mean()), "delta": float(nd.mean() - full_test.mean())}
+        t = fit(train, dev, features, monotone, drop=frozenset(fs), weights=weights)
+        v = aggregate(ndcg_per_query(predict(t, test, features), test))
+        out[g] = {"ndcg10": v, "delta": v - full}
     return out
 
 

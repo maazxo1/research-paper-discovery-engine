@@ -141,27 +141,32 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
   };
   const q = querySignals(plan, c.df, handle.manifest.corpus.n_docs, c.terms.length);
   let ltr: { model: LtrModel; scores: Map<number, number> } | null = null;
-  if (wantsLtr) {
-    if (model === null || c.signals === null || !SAME_FEATURES(model)) {
-      degraded.add("ltr");
-      if (model !== null && !SAME_FEATURES(model)) s.log("ltr model features", model.meta.features);
-    } else {
-      const signals = c.signals;
-      const r = ltrReorder(
-        pool,
-        (e) => e.id < DELTA_ID_BASE,
-        (ranked) => {
-          const x = featureMatrix(q, signals, ranked, lookup, model.meta.asOfYear);
-          const out = new Float64Array(ranked.length);
-          predictBatch(model.forest, x, ranked.length, out);
-          return out;
-        },
-      );
-      pool = r.pool;
-      const scores = new Map<number, number>();
-      for (const [k, e] of r.ranked.entries()) scores.set(e.id, r.scores[k] as number);
-      ltr = { model, scores };
-    }
+  const state = ltrState(
+    wantsLtr,
+    handle.manifest.ltr !== undefined,
+    model,
+    c.signals !== null,
+    SAME_FEATURES,
+  );
+  if (state === "degraded") {
+    degraded.add("ltr");
+    if (model !== null && !SAME_FEATURES(model)) s.log("ltr model features", model.meta.features);
+  } else if (state === "ready" && model !== null && c.signals !== null) {
+    const signals = c.signals;
+    const r = ltrReorder(
+      pool,
+      (e) => e.id < DELTA_ID_BASE,
+      (ranked) => {
+        const x = featureMatrix(q, signals, ranked, lookup, model.meta.asOfYear);
+        const out = new Float64Array(ranked.length);
+        predictBatch(model.forest, x, ranked.length, out);
+        return out;
+      },
+    );
+    pool = r.pool;
+    const scores = new Map<number, number>();
+    for (const [k, e] of r.ranked.entries()) scores.set(e.id, r.scores[k] as number);
+    ltr = { model, scores };
   }
   const explainLtr = (e: PoolEntry): Record<string, unknown> | null => {
     if (ltr === null || c.signals === null || !ltr.scores.has(e.id)) return null;
@@ -279,4 +284,21 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
         }
       : {}),
   };
+}
+
+/**
+ * Whether the learned ranker runs. "off": not wanted (quick mode, another sort) or the index
+ * ships no model, which is a configured state (ADR-034), so the fused order is served without
+ * a degradation flag. "degraded": the index declares a model that cannot be used (load failed,
+ * no engine signals from an older page, features differ). "ready": score with it.
+ */
+export function ltrState(
+  wanted: boolean,
+  declared: boolean,
+  model: LtrModel | null,
+  hasSignals: boolean,
+  sameFeatures: (m: LtrModel) => boolean,
+): "off" | "degraded" | "ready" {
+  if (!wanted || !declared) return "off";
+  return model !== null && hasSignals && sameFeatures(model) ? "ready" : "degraded";
 }
