@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import random
 from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass
@@ -32,6 +33,30 @@ def _rows(path: Path) -> Iterator[dict[str, Any]]:
         for line in f:
             if line.strip():
                 yield json.loads(line)
+
+
+def _judged(path: Path) -> Iterator[dict[str, Any]]:
+    """The judgement log, skipping lines a crash tore (those pairs are judged again)."""
+    if not path.exists():
+        return
+    with path.open("rb") as f:
+        for n, raw in enumerate(f, 1):
+            line = raw.replace(b"\x00", b"").strip()
+            if not line:
+                continue
+            try:
+                yield json.loads(line)
+            except ValueError:
+                log.warning("%s line %d is torn; that pair is judged again", path.name, n)
+
+
+def _end_with_newline(path: Path) -> None:
+    """So the next append starts a new line after a write a crash cut short."""
+    if path.exists() and path.stat().st_size:
+        with path.open("rb+") as f:
+            f.seek(-1, 2)
+            if f.read(1) != b"\n":
+                f.write(b"\n")
 
 
 def _write(path: Path, rows: Sequence[dict[str, Any]]) -> None:
@@ -83,12 +108,13 @@ def judge(out: Path, model: str, client: Ollama | None = None) -> int:
     qtext = {r["qid"]: r["query"] for r in _rows(j / "queries.jsonl")}
     pool = list(_rows(j / "pool.jsonl"))
     cache = judgements_path(out, model)
-    done = {(r["qid"], r["doc"]) for r in _rows(cache)}
+    done = {(r["qid"], r["doc"]) for r in _judged(cache)}
     todo = [p for p in pool if (p["qid"], p["doc"]) not in done]
     docs = texts(out / "docs.parquet", {p["doc"] for p in todo})
     c = client or Ollama(model)
     cache.parent.mkdir(parents=True, exist_ok=True)
-    with cache.open("a", encoding="utf-8") as f:
+    _end_with_newline(cache)
+    with cache.open("a", encoding="utf-8", newline="\n") as f:
         for i, p in enumerate(todo):
             title, abstract = docs[p["doc"]]
             g = c.judge(umbrela.prompt(qtext[p["qid"]], title, abstract))
@@ -97,12 +123,13 @@ def judge(out: Path, model: str, client: Ollama | None = None) -> int:
             )
             if (i + 1) % 200 == 0:
                 f.flush()
+                os.fsync(f.fileno())
                 log.info("%s: %d / %d judged", model, i + 1, len(todo))
     return len(todo)
 
 
 def grades(out: Path, model: str) -> dict[tuple[int, int], int]:
-    return {(r["qid"], r["doc"]): int(r["O"]) for r in _rows(judgements_path(out, model))}
+    return {(r["qid"], r["doc"]): int(r["O"]) for r in _judged(judgements_path(out, model))}
 
 
 @dataclass(frozen=True, slots=True)

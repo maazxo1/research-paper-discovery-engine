@@ -209,7 +209,11 @@ def _full(args: argparse.Namespace) -> int:
             print(f"{len(plan)} strata -> {plan_path}")
             return 0
         result = selection.fetch_selected(
-            client, selection.read_plan(plan_path), FULL / "parts", corpus_mod.write_corpus
+            client,
+            selection.read_plan(plan_path),
+            FULL / "parts",
+            corpus_mod.write_corpus,
+            valid=corpus_mod.readable_parquet,
         )
         print(
             f"strata done {result.done}, pending {result.pending}; {result.papers:,} papers this"

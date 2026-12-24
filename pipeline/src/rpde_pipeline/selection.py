@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from rpde_pipeline.config import AS_OF_YEAR
+from rpde_pipeline.durable import replace_durably
 from rpde_pipeline.normalize import Paper, from_openalex
 from rpde_pipeline.sources.openalex import BudgetExceededError, OpenAlexClient
 
@@ -179,18 +180,23 @@ def fetch_selected(
     plan: Sequence[tuple[Era, Stratum, int]],
     parts_dir: Path,
     write_part: Callable[[list[Paper], Path], object],
+    valid: Callable[[Path], bool] = lambda _p: True,
 ) -> FetchResult:
     """Fetch every stratum not yet written. Stops cleanly when the request budget runs out.
 
-    `write_part(papers, path)` persists one stratum (injected so tests need no Parquet).
+    `write_part(papers, path)` persists one stratum (injected so tests need no Parquet);
+    a part that exists but fails `valid` (torn by a crash) is fetched again.
     """
     parts_dir.mkdir(parents=True, exist_ok=True)
     done = papers = 0
     for era, s, quota in plan:
         path = parts_dir / f"{s.key}.parquet"
         if path.exists():
-            done += 1
-            continue
+            if valid(path):
+                done += 1
+                continue
+            log.warning("part %s is unreadable; fetching it again", path.name)
+            path.unlink()
         try:
             got = fetch_stratum(client, era, s, quota)
         except BudgetExceededError:
@@ -198,7 +204,7 @@ def fetch_selected(
             return FetchResult(done, len(plan) - done, papers, True)
         tmp = path.with_suffix(".tmp")
         write_part(got, tmp)
-        tmp.replace(path)
+        replace_durably(tmp, path)
         done += 1
         papers += len(got)
         if done % 25 == 0:

@@ -141,6 +141,15 @@ SCHEMA = pa.schema(
 )
 
 
+def readable_parquet(path: Path) -> bool:
+    """True when `path` is a complete Parquet file (footer and every row group decode)."""
+    try:
+        pq.read_table(path)
+    except (OSError, ValueError, pa.ArrowException):
+        return False
+    return True
+
+
 def write_corpus(papers: Iterable[Paper], path: Path) -> int:
     rows = [asdict(p) for p in papers]
     table = pa.Table.from_pylist(rows, schema=SCHEMA)
