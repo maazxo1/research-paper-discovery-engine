@@ -16,6 +16,7 @@ rpde {sample,full} judge pool --site d  pooled top 30 of lexical, dense, RRF, LT
 rpde {sample,full} judge run [--model]  UMBRELA judgements on local Ollama models (resumable)
 rpde {sample,full} judge audit          300 balanced pairs for the human audit (label-ui)
 rpde {sample,full} judge report         judge-vs-judge and judge-vs-human agreement (kappa)
+rpde {sample,full} behaviour --site d   title and author lookups (doc 15 step 6)
 rpde {sample,full} judge gen sources|run|assemble|pool|filter|judge
                                         generated training queries (doc 15)
 rpde {sample,full} judge calibrate prepare|run|report
@@ -47,6 +48,7 @@ def main(argv: list[str] | None = None) -> int:
     stages.add_parser("embed", help="embed the corpus on the local GPU (resumable)")
     stages.add_parser("index", help="vectors, features and export for the index builder")
     stages.add_parser("citctx", help="citation-context queries (unarXive) for LTR")
+    _behaviour_parser(stages)
     _ltr_parser(stages)
     _judge_parser(stages)
     full = sub.add_parser("full", help="build the ~1M-paper corpus (Phase 3)")
@@ -61,6 +63,7 @@ def main(argv: list[str] | None = None) -> int:
     fstages.add_parser("embed", help="embed the full corpus on the local GPU (resumable)")
     fstages.add_parser("index", help="vectors, features and export for the index builder")
     fstages.add_parser("citctx", help="citation-context queries (unarXive) for LTR")
+    _behaviour_parser(fstages)
     _ltr_parser(fstages)
     _judge_parser(fstages)
     ev = sub.add_parser("eval", help="retrieval evaluation (Phase 2)")
@@ -124,6 +127,12 @@ def main(argv: list[str] | None = None) -> int:
         from rpde_pipeline.config import profile_dir
 
         print(citctx.build(profile_dir(args.command)))
+    elif args.command in ("sample", "full") and args.stage == "behaviour":
+        from rpde_pipeline.config import profile_dir
+        from rpde_pipeline.eval import behaviour
+
+        out = profile_dir(args.command)
+        print(behaviour.run(out, args.site or out / "site"))
     elif args.command in ("sample", "full") and args.stage == "ltr":
         return _ltr(args)
     elif args.command in ("sample", "full") and args.stage == "judge":
@@ -131,6 +140,13 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command in ("sample", "full") and args.stage == "index":
         return _index(args.command)
     return 0
+
+
+def _behaviour_parser(stages: Any) -> None:
+    b = stages.add_parser(
+        "behaviour", help="title and author lookups on a built index (GPU + Node)"
+    )
+    b.add_argument("--site", type=Path, help="built index (default: <profile>/site)")
 
 
 def _ltr_parser(stages: Any) -> None:

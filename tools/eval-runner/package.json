@@ -11,7 +11,8 @@
     "probe": "tsx src/probe.ts",
     "warm": "tsx src/warm.ts",
     "ltr": "tsx src/ltr.ts",
-    "pool": "tsx src/pool.ts"
+    "pool": "tsx src/pool.ts",
+    "behaviour": "tsx src/behaviour.ts"
   },
   "dependencies": {
     "@rpde/index-access": "workspace:*",
