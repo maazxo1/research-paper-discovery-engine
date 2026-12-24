@@ -16,7 +16,7 @@ rpde {sample,full} judge pool --site d  pooled top 30 of lexical, dense, RRF, LT
 rpde {sample,full} judge run [--model]  UMBRELA judgements on local Ollama models (resumable)
 rpde {sample,full} judge audit          300 balanced pairs for the human audit (label-ui)
 rpde {sample,full} judge report         judge-vs-judge and judge-vs-human agreement (kappa)
-rpde {sample,full} judge gen sources|run|assemble|pool|filter
+rpde {sample,full} judge gen sources|run|assemble|pool|filter|judge
                                         generated training queries (doc 15)
 rpde {sample,full} judge calibrate prepare|run|report
                                         judges vs expert grades (CSFCube, TREC-COVID)
@@ -140,6 +140,9 @@ def _ltr_parser(stages: Any) -> None:
     data.add_argument("--site", type=Path, help="built index (default: <profile>/site)")
     tr = steps.add_parser("train", help="train, report on CitCtx-test, export model + parity")
     tr.add_argument("--no-ablation", action="store_true", help="skip drop-group retraining")
+    jd = steps.add_parser("judged-data", help="judged generated queries → features (doc 15)")
+    jd.add_argument("--site", type=Path, help="built index (default: <profile>/site)")
+    steps.add_parser("judged-train", help="train on judged labels; ship gate on judged-test")
 
 
 def _judge_parser(stages: Any) -> None:
@@ -153,7 +156,8 @@ def _judge_parser(stages: Any) -> None:
     steps.add_parser("audit", help="sample the human audit pairs")
     steps.add_parser("report", help="agreement between judges and with the human labels")
     gen = steps.add_parser("gen", help="generated training queries (doc 15 §3)")
-    gen.add_argument("gen_step", choices=("sources", "run", "assemble", "pool", "filter"))
+    gen.add_argument("gen_step", choices=("sources", "run", "assemble", "pool", "filter", "judge"))
+    gen.add_argument("--model", action="append", help="Ollama judge (judge step; default both)")
     gen.add_argument("--site", type=Path, help="built index to pool from (pool step)")
     gen.add_argument("--depth", type=int, default=20, help="pool depth per system")
     cal = steps.add_parser("calibrate", help="judges vs expert grades (CSFCube, TREC-COVID)")
@@ -215,8 +219,13 @@ def _gen(args: argparse.Namespace, out: Path) -> int:
         if args.site is None:
             raise SystemExit("judge gen pool needs --site")
         print(run.make_pool(out, args.site, "gen", args.depth))
-    else:
+    elif args.gen_step == "filter":
         print(json.dumps(g.consistent(out), indent=1))
+    else:
+        from rpde_pipeline.judge.ollama import JUDGES
+
+        for m in args.model or JUDGES:
+            print(m, run.judge(out, m, query_set="gen", queries_file="queries.kept.jsonl"))
     return 0
 
 
@@ -228,6 +237,15 @@ def _ltr(args: argparse.Namespace) -> int:
         from rpde_pipeline.ltr import data
 
         print(data.build(out, args.site or out / "site"))
+        return 0
+    if args.ltr_step in ("judged-data", "judged-train"):
+        from rpde_pipeline.ltr import judged
+
+        if args.ltr_step == "judged-data":
+            print(judged.build(out, args.site or out / "site"))
+        else:
+            r = judged.train_and_gate(out)
+            print(json.dumps({"test_ndcg10": r["test_ndcg10"], "gate": r["gate"]}, indent=1))
         return 0
     from rpde_pipeline.ltr import run
 

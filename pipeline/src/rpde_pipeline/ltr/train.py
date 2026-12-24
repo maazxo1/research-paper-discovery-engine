@@ -207,14 +207,16 @@ def fit(
     monotone: Sequence[str],
     drop: frozenset[str] = frozenset(),
     weights: tuple[np.ndarray, np.ndarray] | None = None,
+    overrides: Mapping[str, Any] | None = None,
 ) -> Trained:
     """`weights`: per-query weights of (train, dev), e.g. popularity balancing; the dev
-    weights also weight the early-stopping nDCG."""
+    weights also weight the early-stopping nDCG. `overrides` replace LightGBM parameters
+    (e.g. stronger regularisation for a small training set)."""
     import lightgbm as lgb
 
     cols = [i for i, f in enumerate(features) if f not in drop]
     names = [features[i] for i in cols]
-    p = params(names, [m for m in monotone if m not in drop])
+    p = {**params(names, [m for m in monotone if m not in drop]), **(overrides or {})}
     w_train, w_dev = weights if weights is not None else (None, None)
     dtrain = _dataset(train, cols, names, query_weights=w_train)
     ddev = _dataset(dev, cols, names, reference=dtrain, query_weights=w_dev)
@@ -264,13 +266,16 @@ def drop_group_ablation(
     full_test: np.ndarray,
     weights: tuple[np.ndarray, np.ndarray] | None = None,
     aggregate: Callable[[np.ndarray], float] = lambda v: float(v.mean()),
+    overrides: Mapping[str, Any] | None = None,
 ) -> dict[str, dict[str, float]]:
     """Retrain without each group; test nDCG@10 (as `aggregate` summarises the per-query
     values) and the change from the full model."""
     out: dict[str, dict[str, float]] = {}
     full = aggregate(full_test)
     for g, fs in GROUPS.items():
-        t = fit(train, dev, features, monotone, drop=frozenset(fs), weights=weights)
+        t = fit(
+            train, dev, features, monotone, drop=frozenset(fs), weights=weights, overrides=overrides
+        )
         v = aggregate(ndcg_per_query(predict(t, test, features), test))
         out[g] = {"ndcg10": v, "delta": v - full}
     return out

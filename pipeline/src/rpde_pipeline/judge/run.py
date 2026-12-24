@@ -86,16 +86,24 @@ def texts(docs: Path, wanted: set[int]) -> dict[int, tuple[str, str]]:
     return out
 
 
-def judgements_path(out: Path, model: str) -> Path:
-    return out / "judge" / f"judgements.{model.replace(':', '_')}.jsonl"
+def judgements_path(out: Path, model: str, query_set: str = "judge") -> Path:
+    return out / query_set / f"judgements.{model.replace(':', '_')}.jsonl"
 
 
-def judge(out: Path, model: str, client: Ollama | None = None) -> int:
-    """Judges every pool pair not yet in the model's cache; appends as it goes."""
-    j = out / "judge"
-    qtext = {r["qid"]: r["query"] for r in _rows(j / "queries.jsonl")}
-    pool = list(_rows(j / "pool.jsonl"))
-    cache = judgements_path(out, model)
+def judge(
+    out: Path,
+    model: str,
+    client: Ollama | None = None,
+    query_set: str = "judge",
+    queries_file: str = "queries.jsonl",
+) -> int:
+    """Judges every pool pair of a kept query not yet in the model's cache; appends as it
+    goes. `query_set` "gen" judges the generated training queries (doc 15 §3), whose kept
+    queries are in `queries.kept.jsonl`."""
+    j = out / query_set
+    qtext = {r["qid"]: r["query"] for r in _rows(j / queries_file)}
+    pool = [p for p in _rows(j / "pool.jsonl") if p["qid"] in qtext]
+    cache = judgements_path(out, model, query_set)
     done = {(r["qid"], r["doc"]) for r in read_log(cache)}
     todo = [p for p in pool if (p["qid"], p["doc"]) not in done]
     docs = texts(out / "docs.parquet", {p["doc"] for p in todo})

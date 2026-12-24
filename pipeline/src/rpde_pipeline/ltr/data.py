@@ -145,8 +145,15 @@ def build(out: Path, site: Path, splits: tuple[str, ...] = SPLITS) -> Path:
             stats.queries_in,
             stats.targets_missing,
         )
-        runner("prepare", "--in", str(out), "--split", split)
-        n = embed(ltr / f"{split}.parsed.jsonl", ltr / f"{split}.qvec.f4.npy")
-        log.info("%s: %d query vectors", split, n)
-        runner("dump", "--in", str(out), "--site", str(site), "--split", split)
+        dump_split(out, site, split)
     return ltr
+
+
+def dump_split(out: Path, site: Path, split: str) -> None:
+    """`ltr/{split}.queries.jsonl` → parsed queries, query vectors, feature matrices."""
+    out, site = out.resolve(), site.resolve()
+    ltr = out / "ltr"
+    runner("prepare", "--in", str(out), "--split", split)
+    n = embed(ltr / f"{split}.parsed.jsonl", ltr / f"{split}.qvec.f4.npy")
+    log.info("%s: %d query vectors", split, n)
+    runner("dump", "--in", str(out), "--site", str(site), "--split", split)
