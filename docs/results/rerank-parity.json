@@ -1,0 +1,63 @@
+{
+ "queries": 8,
+ "pairs": 200,
+ "max_abs_diff": 0.0009190142154693604,
+ "pearson_min": 0.9999876255003708,
+ "rho_min": 0.9082951062292475,
+ "rho_mean": 0.9883204843111368,
+ "top5_agree": 8,
+ "passed": true,
+ "model_local": "BAAI/bge-reranker-base",
+ "model_workers_ai": "@cf/baai/bge-reranker-base",
+ "neurons_reported": 0.0,
+ "per_query": [
+  {
+   "rho": 0.9988457838244102,
+   "pearson": 0.9999876255003708,
+   "max_abs_diff": 0.0005934834480285645,
+   "top5_agree": true
+  },
+  {
+   "rho": 1.0,
+   "pearson": 0.9999972298535087,
+   "max_abs_diff": 8.445419371128082e-05,
+   "top5_agree": true
+  },
+  {
+   "rho": 0.9998076738130112,
+   "pearson": 0.9999976264942412,
+   "max_abs_diff": 0.0005048215389251709,
+   "top5_agree": true
+  },
+  {
+   "rho": 1.0,
+   "pearson": 0.9999965723408436,
+   "max_abs_diff": 0.0003551207482814789,
+   "top5_agree": true
+  },
+  {
+   "rho": 1.0,
+   "pearson": 0.9999974264315656,
+   "max_abs_diff": 0.00020316243171691895,
+   "top5_agree": true
+  },
+  {
+   "rho": 0.9082951062292475,
+   "pearson": 0.9999990153209696,
+   "max_abs_diff": 2.4145469069480896e-05,
+   "top5_agree": true
+  },
+  {
+   "rho": 0.999615310622426,
+   "pearson": 0.9999963390519527,
+   "max_abs_diff": 0.00022673606872558594,
+   "top5_agree": true
+  },
+  {
+   "rho": 1.0,
+   "pearson": 0.9999959742655582,
+   "max_abs_diff": 0.0009190142154693604,
+   "top5_agree": true
+  }
+ ]
+}

@@ -3,8 +3,12 @@ against Workers AI `@cf/baai/bge-reranker-base`, so the offline rows (G, G1, H) 
 GPU at no neuron cost and still mean what production does. Same method as the embedder
 parity (spike 05): identical inputs, compare per query.
 
-Pass: Spearman ρ ≥ 0.99 between the two score lists of every query (only the order
-matters to the blend, which z-scores the cross-encoder scores), and identical top-5.
+Pass, for every query: the largest absolute score difference ≤ 1e-3, Pearson r ≥ 0.999,
+and the same top 5 up to ties within 1e-3. Spearman ρ is reported but does not gate: on a
+query with no relevant candidate the sigmoid scores saturate (14 of 25 equal to six
+decimals on one CitCtx query), and ρ then ranks float noise (ρ 0.908 there at r 0.999999).
+The first version gated on ρ ≥ 0.99; it was replaced after that query, see
+docs/results/rerank-parity.md.
 
 Inputs are 8 CitCtx-dev queries × their RRF top 25, with the text the browser sends:
 title + ". " + the abstract clipped to 320 characters at a word boundary.
@@ -31,7 +35,10 @@ MODEL = "BAAI/bge-reranker-base"
 QUERIES = 8
 DEPTH = 25
 SNIPPET = 320
-RHO_MIN = 0.99
+#: Score agreement needed (sigmoid scale, 0..1). The Worker z-scores these before the
+#: blend, so a difference this small cannot move an item past one with a real gap.
+SCORE_TOL = 1e-3
+PEARSON_MIN = 0.999
 
 
 def clip(text: str, n: int) -> str:
@@ -100,25 +107,42 @@ def workers_ai_scores(
 class Parity:
     queries: int
     pairs: int
+    max_abs_diff: float
+    pearson_min: float
     rho_min: float
     rho_mean: float
-    top5_identical: int
+    top5_agree: int
     passed: bool
 
 
+def same_top(x: np.ndarray, y: np.ndarray, k: int = 5, tol: float = SCORE_TOL) -> bool:
+    """`y` ranks x's top k first and in x's order, except where scores are within `tol`
+    (a tie either way): every pair x orders by more than tol, y must not reverse by more
+    than tol, and nothing outside the top k may beat its weakest member by more than tol."""
+    top = np.argsort(-x, kind="stable")[:k]
+    for a in range(len(top)):
+        for b in range(a + 1, len(top)):
+            i, j = top[a], top[b]
+            if x[i] > x[j] + tol and y[i] < y[j] - tol:
+                return False
+    rest = np.setdiff1d(np.arange(len(x)), top)
+    return not (rest.size and y[rest].max() > y[top].min() + tol)
+
+
 def compare(a: Sequence[np.ndarray], b: Sequence[np.ndarray]) -> Parity:
-    rhos: list[float] = []
-    top5 = 0
-    for x, y in zip(a, b, strict=True):
-        rhos.append(float(spearmanr(x, y).statistic))
-        top5 += list(np.argsort(-x, kind="stable")[:5]) == list(np.argsort(-y, kind="stable")[:5])
+    rhos = [float(spearmanr(x, y).statistic) for x, y in zip(a, b, strict=True)]
+    rs = [float(np.corrcoef(x, y)[0, 1]) for x, y in zip(a, b, strict=True)]
+    diff = max(float(np.abs(x - y).max()) for x, y in zip(a, b, strict=True))
+    top5 = sum(same_top(x, y) for x, y in zip(a, b, strict=True))
     return Parity(
         len(rhos),
         sum(len(x) for x in a),
+        diff,
+        min(rs),
         min(rhos),
         float(np.mean(rhos)),
         top5,
-        min(rhos) >= RHO_MIN and top5 == len(rhos),
+        diff <= SCORE_TOL and min(rs) >= PEARSON_MIN and top5 == len(rhos),
     )
 
 
@@ -129,8 +153,14 @@ def run(out: Path, url: str, dest: Path) -> Parity:
     p = compare(local, remote)
     rep = {**asdict(p), "model_local": MODEL, "model_workers_ai": "@cf/baai/bge-reranker-base"}
     rep["neurons_reported"] = neurons
-    rep["per_query_rho"] = [
-        float(spearmanr(x, y).statistic) for x, y in zip(local, remote, strict=True)
+    rep["per_query"] = [
+        {
+            "rho": float(spearmanr(x, y).statistic),
+            "pearson": float(np.corrcoef(x, y)[0, 1]),
+            "max_abs_diff": float(np.abs(x - y).max()),
+            "top5_agree": same_top(x, y),
+        }
+        for x, y in zip(local, remote, strict=True)
     ]
     dest.write_text(json.dumps(rep, indent=1) + "\n", encoding="utf-8")
     return p
