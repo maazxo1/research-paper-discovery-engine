@@ -10,6 +10,8 @@ DATA = REPO / "data"  # raw downloads and caches (gitignored)
 OUT = REPO / "out"  # pipeline products handed to the TypeScript index builder (gitignored)
 RAW_LITSEARCH = DATA / "raw" / "litsearch"
 RAW_OPENALEX = DATA / "raw" / "openalex"
+#: Expert-graded collections used to check the LLM judges (CSFCube, TREC-COVID).
+RAW_CALIBRATION = DATA / "raw" / "calibration"
 SAMPLE = OUT / "sample"
 FULL = OUT / "full"
 PROFILES = {"sample": SAMPLE, "full": FULL}

@@ -11,7 +11,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from rpde_pipeline import corpus, durable
-from rpde_pipeline.judge import run as judge_run
+from rpde_pipeline.judge import jsonlog
 from rpde_pipeline.normalize import Paper
 from rpde_pipeline.selection import Era, Stratum, fetch_selected
 from rpde_pipeline.sources.openalex import OpenAlexClient
@@ -90,8 +90,8 @@ def test_judgement_log_survives_a_torn_tail(tmp_path: Path) -> None:
         b"\x00\x00\x00\x00\n"
         b'{"qid": 0, "doc": 2, "M": 2, "T"'  # cut mid-write
     )
-    assert [(r["qid"], r["doc"]) for r in judge_run._judged(log)] == [(0, 1)]
-    judge_run._end_with_newline(log)
+    assert [(r["qid"], r["doc"]) for r in jsonlog.read_log(log)] == [(0, 1)]
+    jsonlog.end_with_newline(log)
     with log.open("a", encoding="utf-8", newline="\n") as f:
         f.write('{"qid": 0, "doc": 3, "M": 3, "T": 3, "O": 3}\n')
-    assert [r["doc"] for r in judge_run._judged(log)] == [1, 3]
+    assert [r["doc"] for r in jsonlog.read_log(log)] == [1, 3]

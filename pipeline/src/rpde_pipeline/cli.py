@@ -16,6 +16,8 @@ rpde {sample,full} judge pool --site d  pooled top 30 of lexical, dense, RRF, LT
 rpde {sample,full} judge run [--model]  UMBRELA judgements on local Ollama models (resumable)
 rpde {sample,full} judge audit          300 balanced pairs for the human audit (label-ui)
 rpde {sample,full} judge report         judge-vs-judge and judge-vs-human agreement (kappa)
+rpde {sample,full} judge calibrate prepare|run|report
+                                        judges vs expert grades (CSFCube, TREC-COVID)
 rpde eval litsearch [--skip-embed]      LitSearch ablation rows → docs/results (doc 08 §4)
 rpde eval bakeoff                       embedder bake-off, exact dense (doc 08 §5, ADR-009)
 """
@@ -148,6 +150,9 @@ def _judge_parser(stages: Any) -> None:
     jr.add_argument("--model", action="append", help="Ollama model (default: both judges)")
     steps.add_parser("audit", help="sample the human audit pairs")
     steps.add_parser("report", help="agreement between judges and with the human labels")
+    cal = steps.add_parser("calibrate", help="judges vs expert grades (CSFCube, TREC-COVID)")
+    cal.add_argument("calibrate_step", choices=("prepare", "run", "report"))
+    cal.add_argument("--model", action="append", help="Ollama model (default: both judges)")
 
 
 def _judge(args: argparse.Namespace) -> int:
@@ -168,6 +173,17 @@ def _judge(args: argparse.Namespace) -> int:
         print(run.write_audit(out, run.audit_sample(a, b)))
     elif args.judge_step == "report":
         print(json.dumps(run.report(out), indent=1))
+    elif args.judge_step == "calibrate":
+        from rpde_pipeline.config import RAW_CALIBRATION
+        from rpde_pipeline.judge import calibrate
+
+        if args.calibrate_step == "prepare":
+            print(calibrate.prepare(out, RAW_CALIBRATION))
+        elif args.calibrate_step == "run":
+            for m in args.model or JUDGES:
+                print(m, calibrate.run(out, m), "graded")
+        else:
+            print(json.dumps(calibrate.report(out), indent=1))
     return 0
 
 
