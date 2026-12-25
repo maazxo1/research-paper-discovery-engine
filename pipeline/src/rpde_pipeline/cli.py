@@ -322,7 +322,7 @@ def _index(profile: str) -> int:
     vectors_path = out / "vectors.f16.npy"
     # The manifest will name EMBEDDER as the model of these vectors: prove it.
     check_tag(vectors_path, matrix_tag(EMBEDDER.hf_name, EMBEDDER.dim, None))
-    x = np.load(vectors_path).astype(np.float32)
+    x = np.load(vectors_path, mmap_mode="r")  # float16; every step reads it in blocks
     if x.shape[0] != len(papers):
         raise SystemExit(f"vectors ({x.shape[0]}) do not match corpus ({len(papers)})")
     feats = features.compute(papers, AS_OF_YEAR)

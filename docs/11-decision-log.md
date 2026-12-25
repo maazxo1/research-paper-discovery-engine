@@ -50,6 +50,7 @@
 | 034 | Learned ranker: popularity-balanced CitCtx training; ships only if it beats fusion on judged queries | Accepted |
 | 035 | LTR on judged generated queries ships | Accepted |
 | 036 | Streaming index builder: indexing blocked by term hash | Accepted |
+| 037 | Vector clustering reads a memory map in blocks | Accepted |
 
 ---
 
@@ -304,6 +305,17 @@
 - **Evidence:** On the sample the output is byte-identical to the old builder's (`sha256_tree` `bc2e5967…`), and to itself for 1, 4 and 64 partitions on the fixture. Peak memory with small row groups and a 512 MB heap limit: 0.31 GB at 30,000 papers, 0.51 GB at 98,821, in the same build time (66 s). A straight line through those two points gives about 3 GB at 1M; that is an extrapolation until the full build has run (`build-report.json` records `peakRssBytes`).
 - **Alternatives:** blocks by document with a k-way merge (the textbook form; needs a merge and a term dictionary per block); a larger heap (leaves the `Map` limit and the runner limit); SQLite or DuckDB for the sort (a second engine for one step, and impacts would still be computed in TypeScript).
 - **Consequences:** The build needs temporary disk space, 16 bytes per (document, term) pair. Two terms with the same 64-bit hash cannot be told apart by their text; a collision is detected, and stops the build, when both occur in one document or when one is a bigram and the other is not. The chance of any collision among 30M terms is about 2 in 100,000.
+
+## ADR-037: Vector clustering reads a memory map in blocks
+- **Status:** Accepted · 2026-12-25 (Phase 3.3; doc 04 §8)
+- **Context:** `build_ivf` and its ANN gate each made full float32 copies of the vectors: 4.3 GB per copy at 1,044,636 × 1024, with up to three alive at once. That does not fit the 15.6 GB build PC next to the rest of the pipeline.
+- **Decision:**
+  1. The vectors stay a memory-mapped float16 file. Rows become float32 in blocks of 32,768, or one cluster at a time for the centroid means.
+  2. K-means trains on at most 256 rows per centroid. faiss already did this by default; the pipeline now draws the same sample itself (faiss's seeded permutation), so the full matrix is never loaded. Every row is then assigned in blocks.
+  3. The ANN gate finds the exact neighbours of its 1,000 query papers in one blocked pass, keeping only the best 100 per query.
+- **Evidence:** On the 98,821-paper sample, the order-dependent codes, centroids, scales and cluster boundaries are byte-identical to the previous export, and the gate gives the same numbers (10@100 0.9313, 100@100 0.7295). Build 3.6 s, gate 8.9 s. The largest array at 1M is the training sample, about 2.2 GB; the 1M run has not been measured yet.
+- **Alternatives:** fewer training rows per centroid (less memory, but a different index); k-means on the GPU (faiss has no GPU package for Windows); mini-batch k-means (another algorithm to validate for no gain at this size).
+- **Consequences:** The index does not change, so earlier evaluation results stay valid. `ROW_CHUNK` trades memory for speed only.
 
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).

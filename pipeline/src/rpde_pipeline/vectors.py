@@ -12,11 +12,16 @@ values the TypeScript functions produce:
 - int8: scale = max|v| / 127 (1 for a zero vector), q = round-half-up(v / scale)
   (= `quantizeI8`, which uses JS `Math.round`);
 - f16: numpy's float16 cast (round to nearest even, = `f32ToF16`).
+
+Memory (ADR-037): `x` may be a memory-mapped float16 matrix. Rows become float32 only in
+blocks of ROW_CHUNK, or one cluster at a time; the largest array held is the k-means training
+sample (TRAIN_PER_CENTROID x K rows, about 2.2 GB for 1M papers).
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 import numpy as np
@@ -27,12 +32,15 @@ log = logging.getLogger(__name__)
 F32 = npt.NDArray[np.float32]
 I8 = npt.NDArray[np.int8]
 I64 = npt.NDArray[np.int64]
+Matrix = npt.NDArray[np.floating]  # float32 in memory, or a float16 memory map
 
 DOCS_PER_CLUSTER = 488  # 488 x 128 B of codes ~ 62 KB per cluster file (doc 04 §2)
 BALANCE_FACTOR = 2.0  # split clusters larger than 2 x the mean size (doc 04 §8)
 NPROBE = 8  # the minimum the Worker probes; it probes up to NPROBE_MAX when packs leave room
 NPROBE_MAX = 12
 TOP = 100
+TRAIN_PER_CENTROID = 256  # k-means training sample per centroid (faiss's own default)
+ROW_CHUNK = 32_768  # rows converted to float32 at a time (128 MB at 1024-d)
 MIN_ANN_10_AT_100 = 0.80  # build gate (doc 04 §8)
 
 
@@ -54,20 +62,53 @@ def l2n(x: F32) -> F32:
     return (x / np.maximum(n, 1e-12)).astype(np.float32)
 
 
-def _kmeans(p: F32, k: int, seed: int) -> tuple[F32, I64]:
+def unit_rows(x: Matrix, sel: slice | I64) -> F32:
+    """The selected rows, as float32 unit vectors."""
+    return l2n(np.asarray(x[sel], dtype=np.float32))
+
+
+def _blocks(n: int) -> Iterator[slice]:
+    for start in range(0, n, ROW_CHUNK):
+        yield slice(start, min(start + ROW_CHUNK, n))
+
+
+def _training_rows(n: int, k: int, seed: int) -> I64 | slice:
+    """The rows k-means trains on. This is the sample faiss itself would draw from the full
+    matrix (first TRAIN_PER_CENTROID x k entries of its seeded permutation), drawn here so
+    that the full matrix never has to be in memory."""
     import faiss
 
-    km = faiss.Kmeans(p.shape[1], k, niter=25, spherical=True, seed=seed, verbose=False)
-    km.train(p)
-    _, assign = km.index.search(p, 1)
-    if km.centroids is None:
-        raise RuntimeError("faiss k-means produced no centroids")
-    return km.centroids.astype(np.float32), assign[:, 0].astype(np.int64)
+    want = TRAIN_PER_CENTROID * k
+    if n <= want:
+        return slice(0, n)
+    perm = np.empty(n, dtype=np.int32)
+    faiss.rand_perm(faiss.swig_ptr(perm), n, seed)  # type: ignore[attr-defined]
+    return perm[:want].astype(np.int64)
 
 
-def balanced_kmeans(p: F32, k: int, seed: int = 1234) -> I64:
+def _kmeans(x: Matrix, k: int, seed: int) -> I64:
+    """Spherical k-means on a sample of the rows; returns the nearest centroid of every row."""
+    import faiss
+
+    km = faiss.Kmeans(
+        x.shape[1],
+        k,
+        niter=25,
+        spherical=True,
+        seed=seed,
+        verbose=False,
+        max_points_per_centroid=TRAIN_PER_CENTROID,
+    )
+    km.train(unit_rows(x, _training_rows(len(x), k, seed)))
+    assign = np.empty(len(x), dtype=np.int64)
+    for block in _blocks(len(x)):
+        assign[block] = km.index.search(unit_rows(x, block), 1)[1][:, 0]
+    return assign
+
+
+def balanced_kmeans(p: Matrix, k: int, seed: int = 1234) -> I64:
     """Spherical k-means, then split every cluster over BALANCE_FACTOR x the mean size."""
-    _, assign = _kmeans(p, k, seed)
+    assign = _kmeans(p, k, seed)
     limit = BALANCE_FACTOR * len(p) / k
     next_id = int(assign.max()) + 1
     changed = True
@@ -77,7 +118,7 @@ def balanced_kmeans(p: F32, k: int, seed: int = 1234) -> I64:
         for c in np.flatnonzero(sizes > limit):
             members = np.flatnonzero(assign == c)
             parts = int(np.ceil(len(members) / (len(p) / k)))
-            _, sub = _kmeans(p[members], parts, seed + int(c))
+            sub = _kmeans(p[members], parts, seed + int(c))
             for s in range(1, parts):
                 assign[members[sub == s]] = next_id
                 next_id += 1
@@ -107,19 +148,34 @@ class Ivf:
     codes: npt.NDArray[np.uint8]  # N x D/8 (doc-id order)
 
 
+def _centroids(x: Matrix, assign: I64, n_k: int) -> F32:
+    """Unit mean vector of every cluster, reading one cluster's rows at a time."""
+    by_cluster = np.argsort(assign, kind="stable")  # rows ascending inside a cluster
+    ends = np.cumsum(np.bincount(assign, minlength=n_k))
+    means = [unit_rows(x, rows).mean(axis=0) for rows in np.split(by_cluster, ends[:-1])]
+    return l2n(np.stack(means).astype(np.float32))
+
+
+def _codes(x: Matrix) -> npt.NDArray[np.uint8]:
+    """Sign codes of every row, in row order."""
+    codes = np.empty((len(x), (x.shape[1] + 7) // 8), dtype=np.uint8)
+    for block in _blocks(len(x)):
+        codes[block] = sign_codes(unit_rows(x, block))
+    return codes
+
+
 def build_ivf(
-    x: F32,
+    x: Matrix,
     years: npt.NDArray[np.int64],
     seed: int = 1234,
     docs_per_cluster: int = DOCS_PER_CLUSTER,
 ) -> Ivf:
     """Cluster in the full space, order docs cluster-major (year descending inside a cluster),
     encode."""
-    x = l2n(x)
     k = max(1, round(len(x) / docs_per_cluster))
     assign = balanced_kmeans(x, k, seed)
     n_k = int(assign.max()) + 1
-    cents = l2n(np.stack([x[assign == c].mean(axis=0) for c in range(n_k)]).astype(np.float32))
+    cents = _centroids(x, assign, n_k)
     # Neighbouring clusters get neighbouring ids: order clusters along the first principal
     # direction of the centroids, so similar papers share card/doc/graph blocks.
     centred = cents - cents.mean(axis=0)
@@ -139,7 +195,7 @@ def build_ivf(
         first_doc=first_doc,
         centroids_q=cq,
         centroids_scale=cs.astype(np.float16).astype(np.float32),
-        codes=sign_codes(x[order]),
+        codes=_codes(x)[order],
     )
 
 
@@ -181,23 +237,48 @@ class AnnQuality:
     n_queries: int
 
 
+def exact_top(x: Matrix, rows: I64, top: int) -> I64:
+    """The `top` nearest other rows (exact cosine) of each query row, best first; ties keep the
+    lower row. One pass over the matrix scores all queries, keeping only the best so far."""
+    q = unit_rows(x, rows)
+    top = min(top, len(x) - 1)
+    best_s = np.full((len(rows), top), -np.inf, dtype=np.float32)
+    best_i = np.full((len(rows), top), len(x), dtype=np.int64)
+    for block in _blocks(len(x)):
+        s = q @ unit_rows(x, block).T
+        own = np.flatnonzero((rows >= block.start) & (rows < block.stop))
+        s[own, rows[own] - block.start] = -np.inf
+        for r in range(len(rows)):
+            # Only rows at least as good as the current worst can enter (ties included), which
+            # after the first block leaves very little to sort.
+            floor = best_s[r, -1]
+            if s.shape[1] > top:
+                floor = max(floor, np.partition(s[r], -top)[-top])
+            new = np.flatnonzero(s[r] >= floor)
+            scores = np.concatenate([best_s[r], s[r, new]])
+            ids = np.concatenate([best_i[r], new + block.start])
+            keep = np.lexsort((ids, -scores))[:top]
+            best_s[r], best_i[r] = scores[keep], ids[keep]
+    return best_i
+
+
 def ann_quality(
-    ivf: Ivf, x: F32, nprobe: int = NPROBE, n_queries: int = 1000, seed: int = 7
+    ivf: Ivf, x: Matrix, nprobe: int = NPROBE, n_queries: int = 1000, seed: int = 7
 ) -> AnnQuality:
     """Build gate (doc 04 §8). Each query is a held-out paper's vector; the paper itself is
     excluded from both lists. 10@100 is the standard measure for a candidate generator whose
     output a ranker reorders; exact top-100 overlap is reported but not gated, because no
     compact code preserves the order of near-ties at rank 100 (doc 04 §8.1)."""
-    x = l2n(x)
     rng = np.random.default_rng(seed)
     rows = rng.choice(len(x), size=min(n_queries, len(x)), replace=False)
     doc_of_row = np.empty(len(x), dtype=np.int64)
     doc_of_row[ivf.order] = np.arange(len(x))
     hit10 = hit100 = 0
-    for r in rows:
-        exact = np.argsort(-(x @ x[r]), kind="stable")
-        exact_docs = doc_of_row[exact[exact != r][:TOP]]
-        got = [d for d in ivf_search(ivf, x[r], nprobe, TOP + 1).tolist() if d != doc_of_row[r]]
+    exact = exact_top(x, rows, TOP)
+    queries = unit_rows(x, rows)
+    for r, q, near in zip(rows, queries, exact, strict=True):
+        exact_docs = doc_of_row[near]
+        got = [d for d in ivf_search(ivf, q, nprobe, TOP + 1).tolist() if d != doc_of_row[r]]
         got_set = set(got[:TOP])
         hit10 += sum(1 for d in exact_docs[:10].tolist() if d in got_set)
         hit100 += sum(1 for d in exact_docs.tolist() if d in got_set)
