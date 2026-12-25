@@ -304,9 +304,10 @@ describe("BudgetDO: nonces, rate limits, borrowing, purge", () => {
 
   it("purges expired nonces and counters", async () => {
     const stub = budget(env);
-    const T = Date.UTC(2026, 0, 5, 12);
+    // A clock ahead of the real one: rows that expire in the real past would set an overdue
+    // alarm, which could fire and purge them while this test counts.
+    const T = Date.now() + 86_400_000;
     const s = Math.floor(T / 1000);
-    // Rows from the tests above expire later (real clock): count relative to them.
     const base = await stub.purge(T);
     await stub.claim("old", s + 10, T);
     await stub.claim("new", s + 1000, T);
