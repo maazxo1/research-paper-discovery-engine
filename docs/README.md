@@ -2,7 +2,7 @@
 
 A research-grade academic search and discovery engine for ~1M Computer Science papers, running on Cloudflare's edge **at zero cost**. It combines:
 - hybrid retrieval (BM25F + dense ANN)
-- a learned ranking cascade (RRF → GBDT LTR → adaptive cross-encoder)
+- a learned ranking cascade (RRF → GBDT LTR → cross-encoder)
 - citation-graph intelligence
 - agentic Deep Search
 
@@ -16,7 +16,7 @@ The index is a **custom storage engine**: immutable binary segments served from 
 | 03 | [**Architecture**](03-architecture.md) | **Main design.** Drivers, free-tier budget, C4 diagrams, request flows, degradation, security, scaling, repo layout |
 | 04 | [Storage and index format spec](04-storage-and-index-format.md) | Normative binary formats (doc store, columns, inverted index, IVF, CSR graph, ID map), D1 + DO schemas, size budget |
 | 05 | [Data pipeline](05-data-pipeline.md) | Sourcing, normalisation, dedup, local-GPU embeddings + parity, graph metrics, index build, daily delta, weekly compaction, licensing |
-| 06 | [Search and ranking](06-search-ranking.md) | Query parsing, candidate generation, RRF, features, LTR, adaptive rerank, Deep/Ask, CPU and neuron budgets |
+| 06 | [Search and ranking](06-search-ranking.md) | Query parsing, candidate generation, RRF, features, LTR, rerank, Deep/Ask, CPU and neuron budgets |
 | 07 | [API spec](07-api-spec.md) | Worker API (`/v1`, RFC 9457 errors, OpenAPI) + static index paths |
 | 08 | [Evaluation plan](08-evaluation-plan.md) | Retrieval ablations, storage-engine experiments, budget/latency tests, CI gates |
 | 09 | [Deployment and ops](09-deployment-ops.md) | Free resources, wrangler config, CI/CD, migrations, observability, SLOs, runbooks, $0 guarantee |

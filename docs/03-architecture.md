@@ -238,7 +238,7 @@ Structured JSON logs with `request_id`, `index_version`, per-stage timing, `work
 | Dimension | v1 | Ceiling on Free | Scale-up path |
 |---|---|---|---|
 | Papers | ~1M | ~1.1–1.2M (file-count bound) | Merge structures into fewer files (doc blocks embed CSR/sim), 1024-doc blocks → ~2M. Beyond that, see [14](14-appendix-scale-up-variant.md). |
-| Searches/day | — | ~45k (request cap; two Worker requests per search, ADR-031), ~1k reranked (neurons) | Rerank only when the QPP predicts benefit ([06](06-search-ranking.md) §7) |
+| Searches/day | — | ~45k (request cap; two Worker requests per search, ADR-031), ~3k reranked (neurons) | Rerank every first page until the bucket is empty, then keep the ranker's order ([06](06-search-ranking.md) §7) |
 | Deep runs/day | — | ~7 (gpt-oss-20b) to ~30 (3B model) shared | BYOK unlimited |
 | New papers/day | ~1.5k | ~5k (D1 write budget) | Twice-weekly compaction |
 

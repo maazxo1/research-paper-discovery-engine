@@ -69,11 +69,10 @@ async function search(q: string, qs = "", bindings?: Env, extra: Record<string, 
     rerank_token?: string;
     rerank_docs?: number[];
     results: { doc: number }[];
-    stats: { qpp: string | null };
+    stats: { rerank: string | null };
   };
 }
 
-/** A question (class "natural"): rule v1 reranks it while the budget is above 30%. */
 const QUESTION = "how do language models learn from very long documents";
 
 /** Fake Workers AI: scores each context by `score(text)`, or behaves badly. */
@@ -158,7 +157,7 @@ describe("rerank tokens", () => {
 describe("the rank step issues rerank tokens", () => {
   it("for a natural-language question with budget left", async () => {
     const body = await search(QUESTION);
-    expect(body.stats.qpp).toBe("rerank");
+    expect(body.stats.rerank).toBe("rerank");
     expect(body.rerank_token).toMatch(/^v1\./);
     const { claims } = itemsFor(body.rerank_token as string);
     expect(claims.q).toBe(QUESTION);
@@ -348,7 +347,7 @@ describe("when the rerank budget is spent", () => {
   it("the rank step issues no token", async () => {
     // Spent by the test above (rerank, and reserve in case it is after 18:00 UTC).
     const body = await search(QUESTION);
-    expect(body.stats.qpp).toBe("skip-budget");
+    expect(body.stats.rerank).toBe("skip-budget");
     expect(body.rerank_token).toBeUndefined();
   });
 });

@@ -56,14 +56,14 @@ Two kinds of claims need evidence:
 | D | C + LTR (text features) | | | | | | |
 | E | C + LTR (+ graph/impact features) | | | | | | |
 | F | E + citation expansion (Deep path only; measured to justify keeping it out of standard) | | | | | | |
-| G | E + cross-encoder always (title + 1,200 chars) |
-| G1 | E + cross-encoder always (title + 300-char card snippet) | | | | | | |
-| H | E + adaptive cross-encoder on card snippets (production standard) | | | | | | |
+| G | E + cross-encoder always (title + 1,200 chars) | | | | | | |
+| G1 | E + cross-encoder always (title + 300-char card snippet; production standard, ADR-039) | | | | | | |
+| H | E + cross-encoder with skip rule v1 (rejected: it never skips, ADR-039) | | | | | | |
 | I | Deep Search (3B LLM) | | | | | | |
 | J | Deep Search (gpt-oss-20b) | | | | | | |
 | K | I + listwise LLM rerank | | | | | | |
 
-**Measured:** rows A–C on the sample index are in [results/litsearch-sample.md](results/litsearch-sample.md) (`uv run rpde eval litsearch`, step 2.6), with the tokenizer ablation and paired tests. A→A3 answers RQ4 (cost of our lexical engineering choices). B→B1 answers RQ5. G vs G1 measures what the shorter rerank text (ADR-025) costs in quality; G1 vs H gives quality per neuron (RQ3). Feature-group importance (gain + drop-group retraining) answers RQ2.
+**Measured:** rows A–C on the sample index are in [results/litsearch-sample.md](results/litsearch-sample.md) (`uv run rpde eval litsearch`, step 2.6), with the tokenizer ablation and paired tests. A→A3 answers RQ4 (cost of our lexical engineering choices). B→B1 answers RQ5. G vs G1 measures what the shorter rerank text (ADR-025) costs in quality; G1 vs H tested the skip rule (RQ3): it skipped no query, so the two rows are equal (ADR-039). Feature-group importance (gain + drop-group retraining) answers RQ2.
 
 ## 5. Embedder bake-off (Phase 1)
 Candidates available both on Workers AI and as open weights: `bge-m3`, `qwen3-embedding-0.6b`, `embeddinggemma-300m`. Protocol: a 100k-paper sub-corpus containing all LitSearch gold papers, dense exact retrieval. Report R@20 / nDCG@10, neurons per 1k queries, dimension (index size), and local-GPU embedding throughput. **Selection: quality first, then index size, then neurons.** The decision is recorded as ADR-009 / ADR-030: Qwen3-Embedding-0.6B, R@20 0.692 vs 0.613 for bge-m3 (p_Holm 0.0002) at the same index size ([results](results/embedder-bakeoff.md)). Because the bake-off ran on the LitSearch queries, LitSearch numbers after the switch are not strictly held out; the report says so.

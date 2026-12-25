@@ -52,6 +52,7 @@
 | 036 | Streaming index builder: indexing blocked by term hash | Accepted |
 | 037 | Vector clustering reads a memory map in blocks | Accepted |
 | 038 | Graph features, similar papers and export are columnar and blocked | Accepted |
+| 039 | The rerank blend weight is chosen on judged queries, and rerank ships only if it helps | Proposed |
 
 ---
 
@@ -329,6 +330,21 @@
 - **Evidence:** On the 98,821-paper sample, `docs.parquet`, `graph.parquet`, all eight arrays, the benchmark queries and `meta.json` are identical to the previous export (80 s, peak working set 3.1 GB, a large part of it CUDA and BLAS libraries). The 1M run has not been measured yet.
 - **Alternatives:** DuckDB or Polars for the joins (another engine for what a few NumPy calls do); ignoring very highly cited papers in the shared-reference signal (cheaper, but changes the result; IDF weighting already makes them count little).
 - **Consequences:** Exact embedding neighbours still compare all papers with all papers. That takes minutes on the GPU but far too long on a CPU-only GitHub runner, so the weekly merge (Phase 4) must update similar papers incrementally.
+
+## ADR-039: The rerank blend weight is chosen on judged queries, and rerank ships only if it helps
+- **Status:** Accepted · 2026-12-25 (Phase 3.8; doc 06 §6-7; amends ADR-033's α and skip rule). The decision rule below was written before any result was seen.
+- **Context:** The adaptive rerank (ADR-033) is built but was never measured: α = 0.5 is a placeholder. ADR-034 has since shown that settings tuned on CitCtx mislead the ranker, so α should not be tuned there as first planned. Workers AI documents a newer `@cf/baai/bge-reranker-base-v2`, but on 2026-12-25 the API answered "No such model" and the account's model list did not contain it, so `bge-reranker-base` is the only candidate. The literature does not settle whether blending helps: Askari et al. (arXiv 2301.09728) report that a linear combination with BM25 can lower a cross-encoder's effectiveness, and Jacob et al. (arXiv 2411.11767) that reranking deeper eventually hurts.
+- **Decision rule (fixed in advance):**
+  1. *Input:* what production sends: the first page (20 papers) in the learned ranker's order, title + card snippet.
+  2. *Choice:* α in {0, 0.1, … 1} with the best popularity-stratified nDCG@10 on judged-dev; ties go to the smaller α. α = 0 means "do not rerank".
+  3. *Ship gate:* on judged-test, reranking every query must beat the ranker's order (paired randomisation, p < 0.05) and must not be worse on the two least-cited strata. The same gate as ADR-035.
+  4. *Adaptive rule:* QPP rule v1 is reported on judged-test as share of queries reranked and share of the gain kept.
+  5. LitSearch rows G (title + 1,200 characters), G1 (card snippet) and H (adaptive) are run once afterwards and reported whatever they say.
+- **Known bias:** the labels come from Qwen3-8B, and the ranker was trained on the same judge, which may favour the ranker over a cross-encoder it has never seen. LitSearch, with human-made labels, is the check on that.
+- **Result:** α = 0.4 was best on judged-dev (stratified nDCG@10 0.812 → 0.820). On judged-test the gate passed: 0.815 → 0.828, p = 0.005, and 0.788 → 0.810 on the two least-cited strata. On LitSearch, run once, the same setting gives 0.464 → 0.471, which is not significant (p = 0.30). So the rerank ships with a gain shown on the judged queries only.
+- **The skip rule is dropped.** Rule v1 reranked 100% of the judged-test and LitSearch queries, so row H equals row G1. On judged-dev neither engine overlap, score gap, query class nor length correlated significantly with the gain (strongest: overlap, ρ = −0.14, p = 0.12). Production now reranks every first page while the day's bucket lasts, about 3,000 a day at ~0.9 neurons each. Rule v1 stays in `tools/eval-runner` so row H can be reproduced.
+- **Longer text is better on LitSearch, and is left open.** Row G (1,200 characters) scores 0.504 against row E's 0.464 (Holm p = 0.003). *Disclosure:* that result prompted a follow-up on the judged queries at 300, 600 and 1,200 characters: dev 0.820, 0.823, 0.829; test 0.828, 0.832, 0.832 (300 vs 1,200: p = 0.30). A later switch to longer text would therefore be partly guided by LitSearch, and its LitSearch score could no longer be called held out.
+- **Why not now:** the browser only has the 300-character snippet. Full doc blocks would add 2 to 3.6 MB per search, and the static route ignores byte ranges (it answers 200 with the whole file). The workable form is a separate store with the rest of the text, fetched after the first results show: about 0.8 MB more per new search on the sample and about 2,040 more files at 1M papers, with ~3x the neurons per call. How many blocks a page touches at 1M papers is unknown until that index exists, so the choice is made then. The store is additive: no existing file changes.
 
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).

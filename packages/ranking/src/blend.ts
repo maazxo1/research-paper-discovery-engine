@@ -1,9 +1,10 @@
 /**
  * The rerank blend (doc 06 §6): final = α·z(ce) + (1 − α)·z(ltr), each score list
- * standardised over the reranked items. α is tuned on CitCtx-dev (plan step 3.8).
+ * standardised over the reranked items. α is chosen by `rpde … rerank tune`.
  */
 
-export const DEFAULT_ALPHA = 0.5;
+/** Best on the judged dev queries, and confirmed on the judged test queries (ADR-039). */
+export const DEFAULT_ALPHA = 0.4;
 
 /**
  * Below this standard deviation a list counts as flat. The scores are O(1) logits, so a

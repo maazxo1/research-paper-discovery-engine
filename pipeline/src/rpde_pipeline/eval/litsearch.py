@@ -59,10 +59,14 @@ ROWS: dict[str, str] = {
     "B1": "Dense IVF, 8–12 probes + 1-bit asymmetric scoring (production dense, ADR-027)",
     "C0": "RRF(A3, B1), weights by query class (production quick mode, ADR-029)",
     "C": "C0 + cluster diversification of the first 20 (removed by ADR-029)",
-    "E": "C0 reordered by the learned ranker (LambdaMART on judged generated queries, doc 15)",
+    "E": "C0 reordered by the learned ranker (LambdaMART on judged generated queries, "
+    "text features only: row D of doc 08)",
     "E0": "C0 reordered by the CitCtx-trained ranker, unweighted (superseded, ADR-034)",
     "E2": "C0 reordered by the CitCtx-trained ranker, popularity-balanced, no citation graph"
     " (superseded, ADR-034)",
+    "G": "E + cross-encoder on every query, title + 1,200 characters (reference; ADR-039)",
+    "G1": "E + cross-encoder on every query, title + card snippet (production; ADR-039)",
+    "H": "E + cross-encoder with skip rule v1, card snippet (rejected: it never skips; ADR-039)",
 }
 TOKENIZER_ROWS: dict[str, str] = {
     "T0": "Porter2 (Snowball) + bigrams (production analyzer)",
@@ -82,6 +86,9 @@ COMPARISONS: list[tuple[str, str]] = [
     ("C0", "E"),
     ("C0", "E0"),
     ("C0", "E2"),
+    ("E", "G"),
+    ("E", "G1"),
+    ("E", "H"),
     ("T1", "T0"),
     ("T1", "T2"),
     ("T1", "T3"),

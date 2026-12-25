@@ -16,16 +16,17 @@ import {
 } from "@rpde/search";
 import type { QuickRun } from "./quick.js";
 
-export function ltrOrder(
+/** The served order and the model score of every ranked paper. */
+export function ltrRanking(
   model: LtrModel,
   plan: Plan,
   r: QuickRun,
   nDocs: number,
   lookup: StaticLookup,
-): PoolEntry[] {
+): { readonly pool: PoolEntry[]; readonly scores: ReadonlyMap<number, number> } {
   const q = querySignals(plan, r.lex?.df ?? new Map(), nDocs, BROWSER_BUDGET.maxTerms);
   const signals = wireLists({ lex: r.lex, dense: r.dense });
-  return ltrReorder(
+  const { pool, ranked, scores } = ltrReorder(
     r.fusedNoDiv,
     (e) => e.id < DELTA_ID_BASE,
     (ranked) => {
@@ -34,5 +35,9 @@ export function ltrOrder(
       predictBatch(model.forest, x, ranked.length, out);
       return out;
     },
-  ).pool;
+  );
+  return { pool, scores: new Map(ranked.map((e, k) => [e.id, scores[k] as number])) };
 }
+
+export const ltrOrder = (...args: Parameters<typeof ltrRanking>): PoolEntry[] =>
+  ltrRanking(...args).pool;

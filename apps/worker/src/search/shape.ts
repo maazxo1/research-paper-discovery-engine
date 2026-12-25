@@ -22,13 +22,11 @@ import {
   facets,
   fuse,
   ltrReorder,
-  overlapAt10,
   type PoolEntry,
-  type QppDecision,
-  qppDecide,
   querySignals,
   RERANK_TOP,
-  scoreGap,
+  type RerankDecision,
+  rerankDecide,
   sortPool,
 } from "@rpde/search";
 import type { IndexState } from "../index-state.js";
@@ -214,10 +212,10 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
     };
   });
 
-  // Adaptive cascade (doc 06 §7): a rerank token for the top results when it should help.
+  // Rerank (doc 06 §7): a token for the top results while the day's budget lasts.
   let rerankToken: string | null = null;
   let rerankDocs: number[] = [];
-  let qpp: QppDecision | null = null;
+  let rerank: RerankDecision | null = null;
   // Not for the browser's early keyword-only answer: the full answer replaces it moments later.
   if (ltr !== null && p.page === 1 && s.rerank !== undefined && !degraded.has("dense_pending")) {
     // The first page's base papers (at most 25): the browser has their titles and snippets.
@@ -230,14 +228,8 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
       return null;
     });
     if (cfg !== null) {
-      qpp = qppDecide({
-        queryClass: plan.class,
-        overlap10: overlapAt10(c.lex, c.dense),
-        gap: scoreGap(scores),
-        budgetLeft: cfg.share,
-        candidates: top.length,
-      });
-      if (qpp === "rerank") {
+      rerank = rerankDecide(top.length, cfg.share);
+      if (rerank === "rerank") {
         rerankDocs = top.map((e) => e.id);
         rerankToken = await signToken(cfg.key, {
           q: p.q,
@@ -279,7 +271,7 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
             delta_rows_read: delta?.rowsRead ?? 0,
             features_loaded: prep.loaded.length,
             ltr_model: ltr?.model.meta.modelVersion ?? null,
-            qpp,
+            rerank,
           },
         }
       : {}),

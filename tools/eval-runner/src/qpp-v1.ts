@@ -1,11 +1,11 @@
 /**
- * Query performance prediction for the adaptive cascade (doc 06 §7, rule v1): rerank only
- * when it is likely to help and the rerank budget allows it. The signals are cheap and
- * already computed by the time the rank step runs.
+ * The retired skip rule (rule v1, ADR-033), kept so its evaluation can be reproduced: it was
+ * meant to skip the cross-encoder on "easy" queries, but it skipped none of the judged or
+ * LitSearch queries, and none of its signals predicted the gain (ADR-039). The Worker uses
+ * `rerankDecide` from `@rpde/search`.
  */
+import { RERANK_TOP } from "@rpde/search";
 
-/** How many top results the cross-encoder reranks (doc 06 §6). */
-export const RERANK_TOP = 25;
 /** Lexical and dense agree on at least this share of their top 10: an "easy" query. */
 export const EASY_OVERLAP = 0.6;
 /** LTR gap between rank 1 and rank 10, in standard deviations of the top-25 scores. */
@@ -47,7 +47,7 @@ export function scoreGap(scores: ArrayLike<number>): number {
   return sd === 0 ? 0 : ((top[0] as number) - (top[9] as number)) / sd;
 }
 
-/** Rule v1 (doc 06 §7). Pure, so the decision can be logged and evaluated offline. */
+/** Rule v1 as built in ADR-033. */
 export function qppDecide(s: QppSignals): QppDecision {
   if (s.candidates < 2) return "skip-few";
   if (!(s.budgetLeft > 0)) return "skip-budget";

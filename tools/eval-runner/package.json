@@ -12,7 +12,8 @@
     "warm": "tsx src/warm.ts",
     "ltr": "tsx src/ltr.ts",
     "pool": "tsx src/pool.ts",
-    "behaviour": "tsx src/behaviour.ts"
+    "behaviour": "tsx src/behaviour.ts",
+    "rerank": "tsx src/rerank.ts"
   },
   "dependencies": {
     "@rpde/index-access": "workspace:*",

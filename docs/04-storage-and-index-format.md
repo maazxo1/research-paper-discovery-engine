@@ -25,7 +25,7 @@ erDiagram
 ### 1.1 Logical → physical mapping
 | Logical entity | Base segment (immutable, static assets) | Delta / mutable (D1, DO) |
 |---|---|---|
-| PAPER display data (result cards) | Card store (§5.1), read by the browser and by the rerank call | `delta_papers` |
+| PAPER display data (result cards) | Card store (§5.1), read by the browser | `delta_papers` |
 | PAPER full record (paper page) | Doc store (§5.2), read by the browser | `delta_papers` |
 | PAPER ranking attributes | Feature store (§6), Worker hot set | `delta_papers` columns |
 | PAPER text index | Hashed postings packs + tails (§7) | `delta_fts` (FTS5) |
@@ -52,7 +52,7 @@ path                                   content                                  
 /idx/v{N}/lex/t{file:04}.bin           long-list tails (~128 KB)                 ~1,200    ~150 MB   W
 /idx/v{N}/vec/k{cluster:04}.bin        1024-bit sign codes, ~488 docs (~62 KB)   ~2,050    ~128 MB   W
 -- Browser reads (and the separate rerank call, §5.1)
-/idx/v{N}/card/c{blk:05}.bin           result cards, 512 docs (~150 KB)          ~1,960    ~290 MB   B, W(rerank)
+/idx/v{N}/card/c{blk:05}.bin           result cards, 512 docs (~150 KB)          ~1,960    ~290 MB   B
 /idx/v{N}/docs/b{blk:05}.bin           full records, 512 docs                    ~1,960    ~750 MB   B
 /idx/v{N}/graph/g{blk:05}.bin          out + in + sim, 512 nodes                 ~1,960    ~200 MB   B, W(deep)
 /idx/v{N}/idmap/{hh}.bin               external id → doc id                      256       ~40 MB    W, B
@@ -151,7 +151,7 @@ Everything a result card shows, and the text the cross-encoder scores.
 
 The `key` was added in Phase 1 (before any deploy): without it, a result list, reference list or citation list could only link to paper pages after reading each paper's doc block (~480 KB, mostly abstracts). It costs ~14 bytes per card. The builder fails if any paper has no key.
 
-Block ≈ 150 KB (measured: 167 KB for 512 recent arXiv papers). Cluster-major doc ids (§2.2) keep a results page to a few blocks. The separate rerank call ([06](06-search-ranking.md) §6) reads the cards of the top 25 in its own invocation.
+Block ≈ 150 KB (measured: 167 KB for 512 recent arXiv papers). Cluster-major doc ids (§2.2) keep a results page to a few blocks. For the rerank call ([06](06-search-ranking.md) §6) the browser sends the titles and snippets from these cards; the Worker does not read them.
 
 ### 5.2 Doc store (`docs/b{blk}.bin`, kind 1)
 The full record for the paper page.

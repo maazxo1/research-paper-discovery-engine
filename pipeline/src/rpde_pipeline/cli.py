@@ -50,6 +50,7 @@ def main(argv: list[str] | None = None) -> int:
     stages.add_parser("citctx", help="citation-context queries (unarXive) for LTR")
     _behaviour_parser(stages)
     _ltr_parser(stages)
+    _rerank_parser(stages)
     _judge_parser(stages)
     full = sub.add_parser("full", help="build the ~1M-paper corpus (Phase 3)")
     fstages = full.add_subparsers(dest="stage", required=True)
@@ -65,6 +66,7 @@ def main(argv: list[str] | None = None) -> int:
     fstages.add_parser("citctx", help="citation-context queries (unarXive) for LTR")
     _behaviour_parser(fstages)
     _ltr_parser(fstages)
+    _rerank_parser(fstages)
     _judge_parser(fstages)
     ev = sub.add_parser("eval", help="retrieval evaluation (Phase 2)")
     ev_sets = ev.add_subparsers(dest="set", required=True)
@@ -137,6 +139,8 @@ def main(argv: list[str] | None = None) -> int:
         return _ltr(args)
     elif args.command in ("sample", "full") and args.stage == "judge":
         return _judge(args)
+    elif args.command in ("sample", "full") and args.stage == "rerank":
+        return _rerank(args)
     elif args.command in ("sample", "full") and args.stage == "index":
         return _index(args.command)
     return 0
@@ -147,6 +151,32 @@ def _behaviour_parser(stages: Any) -> None:
         "behaviour", help="title and author lookups on a built index (GPU + Node)"
     )
     b.add_argument("--site", type=Path, help="built index (default: <profile>/site)")
+
+
+def _rerank_parser(stages: Any) -> None:
+    rr = stages.add_parser("rerank", help="cross-encoder pass: tune, gate, LitSearch rows (GPU)")
+    rr.add_argument("rerank_step", choices=("parity", "tune", "litsearch"))
+    rr.add_argument("--site", type=Path, help="built index (default: <profile>/site)")
+    rr.add_argument("--url", default="http://127.0.0.1:8797", help="tools/spike-ai dev (parity)")
+
+
+def _rerank(args: argparse.Namespace) -> int:
+    from rpde_pipeline.config import profile_dir
+    from rpde_pipeline.eval import rerank, rerank_parity
+
+    out = profile_dir(args.command)
+    site = args.site or out / "site"
+    if args.rerank_step == "parity":
+        dest = out / "rerank" / "parity.json"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        p = rerank_parity.run(out, args.url, dest)
+        print(p)
+        return 0 if p.passed else 1
+    if args.rerank_step == "tune":
+        print(json.dumps(rerank.tune(out, site), indent=1))
+    else:
+        print(rerank.litsearch_rows(out, site))
+    return 0
 
 
 def _ltr_parser(stages: Any) -> None:

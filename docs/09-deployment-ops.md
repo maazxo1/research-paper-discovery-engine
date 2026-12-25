@@ -107,7 +107,7 @@ Workers Paid, R2 (needs a payment method on file), Vectorize beyond the free tie
 | Bad index deployed | `wrangler rollback` (restores the previous Worker + assets). The delta is still present. Open an incident issue. |
 | Compaction failed midway | Nothing was purged, so production is unaffected. Fix it, then re-run the workflow manually. |
 | Daily request cap reached (error 1027) | Static browsing keeps working. Check for abuse (EventDO/BudgetDO counters) and tighten the per-IP limits in `FLAGS`. |
-| Neuron budget exhausted early | Check the bucket usage. Reduce `rerank` depth or tighten the QPP threshold via `FLAGS`. |
+| Neuron budget exhausted early | Check the bucket usage. Reranking stops by itself when its bucket is empty; shrink that bucket if another one needs the neurons. |
 | D1 write limit hit | Pause the arXiv continuation crons (flag `INGEST_PAUSED`) and compact early. |
 | Embedding parity broken (Workers AI model update) | Freeze the delta embedding (`EMBED_PAUSED`), re-run the parity check, and if the model changed, re-embed on the local GPU + rebuild the index. |
 | Security incident (leaked secret) | Rotate it via `wrangler secret put`, invalidate sessions (`DELETE FROM sessions`), revoke the GitHub OAuth secret. |

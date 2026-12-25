@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { overlapAt10, qppDecide, scoreGap } from "../src/qpp.js";
+import { overlapAt10, qppDecide, scoreGap } from "../src/qpp-v1.js";
 
 const base = { queryClass: "keyword", overlap10: 0.2, gap: 0.5, budgetLeft: 0.9, candidates: 25 };
 

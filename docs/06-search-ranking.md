@@ -118,17 +118,16 @@ The model is flattened into typed arrays (`Int16Array feature`, `Float32Array th
 
 ## 6. Rerank call, blend, diversification
 - **Diversification: not applied (ADR-029).** The cluster-based version (a document's IVF cluster is implied by its id range; repeated clusters in the top 20 penalised with λ = 0.85) cost 0.039 R@20 and 0.016 nDCG@10 on LitSearch, both significant after Holm correction ([results](results/litsearch-sample.md)). `diversify()` stays in `@rpde/search`, tested, for a future novelty-aware evaluation.
-- **Rerank (step 2):** `POST /v1/search/rerank {rerank_token}`. The token is an HMAC (Worker secret) over the query, the top-25 doc ids, `index_version` and a 2-minute expiry, so a client cannot submit its own texts. The Worker reads the card blocks of those 25 papers (≤ 25 reads, fewer with cluster-major ids), then runs `@cf/baai/bge-reranker-base` on **title + ~300-char snippet**.
-- **Cost:** ~3k tokens per call ≈ **0.9 neurons** (estimated from the rates measured in [spike 04](spikes/spike-04-workers-ai.md); 1,200-char inputs cost 2.8). Shorter inputs may lose some quality; ablation row in [08](08-evaluation-plan.md).
+- **Rerank (step 2):** `POST /v1/search/rerank {rerank_token, items}`. The token is an HMAC (Worker secret) over the query, the first page's doc ids (at most 25) and ranker scores, `index_version` and a 2-minute expiry. The browser sends the titles and card snippets it already shows, because reading the cards in the Worker would not fit its CPU limit (ADR-033). A client that sends other texts only changes its own order. The model is `@cf/baai/bge-reranker-base` on **title + ~300-character snippet**.
+- **Cost:** ≈ **0.9 neurons** per call (estimated from the rates measured in [spike 04](spikes/spike-04-workers-ai.md)); 1,200-character inputs cost ~2.8.
 - **Latency:** measured p50 334 ms, max 704 ms for 1,200-char inputs. Because the first results are already on screen, the call gets a **600 ms timeout**; on timeout the page keeps the LTR order.
-- `final = α·z(ce) + (1−α)·z(ltr)`, with α tuned on dev (start at 0.5). The browser reorders the visible list with a short animation and marks it "refined".
+- `final = α·z(ce) + (1−α)·z(ltr)` with **α = 0.4**, chosen on judged-dev and confirmed on judged-test (nDCG@10 0.815 → 0.828, p = 0.005; LitSearch 0.464 → 0.471, not significant; ADR-039). The browser reorders the visible list with a short animation and marks it "refined".
+- **Open:** 1,200 characters of text scored higher on LitSearch (0.504) but need an extra text store. Decided once the 1M index shows the download cost (ADR-039).
 
-## 7. Adaptive cascade (query performance prediction)
-Rerank only when it is likely to help **and** budget remains:
-- Pre-retrieval: `query_idf_max`, length, class.
-- Post-retrieval: overlap@10 between the lexical and dense lists, LTR score gap between rank 1 and rank 10.
-- Rule v1: skip rerank if overlap@10 ≥ 0.6 and the gap is large (an easy query). Always rerank NL questions while the budget is above 30%.
-- v2: a logistic model trained offline to predict ΔnDCG from reranking. Evaluated as "quality at fixed neuron budget" ([08](08-evaluation-plan.md)).
+## 7. When to rerank
+Every first page is reranked while the day's rerank bucket lasts (`rerankDecide` in `@rpde/search`); after that the page keeps the ranker's order.
+
+The original plan was to skip "easy" queries by query performance prediction (engine overlap@10 and the LTR score gap). Measured, that rule skipped no query at all, and none of the signals predicted which queries gain, so it was removed (ADR-039).
 
 ## 8. Deep Search and Ask (DeepSearchDO)
 | State | Work | Budget |
