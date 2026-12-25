@@ -170,7 +170,7 @@ describe("search URL state", () => {
       toApiQuery({ q: " bert ", field: [17, 3], year_min: 2018, oa: true, page: 2, explain: true }),
     );
     expect(qs.get("q")).toBe("bert");
-    expect(qs.get("mode")).toBe("quick");
+    expect(qs.get("mode")).toBe("standard"); // quick would leave out the learned ranker
     expect(qs.get("size")).toBe("20");
     expect(qs.getAll("field")).toEqual(["17", "3"]);
     expect(qs.get("year_min")).toBe("2018");

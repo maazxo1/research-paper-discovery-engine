@@ -18,12 +18,12 @@ flowchart LR
 ```
 **Where each stage runs (ADR-031).** Parsing, lexical retrieval and dense retrieval run **in the browser** over the static index files, with the same `@rpde/search` code the Worker has. The Worker embeds the query (`GET /v1/search/embed`) and ranks the candidate ids (`POST /v1/search/rank`: feature store, filters, delta, RRF, LTR, sort, facets). `GET /v1/search` still runs the whole cascade in the Worker, with a smaller retrieval budget (§9), for API clients and as the browser's fallback.
 
-Search is **two-step** (ADR-025). Step 1 returns a ranked list as soon as LTR finishes, and the browser renders it from the card store. Step 2, only when query performance prediction says reranking will help, is a separate request that reranks the top 25. It gets its own CPU and subrequest budget, and the first results never wait for it.
+Search is **two-step** (ADR-025). Step 1 returns a ranked list as soon as LTR finishes, and the browser renders it from the card store. Step 2, while the day's rerank budget lasts (§7), is a separate request that reranks the first page. It gets its own CPU and subrequest budget, and the first results never wait for it.
 
 | Mode | Stages | Server CPU target | Neurons/search |
 |---|---|---|---|
-| `quick` | parse → lexical + dense (browser) → delta → RRF → LTR (Worker) | embed ≤ 9 ms, rank ≤ 9 ms (two invocations) | ~0.03 |
-| `standard` (default) | quick + adaptive rerank call (separate invocation) | ≤ 8 ms + ≤ 6 ms | ~0.9 when reranked |
+| `quick` | parse → lexical + dense (browser) → delta → RRF (Worker) | embed ≤ 9 ms, rank ≤ 9 ms (two invocations) | ~0.03 |
+| `standard` (default) | quick + LTR, then the rerank call (separate invocation); what the web app uses | ≤ 8 ms + ≤ 6 ms | ~0.9 when reranked |
 | `deep` / `ask` | DeepSearchDO state machine (§8) | per-step ≤ 8 ms | ~600–800 per run (shared budget) or BYOK |
 
 ## 2. Query understanding

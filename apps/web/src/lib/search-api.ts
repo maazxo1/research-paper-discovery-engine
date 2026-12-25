@@ -70,9 +70,12 @@ export function validateSearchState(raw: Record<string, unknown>): SearchState {
   return out;
 }
 
-/** The API query string for a page state (`mode=quick` until the learned ranker ships). */
+/**
+ * The API query string for a page state. The mode is `standard`: learned ranker and refinement
+ * when the index carries a ranker, the fused order when it does not.
+ */
 export function toApiQuery(s: SearchState): string {
-  const p = new URLSearchParams({ q: s.q.trim(), mode: "quick", size: String(PAGE_SIZE) });
+  const p = new URLSearchParams({ q: s.q.trim(), mode: "standard", size: String(PAGE_SIZE) });
   if (s.year_min !== undefined) p.set("year_min", String(s.year_min));
   if (s.year_max !== undefined) p.set("year_max", String(s.year_max));
   for (const f of s.field ?? []) p.append("field", String(f));

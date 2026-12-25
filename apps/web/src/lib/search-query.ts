@@ -89,7 +89,7 @@ export async function runSearch(
  * `onProgress`, rows are reported as they become displayable: first all placeholders, then
  * after each card block.
  */
-async function toResult(
+export async function toResult(
   response: SearchResponse,
   client: IndexClient,
   onProgress?: (r: SearchResult) => void,

@@ -168,6 +168,7 @@ export function rerankRoute() {
       order: order.map((k) => claims.ids[k]),
       ce: Array.from(ce, (x) => Number(x.toPrecision(6))),
       alpha: DEFAULT_ALPHA,
+      neurons,
       degraded: [],
     });
   };
