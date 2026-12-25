@@ -93,18 +93,26 @@ def sensible(grades: Mapping[int, int]) -> bool:
     return any(g >= 2 for g in grades.values()) and any(g < 2 for g in grades.values())
 
 
-def labels(out: Path, rule: str, models: Sequence[str] = JUDGES) -> list[LabelledQuery]:
-    if tuple(models) != JUDGES:
-        raise ValueError("the combining rules assume the judges in JUDGES order")
+def labels(out: Path, rule: str) -> list[LabelledQuery]:
+    """Graded queries under ``rule``: one judge's name, or a rule combining both."""
     g = out / "gen"
     combine = COMBINE[rule]
-    grades = [
-        {
+    # A single-judge rule needs only that judge's file; the other is never read.
+    needed = (rule,) if rule in JUDGES else JUDGES
+    by_model = {
+        m: {
             (int(r["qid"]), int(r["doc"])): int(r["O"])
             for r in read_log(judgements_path(out, m, "gen"))
         }
-        for m in models
-    ]
+        for m in needed
+    }
+    grades = list(by_model.values())
+
+    def grade(qid: int, d: int) -> int:
+        a = by_model.get(JUDGES[0], {}).get((qid, d), 0)
+        b = by_model.get(JUDGES[1], {}).get((qid, d), 0)
+        return combine(a, b)
+
     pooled: dict[int, list[int]] = defaultdict(list)
     for r in read_log(g / "pool.jsonl"):
         pooled[int(r["qid"])].append(int(r["doc"]))
@@ -116,7 +124,7 @@ def labels(out: Path, rule: str, models: Sequence[str] = JUDGES) -> list[Labelle
         if not docs or any((qid, d) not in gr for gr in grades for d in docs):
             dropped["incomplete"] += 1
             continue
-        gq = {d: combine(grades[0][(qid, d)], grades[1][(qid, d)]) for d in docs}
+        gq = {d: grade(qid, d) for d in docs}
         gq[src] = max(gq.get(src, 0), SOURCE_MIN_GRADE)
         if not sensible(gq):
             dropped["not sensible"] += 1
@@ -168,10 +176,24 @@ def write_splits(out: Path, queries: Sequence[LabelledQuery], seed: int = SEED) 
     return counts
 
 
-def build(out: Path, site: Path) -> dict[str, int]:
+def build(out: Path, site: Path, rule: str | None = None) -> dict[str, int]:
+    """Labels → split files → features. ``rule`` overrides the calibration's choice."""
     from rpde_pipeline.ltr.data import dump_split
 
-    counts = write_splits(out, labels(out, chosen_rule(out)))
+    picked = chosen_rule(out)
+    used = rule or picked
+    if used not in COMBINE:
+        raise ValueError(f"unknown judge rule {used!r}; one of {sorted(COMBINE)}")
+    if used != picked:
+        log.warning("judge rule %r overrides the calibration's choice %r", used, picked)
+    counts = write_splits(out, labels(out, used))
+    (out / "ltr").mkdir(parents=True, exist_ok=True)
+    (out / "ltr" / "judged-labels.json").write_text(
+        json.dumps({"rule": used, "calibration_choice": picked, "queries": counts}, indent=1)
+        + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
     for split in SPLITS:
         dump_split(out, site, split)
     return counts

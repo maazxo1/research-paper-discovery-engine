@@ -55,6 +55,26 @@ def test_labels_combine_judges_lift_the_source_and_drop_bad_queries(tmp_path: Pa
     assert got[0].grades == {10: 2, 11: 3, 12: 1}  # source 10 lifted from 1 to 2
 
 
+def test_single_judge_rule_reads_only_that_judge(tmp_path: Path) -> None:
+    g = tmp_path / "gen"
+    _jsonl(
+        g / "queries.kept.jsonl",
+        [{"qid": 1, "cls": "keyword", "bucket": 0, "source": "doc:10", "query": "a"}],
+    )
+    _jsonl(g / "pool.jsonl", [{"qid": 1, "doc": d} for d in (10, 11, 12)])
+    qwen = {(1, 10): 3, (1, 11): 0, (1, 12): 1}
+    _jsonl(
+        judgements_path(tmp_path, "qwen3:8b", "gen"),
+        [{"qid": q, "doc": d, "O": o} for (q, d), o in qwen.items()],
+    )
+    # No Llama file at all: the rule must not need it.
+    got = judged.labels(tmp_path, "qwen3:8b")
+    assert [q.key for q in got] == [1]
+    assert got[0].grades == {10: 3, 11: 0, 12: 1}
+    with pytest.raises(ValueError, match="unknown judge rule"):
+        judged.build(tmp_path, tmp_path / "site", rule="gpt")
+
+
 def test_splits_are_disjoint_stratified_and_reproducible() -> None:
     qs = [
         judged.LabelledQuery(k, ("natural", "keyword")[k % 2], k % 5, k, "q", {k: 3})

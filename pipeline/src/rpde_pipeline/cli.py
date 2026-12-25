@@ -158,6 +158,7 @@ def _ltr_parser(stages: Any) -> None:
     tr.add_argument("--no-ablation", action="store_true", help="skip drop-group retraining")
     jd = steps.add_parser("judged-data", help="judged generated queries → features (doc 15)")
     jd.add_argument("--site", type=Path, help="built index (default: <profile>/site)")
+    jd.add_argument("--rule", help="judge rule, overriding the calibration's choice")
     steps.add_parser("judged-train", help="train on judged labels; ship gate on judged-test")
 
 
@@ -258,7 +259,7 @@ def _ltr(args: argparse.Namespace) -> int:
         from rpde_pipeline.ltr import judged
 
         if args.ltr_step == "judged-data":
-            print(judged.build(out, args.site or out / "site"))
+            print(judged.build(out, args.site or out / "site", args.rule))
         else:
             r = judged.train_and_gate(out)
             print(json.dumps({"test_ndcg10": r["test_ndcg10"], "gate": r["gate"]}, indent=1))
