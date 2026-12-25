@@ -9,18 +9,22 @@
  * `rpde <profile> ltr train`) and passes the parity gate; `--ltr-model <dir>` ships another
  * exported model (an ablation candidate under `{in}/ltr/candidates/`); `--no-ltr` builds without.
  *
- * Writes `{out}/idx/v{N}/…` and `{out}/idx/manifest.json`, then a build report. Exits non-zero
- * when any gate fails; nothing is written in that case.
+ * Documents stream through `IndexBuilder`; files are built in `{out}/.build-v{N}` and moved to
+ * `{out}/idx/v{N}` with `{out}/idx/manifest.json` only when every gate passes. Exits non-zero,
+ * leaving any earlier index untouched, otherwise. `{in}/build-report.json` records the counts
+ * and the peak memory.
  */
 import { execFileSync } from "node:child_process";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { paths } from "@rpde/index-format";
-import { buildIndex, type EvalQuery, GateError } from "./build.js";
-import { loadSample } from "./load.js";
+import { type BuildReport, type EvalQuery, GateError, IndexBuilder } from "./build.js";
+import { openCorpus } from "./load.js";
 import type { LtrInput } from "./model.js";
 import { expectNpy, parseNpy } from "./npy.js";
+import { DiskSink } from "./sink.js";
+import { DiskSpill } from "./spill.js";
 
 const REPO = resolve(import.meta.dirname, "../../..");
 
@@ -67,14 +71,13 @@ async function main(): Promise<void> {
   const indexVersion = Number(values["index-version"]);
   if (!Number.isInteger(indexVersion) || indexVersion < 1) throw new Error("bad --index-version");
 
+  const seconds = (since: number): string => `${((performance.now() - since) / 1e3).toFixed(1)} s`;
   const t0 = performance.now();
-  const input = await loadSample(inDir);
+  const input = await openCorpus(inDir);
   const evalQueries = JSON.parse(
     await readFile(join(inDir, "litsearch-queries.json"), "utf8"),
   ) as EvalQuery[];
-  console.log(
-    `loaded ${input.docs.length} docs in ${((performance.now() - t0) / 1e3).toFixed(1)} s`,
-  );
+  console.log(`opened a corpus of ${input.meta.n_docs} docs in ${seconds(t0)}`);
 
   if (values["no-ltr"] && values["ltr-model"] !== undefined) {
     throw new Error("--no-ltr and --ltr-model exclude each other");
@@ -89,24 +92,52 @@ async function main(): Promise<void> {
   );
 
   const t1 = performance.now();
-  const { files, manifest, report } = buildIndex(input, {
-    indexVersion,
-    builtAt: values["built-at"] ?? new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
-    gitSha: gitSha(),
-    snapshot: values.snapshot,
-    evalQueries,
-    ...(ltr === undefined ? {} : { ltr }),
-  });
-  console.log(`built ${report.files} files in ${((performance.now() - t1) / 1e3).toFixed(1)} s`);
+  const staging = join(outDir, `.build-v${indexVersion}`);
+  await rm(staging, { recursive: true, force: true });
+  const spill = new DiskSpill(join(staging, "spill"));
+  try {
+    const builder = new IndexBuilder(
+      input.meta,
+      {
+        indexVersion,
+        builtAt: values["built-at"] ?? new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+        gitSha: gitSha(),
+        snapshot: values.snapshot,
+        evalQueries,
+        ...(ltr === undefined ? {} : { ltr }),
+      },
+      new DiskSink(staging),
+      spill,
+    );
+    let n = 0;
+    for await (const d of input.docs()) {
+      builder.add(d);
+      if (++n % 100_000 === 0) console.log(`  ${n} docs analysed, ${seconds(t1)}`);
+    }
+    const { manifest, report } = builder.finish(input);
+    const peakRssBytes = process.resourceUsage().maxRSS * 1024;
+    console.log(
+      `built ${report.files} files in ${seconds(t1)}, ` +
+        `peak memory ${(peakRssBytes / 2 ** 30).toFixed(2)} GB`,
+    );
 
-  const versionDir = join(outDir, `idx/v${indexVersion}`);
-  await rm(versionDir, { recursive: true, force: true });
-  const dirs = new Set(files.map((f) => dirname(join(outDir, f.path))));
-  for (const d of dirs) await mkdir(d, { recursive: true });
-  for (const f of files) await writeFile(join(outDir, f.path), f.bytes);
-  await writeFile(join(outDir, paths.manifest), `${JSON.stringify(manifest, null, 1)}\n`);
-  await writeFile(join(inDir, "build-report.json"), `${JSON.stringify(report, null, 1)}\n`);
+    const versionDir = join(outDir, `idx/v${indexVersion}`);
+    await rm(versionDir, { recursive: true, force: true });
+    await mkdir(join(outDir, "idx"), { recursive: true });
+    await rename(join(staging, `idx/v${indexVersion}`), versionDir);
+    await writeFile(join(outDir, paths.manifest), `${JSON.stringify(manifest, null, 1)}\n`);
+    await writeFile(
+      join(inDir, "build-report.json"),
+      `${JSON.stringify({ ...report, peakRssBytes }, null, 1)}\n`,
+    );
+    printReport(outDir, report);
+  } finally {
+    spill.close();
+    await rm(staging, { recursive: true, force: true });
+  }
+}
 
+function printReport(outDir: string, report: BuildReport): void {
   const mb = (n: number): string => `${(n / 2 ** 20).toFixed(1)} MB`;
   console.log(`wrote ${outDir} (${mb(report.bytes)})`);
   for (const [dir, n] of Object.entries(report.bytesByDir))

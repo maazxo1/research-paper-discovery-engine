@@ -112,25 +112,22 @@ WHERE primary_topic.field.id = 'https://openalex.org/fields/17'      -- Computer
 
 ## 7. Index build (`tools/index-builder`, Node 22, TypeScript)
 ```
-rpde-build --corpus hf://…/corpus.parquet@rev --vectors hf://…/vectors.parquet@rev \
-           --features ./out/features.parquet --ltr ./out/ltr.json \
-           --out ./apps/worker/public/idx/v13 --version 13
+pnpm --filter @rpde/index-builder build-index --in ../../out/full --out ../../out/full/site --index-version 5
 ```
-Stages (each emits counters to `build-report.json`):
-1. **Assign doc IDs** in topic-clustered order: sort by (subfield, cluster, year desc).
-2. **Doc store** blocks, then **column** chunks.
-3. **Tokenise** (`@rpde/tokenizer`), compute global stats (N, df, avgdl per field), **impacts**, quantisation scale.
-4. **Bigram selection** (df ≥ 10), **dictionary** (front-coded blocks + root), **postings packs**, **pruned long lists**.
-5. **Vectors** (Python step, ADR-027): balanced spherical k-means on the full 1024-d vectors (faiss, ~488 docs per cluster) → int8 centroids + 1024-bit sign codes → cluster files.
-6. **Graph blocks** (OUT/IN/SIM), **ID map**, **entities**, **suggest**, **LTR model** (flattened).
-7. **Validation (hard gates):**
+The input is the hand-off of `rpde <profile> index` (`export.py`): `docs.parquet` in doc-id order (cluster-major), `graph.parquet`, the vector and similar-paper arrays, `meta.json`, and the trained ranker in `ltr/model`. Documents **stream** through `IndexBuilder`, so memory does not hold the corpus (ADR-036):
+
+1. **Per document:** card and doc blocks, feature chunks, id-map keys, suggestions, and lexical entries (`@rpde/tokenizer`) spilled to 64 partitions by term hash.
+2. **Lexical index**, one partition at a time: drop bigrams with df < 10, BM25F **impacts**, the exact global quantile for the u8 scale, pruning of long lists, head/tail split, then **hashed packs and tail files**.
+3. **Vectors** (clustered and quantised by the Python step, ADR-027): int8 centroids and one 1024-bit sign-code file per cluster.
+4. **Graph blocks** (OUT/IN/SIM) and the **learned ranker** (`model/ltr.bin`).
+5. **Validation (hard gates, all reported together):**
    - file count ≤ 19,000 and max file ≤ 20 MiB
-   - every file's checksum and header verified by re-reading with the **production reader code**
+   - every file's checksum and header verified with the **production reader code**
    - ANN 10@100 ≥ 0.80 vs exact search on 1,000 held-out paper queries (doc 04 §8)
-   - lexical golden queries return their expected top doc
-   - round-trip test: 10k random docs decode identically to the source rows
-   - `Σ OUT edges == Σ IN edges`
-8. Write `manifest.json` (stats, recall, hashes).
+   - up to 10,000 evenly spaced docs, read back from the written files, decode identically to the source rows
+   - the title terms of about 200 of those docs lead back to the paper (ranking quality is checked by the behaviour tests, doc 08)
+   - `Σ OUT edges == Σ IN edges`; every LitSearch gold paper present; LTR parity |Δ| < 1e-6
+6. Write `manifest.json` (stats, recall, hashes) and move the staged index into place. `build-report.json` records counts, sizes and peak memory.
 
 ## 8. Freshness
 

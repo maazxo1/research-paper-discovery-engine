@@ -48,6 +48,8 @@
 | 032 | Graph features: PageRank d = 0.5, CiteRank, learned similar-paper blend, bounded citation map | Accepted |
 | 033 | Adaptive rerank: browser-sent texts under an HMAC token; rerank degrades before dense retrieval | Accepted |
 | 034 | Learned ranker: popularity-balanced CitCtx training; ships only if it beats fusion on judged queries | Accepted |
+| 035 | LTR on judged generated queries ships | Accepted |
+| 036 | Streaming index builder: indexing blocked by term hash | Accepted |
 
 ---
 
@@ -290,6 +292,18 @@
   - *Behaviour tests (thresholds fixed before any run):* exact title at rank 1, 93.0% with RRF → **98.5%** with the ranker (needs 95%); surname + two topic words in the top 10, 79.0% → **88.0%** (needs 80%). The test now scores the served order (the ranker when the index ships one); it had been scoring RRF only.
 - **Alternatives:** keep RRF (fails both behaviour checks and loses on both judged-test and LitSearch); use the two-judge "min" rule (same label quality on calibration, twice the GPU time); add the CitCtx auxiliary (lower dev score).
 - **Consequences:** the index ships `ltr`; the Worker's `/v1/search/rank` reorders the fused top 150. Citation influence still reaches users through the paper pages and the graph view, not through ranking. The 1M index retrains nothing: the same model ships, with the behaviour tests and LitSearch re-run on the full index before deploy.
+
+## ADR-036: The index builder streams, with postings blocked by term hash
+- **Status:** Accepted · 2026-12-25 (Phase 3.5; doc 05 §7)
+- **Context:** The first builder held the corpus, every posting and the finished index in memory: 1.1 GB for the 98,821-paper sample, so about 11 GB at 1M, too close to the 16 GB of a GitHub Actions runner (doc 05 §8.2). It would also have failed outright: it interned every distinct term, rare bigrams included, in one JavaScript `Map`, which holds at most 2^24 entries.
+- **Decision:**
+  1. `IndexBuilder` takes documents one at a time in doc-id order (one Parquet row group in memory, 8,192 rows) and writes each file as soon as it is complete.
+  2. The lexical index uses blocked sort-based indexing (Manning, Raghavan & Schütze, *IR*, ch. 4), with blocks cut by the high bits of the term hash instead of by document. Each (document, term) pair is a 16-byte entry in one of 64 spill files; a term's postings are all in one partition, so there is no merge phase and no global vocabulary. The global impact quantile that scales impacts to u8 is found exactly with two histogram passes over the float bit patterns.
+  3. There is one code path: tests and fixtures run the same builder with an in-memory sink and spill. The original in-memory writer is kept only as a test oracle.
+  4. Files are built in a staging directory and renamed into place after every gate passes, so a failed build never damages an existing index. Per-file gates (size, checksum through the production reader, duplicates) run as files are written; two gates read files back: up to 10,000 evenly spaced documents must decode to their source rows, and the title terms of about 200 of them must lead back to the paper with the title bit set. "Expected paper ranks first" is measured by the behaviour tests (doc 08), which use the full ranking.
+- **Evidence:** On the sample the output is byte-identical to the old builder's (`sha256_tree` `bc2e5967…`), and to itself for 1, 4 and 64 partitions on the fixture. Peak memory with small row groups and a 512 MB heap limit: 0.31 GB at 30,000 papers, 0.51 GB at 98,821, in the same build time (66 s). A straight line through those two points gives about 3 GB at 1M; that is an extrapolation until the full build has run (`build-report.json` records `peakRssBytes`).
+- **Alternatives:** blocks by document with a k-way merge (the textbook form; needs a merge and a term dictionary per block); a larger heap (leaves the `Map` limit and the runner limit); SQLite or DuckDB for the sort (a second engine for one step, and impacts would still be computed in TypeScript).
+- **Consequences:** The build needs temporary disk space, 16 bytes per (document, term) pair. Two terms with the same 64-bit hash cannot be told apart by their text; a collision is detected, and stops the build, when both occur in one document or when one is a bigram and the other is not. The chance of any collision among 30M terms is about 2 in 100,000.
 
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).

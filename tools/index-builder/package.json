@@ -12,7 +12,7 @@
     "./npy": "./src/npy.ts"
   },
   "scripts": {
-    "build-index": "tsx src/main.ts",
+    "build-index": "node --max-old-space-size=4096 --import tsx src/main.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

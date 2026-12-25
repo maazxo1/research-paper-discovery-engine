@@ -5,7 +5,7 @@
  */
 import { paths, writeModel } from "@rpde/index-format";
 import { FEATURES, fromLightGbmDump, type LightGbmDump, predict } from "@rpde/ranking";
-import type { OutFile } from "./stores.js";
+import type { OutFile } from "./sink.js";
 
 export const PARITY_TOLERANCE = 1e-6;
 

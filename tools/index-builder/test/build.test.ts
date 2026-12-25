@@ -96,12 +96,45 @@ interface Found {
   readonly docs: Map<number, { impact: number; title: boolean }>;
 }
 
+/** A build's lexical files, each opened and verified once. */
+interface LexFiles {
+  pack(i: number): PackReader;
+  tail(i: number): TailFileReader;
+}
+const opened = new WeakMap<BuildResult, LexFiles>();
+
+function lexFiles(res: BuildResult): LexFiles {
+  let lex = opened.get(res);
+  if (lex === undefined) {
+    const byPath = new Map(res.files.map((f) => [f.path, f.bytes]));
+    const once = <T>(open: (bytes: Uint8Array) => T, path: (i: number) => string) => {
+      const readers = new Map<number, T>();
+      return (i: number): T => {
+        const known = readers.get(i);
+        if (known !== undefined) return known;
+        const reader = open(byPath.get(path(i)) ?? new Uint8Array());
+        readers.set(i, reader);
+        return reader;
+      };
+    };
+    lex = {
+      pack: once(
+        (b) => new PackReader(b, { verify: true }),
+        (i) => paths.pack(3, i),
+      ),
+      tail: once(
+        (b) => new TailFileReader(b, { verify: true }),
+        (i) => paths.tail(3, i),
+      ),
+    };
+    opened.set(res, lex);
+  }
+  return lex;
+}
+
 function postings(term: string, res: BuildResult = out): Found | null {
-  const byPath = new Map(res.files.map((f) => [f.path, f.bytes]));
-  const get = (p: string): Uint8Array => byPath.get(p) ?? new Uint8Array();
-  const pack = new PackReader(get(paths.pack(3, termPack(term, res.manifest.lexical.n_packs))), {
-    verify: true,
-  });
+  const lex = lexFiles(res);
+  const pack = lex.pack(termPack(term, res.manifest.lexical.n_packs));
   const e = pack.find(termHash(term));
   if (e === null) return null;
   const docs = new Map<number, { impact: number; title: boolean }>();
@@ -115,8 +148,7 @@ function postings(term: string, res: BuildResult = out): Found | null {
   };
   collect(pack.head(e));
   if (e.tailFile !== NO_TAIL) {
-    const tails = new TailFileReader(get(paths.tail(3, e.tailFile)), { verify: true });
-    collect(tails.list(e.tailOff, e.tailLen));
+    collect(lex.tail(e.tailFile).list(e.tailOff, e.tailLen));
   }
   return { df: e.df, tail: e.tailFile !== NO_TAIL, docs };
 }

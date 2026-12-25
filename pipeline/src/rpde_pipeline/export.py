@@ -33,6 +33,10 @@ from rpde_pipeline.vectors import NPROBE, NPROBE_MAX, AnnQuality, Ivf
 
 log = logging.getLogger(__name__)
 
+# The index builder streams one row group at a time, so these bound its memory.
+DOC_ROW_GROUP = 8_192
+EDGE_ROW_GROUP = 1_048_576
+
 
 def _write_array(arrays: dict[str, Any], out: Path, name: str, a: npt.NDArray[Any]) -> None:
     a = np.ascontiguousarray(a)
@@ -94,7 +98,12 @@ def export(
                 "venue_prior": int(feats.venue_prior[row]),
             }
         )
-    pq.write_table(pa.Table.from_pylist(rows), out / "docs.parquet", compression="snappy")
+    pq.write_table(
+        pa.Table.from_pylist(rows),
+        out / "docs.parquet",
+        compression="snappy",
+        row_group_size=DOC_ROW_GROUP,
+    )
 
     gsrc = doc_of_row[src]
     gdst = doc_of_row[dst]
@@ -103,6 +112,7 @@ def export(
         pa.table({"src_doc": gsrc[g_order], "dst_doc": gdst[g_order]}),
         out / "graph.parquet",
         compression="snappy",
+        row_group_size=EDGE_ROW_GROUP,
     )
 
     arrays: dict[str, Any] = {}
