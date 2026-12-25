@@ -81,6 +81,12 @@ def _sentences(raw: object) -> list[str]:
     return [str(s) for s in ast.literal_eval(str(raw))]
 
 
+def _grade(x: Any) -> int | None:
+    """An annotator's grade, or None where CSFCube marks it ungraded (-1)."""
+    g = int(x)
+    return g if g >= 0 else None
+
+
 def csfcube_pairs(root: Path) -> list[Pair]:
     papers: dict[str, dict[str, Any]] = {}
     with (root / "abstracts-csfcube-preds.jsonl").open(encoding="utf-8") as f:
@@ -115,8 +121,8 @@ def csfcube_pairs(root: Path) -> list[Pair]:
                         str(p["title"]),
                         " ".join(_sentences(p["abstract"])),
                         int(a["relevance_adju"][i]),
-                        int(a[first][i]),
-                        int(a[second][i]),
+                        _grade(a[first][i]),
+                        _grade(a[second][i]),
                     )
                 )
     return out
@@ -250,12 +256,18 @@ def report(out: Path, models: Sequence[str] = tuple(JUDGES)) -> dict[str, Any]:
             a = agreement(human, judged, k)
             c["rules"][name] = {**a, "confusion": confusion(human, judged, k).tolist()}
             mean_qk[name].append(a["kappa_quadratic"])
-        if all(p.ann1 is not None and p.ann2 is not None for p in both):
-            c["expert_vs_expert"] = agreement(
-                [int(p.ann1) for p in both if p.ann1 is not None],
-                [int(p.ann2) for p in both if p.ann2 is not None],
-                k,
-            )
+        # Expert-vs-expert ceiling: only pairs both annotators graded (CSFCube
+        # marks an ungraded candidate with -1).
+        twice = [
+            (p.ann1, p.ann2)
+            for p in both
+            if p.ann1 is not None and p.ann2 is not None and 0 <= p.ann1 < k and 0 <= p.ann2 < k
+        ]
+        if twice:
+            c["expert_vs_expert"] = {
+                **agreement([x for x, _ in twice], [y for _, y in twice], k),
+                "pairs": len(twice),
+            }
         rep["collections"][coll] = c
     best = max(mean_qk, key=lambda n: sum(mean_qk[n]) / len(mean_qk[n]))
     rep["chosen_rule"] = best

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from collections import Counter
 from pathlib import Path
@@ -123,6 +124,8 @@ def test_report_scores_rules_and_expert_baseline(tmp_path: Path) -> None:
     human = [0, 0, 1, 1, 2, 2, 3, 3]
     for coll, hs in (("csfcube", human), ("trec-covid", [min(h, 2) for h in human])):
         pairs = _pairs(hs, coll)
+        if coll == "csfcube":  # one candidate the second annotator never graded
+            pairs[0] = dataclasses.replace(pairs[0], ann2=-1)
         calibrate.write_sample(pairs, calibrate.sample_path(tmp_path, coll))
         # qwen agrees exactly; llama always says one grade higher (capped)
         for model, shift in (("qwen3:8b", 0), ("llama3.1:8b", 1)):
@@ -140,6 +143,7 @@ def test_report_scores_rules_and_expert_baseline(tmp_path: Path) -> None:
     assert cs["rules"]["llama3.1:8b"]["inflation"] > 0.5
     assert cs["rules"]["llama3.1:8b"]["deflation"] == 0
     assert cs["expert_vs_expert"]["kappa"] == pytest.approx(1.0)
+    assert cs["expert_vs_expert"]["pairs"] == len(human) - 1
     assert (tmp_path / "calibration" / "report.json").exists()
 
 
