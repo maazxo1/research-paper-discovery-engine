@@ -21,7 +21,7 @@ rpde {sample,full} judge gen sources|run|assemble|pool|filter|judge
                                         generated training queries (doc 15)
 rpde {sample,full} judge calibrate prepare|run|report
                                         judges vs expert grades (CSFCube, TREC-COVID)
-rpde eval litsearch [--skip-embed]      LitSearch ablation rows → docs/results (doc 08 §4)
+rpde eval litsearch [--profile full]    LitSearch ablation rows → docs/results (doc 08 §4)
 rpde eval bakeoff                       embedder bake-off, exact dense (doc 08 §5, ADR-009)
 """
 
@@ -70,7 +70,7 @@ def main(argv: list[str] | None = None) -> int:
     _judge_parser(fstages)
     ev = sub.add_parser("eval", help="retrieval evaluation (Phase 2)")
     ev_sets = ev.add_subparsers(dest="set", required=True)
-    lit = ev_sets.add_parser("litsearch", help="LitSearch ablation on the sample index")
+    lit = ev_sets.add_parser("litsearch", help="LitSearch ablation on a built index")
     lit.add_argument(
         "--skip-embed", action="store_true", help="reuse eval/query-vectors.f32.npy if present"
     )
@@ -79,18 +79,21 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="recompute metrics from existing runs (no TypeScript runner)",
     )
-    lit.add_argument("--site", type=Path, help="built index to evaluate (default: sample/site)")
+    lit.add_argument("--profile", choices=("sample", "full"), default="sample")
+    lit.add_argument("--site", type=Path, help="built index to evaluate (default: <profile>/site)")
     ev_sets.add_parser("bakeoff", help="embedder bake-off on the sample (GPU, resumable)")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
 
     if args.command == "eval" and args.set == "litsearch":
+        from rpde_pipeline.config import profile_dir
         from rpde_pipeline.eval.litsearch import litsearch as run_litsearch
 
         path = run_litsearch(
             skip_embed=args.skip_embed or args.report_only,
             skip_runner=args.report_only,
             site=args.site,
+            corpus=profile_dir(args.profile),
         )
         print(f"report -> {path}")
         return 0

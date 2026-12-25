@@ -1,12 +1,15 @@
-"""LitSearch ablation (doc 08 §4) on the sample index: rows A–C and the tokenizer ablation.
+"""LitSearch ablation (doc 08 §4) on a built index: `rpde eval litsearch [--profile full]`.
 
-`rpde eval litsearch` runs the whole chain:
+The chain:
 
 1. `tools/eval-runner prepare`  parse every query with the production parser
 2. `embed_queries`              the production embedder (with its query prompt), local GPU
 3. `exact_dense`                row B: exact cosine over all corpus vectors
-4. `tools/eval-runner run`      rows A–A3, B1, C0, C and T0–T3
+4. `tools/eval-runner run`      rows A–A3, B1, C0, C, E, F and T0–T3
 5. `report`                     metrics, CIs, paired randomisation tests, Holm → docs/results
+
+The full corpus runs the production rows only: the references A, A1, A2 and T0–T3 hold every
+posting in memory and study choices already made on the sample.
 
 LitSearch is test-only (doc 08 §2): nothing here tunes anything.
 """
@@ -27,7 +30,7 @@ from typing import Any
 import numpy as np
 import pyarrow.parquet as pq
 
-from rpde_pipeline.config import REPO, SAMPLE
+from rpde_pipeline.config import FULL, REPO, SAMPLE
 from rpde_pipeline.embed import EMBEDDER, check_tag, matrix_tag, write_tag
 from rpde_pipeline.eval.metrics import (
     F64,
@@ -64,6 +67,8 @@ ROWS: dict[str, str] = {
     "E0": "C0 reordered by the CitCtx-trained ranker, unweighted (superseded, ADR-034)",
     "E2": "C0 reordered by the CitCtx-trained ranker, popularity-balanced, no citation graph"
     " (superseded, ADR-034)",
+    "F": "E's first 20, then up to 40 papers that two or more of them cite or are cited by, then"
+    " the rest (citation expansion, Deep Search only)",
     "G": "E + cross-encoder on every query, title + 1,200 characters (reference; ADR-039)",
     "G1": "E + cross-encoder on every query, title + card snippet (production; ADR-039)",
     "H": "E + cross-encoder with skip rule v1, card snippet (rejected: it never skips; ADR-039)",
@@ -101,16 +106,19 @@ METRICS: dict[str, Metric] = {
     "R@100": lambda run, qrels, q: recall_at(run, qrels, q, 100),
 }
 PRIMARY = ("R@20", "nDCG@10")
+# Row F leaves the first 20 unchanged by design, so it is tested on recall below them.
+DEEP_COMPARISONS: list[tuple[str, str]] = [("E", "F")]
+DEEP_METRIC = "R@100"
 
 
 # ---- 1 + 4: the TypeScript runner -----------------------------------------------------------
 
 
-def _runner(*args: str) -> None:
+def _runner(out: Path, *args: str) -> None:
     pnpm = shutil.which("pnpm")
     if pnpm is None:
         raise SystemExit("pnpm is not on PATH (needed for tools/eval-runner)")
-    cmd = [pnpm, "--filter", "@rpde/eval-runner", "eval", *args]
+    cmd = [pnpm, "--filter", "@rpde/eval-runner", "eval", *args, "--in", str(out.resolve())]
     log.info("running %s", " ".join(cmd[1:]))
     subprocess.run(cmd, cwd=REPO, check=True)  # noqa: S603 - fixed argv, no shell
 
@@ -151,22 +159,25 @@ def embed_queries(queries: Sequence[dict[str, Any]], out: Path) -> np.ndarray:
     return vecs
 
 
-def doc_order(sample: Path = SAMPLE) -> np.ndarray:
+def doc_order(out: Path = SAMPLE) -> np.ndarray:
     """Corpus row of each doc id. Doc ids are cluster-major (export.py); papers are matched
     on their identifiers, and the mapping must be a bijection."""
-    from rpde_pipeline.corpus import read_corpus
+    from rpde_pipeline.corpus import read_columns
 
-    papers = read_corpus(sample / "corpus.parquet")
-    row_of = {(p.source, p.openalex_id, p.s2_corpus_id): i for i, p in enumerate(papers)}
-    if len(row_of) != len(papers):
+    key = ["source", "openalex_id", "s2_corpus_id"]
+
+    def keys(t: Any) -> Any:
+        return zip(*(t.column(c).to_pylist() for c in key), strict=True)
+
+    corpus = read_columns(out / "corpus.parquet", key)
+    row_of = {k: i for i, k in enumerate(keys(corpus))}
+    if len(row_of) != corpus.num_rows:
         raise RuntimeError("corpus identifiers are not unique")
-    docs = pq.read_table(
-        sample / "docs.parquet", columns=["doc_id", "source", "openalex_id", "s2_corpus_id"]
-    ).to_pylist()
-    order = np.empty(len(docs), dtype=np.int64)
-    for d in docs:
-        order[d["doc_id"]] = row_of[(d["source"], d["openalex_id"], d["s2_corpus_id"])]
-    if len(docs) != len(papers) or len(set(order.tolist())) != len(order):
+    docs = pq.read_table(out / "docs.parquet", columns=["doc_id", *key])
+    order = np.full(docs.num_rows, -1, dtype=np.int64)
+    ids = docs.column("doc_id").to_numpy()
+    order[ids] = [row_of[k] for k in keys(docs)]
+    if docs.num_rows != corpus.num_rows or len(np.unique(order)) != len(order) or order.min() < 0:
         raise RuntimeError("docs.parquet does not map one-to-one onto the corpus")
     return order
 
@@ -176,17 +187,23 @@ def exact_dense(
     qids: Sequence[int],
     out: Path,
     k: int = TOP,
-    vectors: Path = SAMPLE / "vectors.f16.npy",
+    corpus: Path = SAMPLE,
+    vectors: Path | None = None,
 ) -> None:
-    """Row B: exact cosine top k over every paper (vectors are L2-normalised, corpus order)."""
-    x = np.load(vectors).astype(np.float32)[doc_order()]
-    scores = qvecs @ x.T  # |Q| x N, ~240 MB at 597 x 99k
+    """Row B: exact cosine top k over every paper of the corpus directory. The matrix (one row
+    per corpus row) stays on disk and is scored in blocks."""
+    from rpde_pipeline.vectors import nearest
+
+    x = np.load(vectors or corpus / "vectors.f16.npy", mmap_mode="r")
+    order = doc_order(corpus)
+    doc_of_row = np.empty(len(order), dtype=np.int64)
+    doc_of_row[order] = np.arange(len(order))
+    rows, scores = nearest(x, qvecs, k)
     lines = []
-    for i, q in enumerate(qids):
-        s = scores[i]
-        top = np.argpartition(-s, k)[:k]
-        top = top[np.lexsort((top, -s[top]))]  # best first, ties by doc id
-        lines += [f"{q}\t{d}\t{r + 1}\t{s[d]:.9g}" for r, d in enumerate(top.tolist())]
+    for q, near, s in zip(qids, rows, scores, strict=True):
+        docs = doc_of_row[near]
+        best = np.lexsort((docs, -s))  # best first, ties by doc id
+        lines += [f"{q}\t{docs[j]}\t{r + 1}\t{s[j]:.9g}" for r, j in enumerate(best)]
     out.write_text("\n".join(lines) + "\n", "utf8")
 
 
@@ -229,11 +246,12 @@ def evaluate(
 
 def compare(rows: dict[str, RowResult], pairs: Sequence[tuple[str, str]]) -> list[Comparison]:
     raw: list[tuple[str, str, str, float, float]] = []
-    for metric in PRIMARY:
-        for a, b in pairs:
-            if a in rows and b in rows:
-                pa, pb = rows[a].per_query[metric], rows[b].per_query[metric]
-                raw.append((a, b, metric, float((pb - pa).mean()), randomization_test(pa, pb)))
+    tests = [(m, a, b) for m in PRIMARY for a, b in pairs]
+    tests += [(DEEP_METRIC, a, b) for a, b in DEEP_COMPARISONS]
+    for metric, a, b in tests:
+        if a in rows and b in rows:
+            pa, pb = rows[a].per_query[metric], rows[b].per_query[metric]
+            raw.append((a, b, metric, float((pb - pa).mean()), randomization_test(pa, pb)))
     adjusted = holm([r[4] for r in raw])
     return [
         Comparison(base=a, system=b, metric=m, delta=d, p=p, p_holm=ph)
@@ -333,6 +351,38 @@ def _stars(p: float) -> str:
     return "**" if p < 0.01 else "*" if p < 0.05 else ""
 
 
+def _tokenizer_section(rows: dict[str, RowResult], head: str, sep: str) -> list[str]:
+    if not any(k in rows for k in TOKENIZER_ROWS):
+        return []
+    return [
+        "## Tokenizer ablation",
+        "",
+        "Exact float BM25F, every distinct query term (no 12-term cap), title and abstract "
+        "fields as in production. Only the analyzer changes, on both the documents and the "
+        "queries.",
+        "",
+        head,
+        sep,
+        *(_fmt_row(rows[k]) for k in TOKENIZER_ROWS if k in rows),
+        "",
+    ]
+
+
+def _expansion_section(runs_meta: dict[str, Any]) -> list[str]:
+    x = runs_meta.get("expansion")
+    if not x:
+        return []
+    return [
+        "### Citation expansion (row F)",
+        "",
+        f"Expansion adds {x['added']['p50']} papers to the median query (max "
+        f"{x['added']['max']}). Of the {x['gold_missed']} gold papers that row E does not have "
+        f"in its first {x['seeds']}, expansion reaches {x['gold_reached']}; "
+        f"{x['gold_reached_new']} of those are nowhere in row E's candidates.",
+        "",
+    ]
+
+
 def write_report(
     rows: dict[str, RowResult],
     comparisons: list[Comparison],
@@ -340,6 +390,7 @@ def write_report(
     runs_meta: dict[str, Any],
     slices: dict[str, tuple[float, ...]] | None = None,
     out_dir: Path = RESULTS,
+    profile: str = "sample",
 ) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
     n_q = len(queries)
@@ -348,7 +399,7 @@ def write_report(
     sep = "|---|---|" + "---|" * (len(METRICS) + 1)
     prod = runs_meta["production"]
     lines = [
-        "# LitSearch ablation: sample index",
+        f"# LitSearch ablation: {profile} index",
         "",
         f"Generated by `uv run rpde eval litsearch` on {datetime.now(UTC):%Y-%m-%d} at commit "
         f"`{_git_sha()}`. Index v{runs_meta['index_version']}: "
@@ -369,17 +420,9 @@ def write_report(
         "rejected before export, at gold R@20 0.399 against 0.475 for B1 at 8 probes "
         "(doc 04 §8.1).",
         "",
-        *_baseline_section(rows),
-        "## Tokenizer ablation",
-        "",
-        "Exact float BM25F, every distinct query term (no 12-term cap), title and abstract "
-        "fields as in production. Only the analyzer changes, on both the documents and the "
-        "queries.",
-        "",
-        head,
-        sep,
-        *(_fmt_row(rows[k]) for k in TOKENIZER_ROWS if k in rows),
-        "",
+        *_expansion_section(runs_meta),
+        *(_baseline_section(rows) if profile == "sample" else []),
+        *_tokenizer_section(rows, head, sep),
         "## Against the published LitSearch results",
         "",
         "LitSearch's own convention (its Table 3): R@20 on broad questions, R@5 on specific "
@@ -422,7 +465,7 @@ def write_report(
         "Workers CPU time is measured on Cloudflare in step 2.8.",
         "",
     ]
-    md = out_dir / "litsearch-sample.md"
+    md = out_dir / f"litsearch-{profile}.md"
     md.write_text("\n".join(lines), "utf8", newline="\n")
     data = {
         "generated": datetime.now(UTC).isoformat(timespec="seconds"),
@@ -433,39 +476,45 @@ def write_report(
         "litsearch_convention": {"columns": [c for c, *_ in PAPER_SLICES], **(slices or {})},
         "runs": runs_meta,
     }
-    (out_dir / "litsearch-sample.json").write_text(
+    (out_dir / f"litsearch-{profile}.json").write_text(
         json.dumps(data, indent=1) + "\n", "utf8", newline="\n"
     )
     return md
 
 
 def litsearch(
-    skip_embed: bool = False, skip_runner: bool = False, site: Path | None = None
+    skip_embed: bool = False,
+    skip_runner: bool = False,
+    site: Path | None = None,
+    corpus: Path = SAMPLE,
 ) -> Path:
-    EVAL.mkdir(parents=True, exist_ok=True)
-    (EVAL / "runs").mkdir(exist_ok=True)
+    ev = corpus / "eval"
+    (ev / "runs").mkdir(parents=True, exist_ok=True)
     if not skip_runner:
-        _runner("prepare")
-    queries = read_queries()
+        _runner(corpus, "prepare")
+    queries = read_queries(ev / "queries.jsonl")
     qids = [q["qid"] for q in queries]
-    vec_path = EVAL / "query-vectors.f32.npy"
+    vec_path = ev / "query-vectors.f32.npy"
     if skip_embed and vec_path.exists():
         check_tag(vec_path, query_tag())  # vectors from another model would be meaningless
         qvecs = np.load(vec_path)
     else:
         qvecs = embed_queries(queries, vec_path)
-    exact_dense(qvecs, qids, EVAL / "runs" / "B.tsv")
     if not skip_runner:
-        _runner("run", *(("--site", str(site.resolve())) if site is not None else ()))
+        exact_dense(qvecs, qids, ev / "runs" / "B.tsv", corpus=corpus)
+        args = ["--site", str(site.resolve())] if site is not None else []
+        if corpus == FULL:
+            args.append("--production-only")
+        _runner(corpus, "run", *args)
     qrels = {q["qid"]: q["gold"] for q in queries}
     labels = {**ROWS, **TOKENIZER_ROWS}
     runs = {
-        name: read_run(EVAL / "runs" / f"{name}.tsv")
+        name: read_run(ev / "runs" / f"{name}.tsv")
         for name in labels
-        if (EVAL / "runs" / f"{name}.tsv").exists()
+        if (ev / "runs" / f"{name}.tsv").exists()
     }
     rows = evaluate(runs, labels, qrels, qids)
     comparisons = compare(rows, COMPARISONS)
-    runs_meta = json.loads((EVAL / "runs.json").read_text("utf8"))
+    runs_meta = json.loads((ev / "runs.json").read_text("utf8"))
     slices = paper_slices(runs, qrels, queries, ["A3", "B", "B1", "C0"])
-    return write_report(rows, comparisons, queries, runs_meta, slices)
+    return write_report(rows, comparisons, queries, runs_meta, slices, profile=corpus.name)

@@ -134,12 +134,13 @@ The original plan was to skip "easy" queries by query performance prediction (en
 |---|---|---|
 | Plan | LLM (JSON mode): 2–4 sub-queries, constraints, expected paper types | ~1.5k tokens |
 | Retrieve | Standard cascade per sub-query (no CE) + **HyDE** (LLM writes a 100-word hypothetical abstract → embed → dense) | ~0.8k tokens per sub-query |
-| Expand | Citation 1-hop from the top 15 | 0 neurons |
+| Expand | Citation 1-hop from the top 20: up to 40 papers linked to at least two of them (`expandByCitations`) | 0 neurons |
 | Judge | LLM grades ≤ 60 candidates in batches of 10 → `{key, score 0–3, reason ≤ 20 words}` | ~12k tokens |
 | Refine | If fewer than 8 score ≥ 2 and round < 2, write new sub-queries from the judged-relevant papers | — |
 | Synthesize (ask) | Answer from the top-10 abstracts, every sentence citing `[n]` | ~4k tokens |
 | Verify (ask) | Per (sentence, cited abstract): supported / partial / unsupported. Unsupported sentences are removed. | ~3k tokens |
 
+- **Citation expansion is worth its place here** (row F, [results](results/litsearch-sample.md)): it reached 71 of the 220 LitSearch gold papers missing from the first 20, 26 of them not among the text engines' candidates at all. Placed right after the first 20, it lifts R@100 from 0.806 to 0.836 (Holm p = 0.028). It does not touch the first page, so it stays out of standard search.
 - Default model: `@cf/meta/llama-3.2-3b-instruct` (cheap). `gpt-oss-20b` only if the budget allows. **BYOK** users choose their provider and model.
 - Guards: Turnstile + login, ≤ 3 runs/user/day, a global bucket of ~5,500 neurons/day, and a per-run hard cap. Abstracts are wrapped as delimited data, never as instructions. Output schemas are fixed with Zod.
 - Results are persisted to `deep_runs`. Judgements are kept, de-identified, for LTR training.

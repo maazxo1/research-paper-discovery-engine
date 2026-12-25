@@ -238,17 +238,23 @@ class AnnQuality:
 
 
 def exact_top(x: Matrix, rows: I64, top: int) -> I64:
-    """The `top` nearest other rows (exact cosine) of each query row, best first; ties keep the
-    lower row. One pass over the matrix scores all queries, keeping only the best so far."""
-    q = unit_rows(x, rows)
-    top = min(top, len(x) - 1)
-    best_s = np.full((len(rows), top), -np.inf, dtype=np.float32)
-    best_i = np.full((len(rows), top), len(x), dtype=np.int64)
+    """The `top` nearest other rows (exact cosine) of each query row, best first."""
+    return nearest(x, unit_rows(x, rows), min(top, len(x) - 1), own_rows=rows)[0]
+
+
+def nearest(x: Matrix, q: F32, top: int, own_rows: I64 | None = None) -> tuple[I64, F32]:
+    """Rows and exact cosines of the `top` rows of `x` nearest to each unit query vector, best
+    first; ties keep the lower row. `own_rows[r]` is left out of query r's list. One pass over
+    the matrix scores all queries, keeping only the best so far."""
+    top = min(top, len(x))
+    best_s = np.full((len(q), top), -np.inf, dtype=np.float32)
+    best_i = np.full((len(q), top), len(x), dtype=np.int64)
     for block in _blocks(len(x)):
         s = q @ unit_rows(x, block).T
-        own = np.flatnonzero((rows >= block.start) & (rows < block.stop))
-        s[own, rows[own] - block.start] = -np.inf
-        for r in range(len(rows)):
+        if own_rows is not None:
+            own = np.flatnonzero((own_rows >= block.start) & (own_rows < block.stop))
+            s[own, own_rows[own] - block.start] = -np.inf
+        for r in range(len(q)):
             # Only rows at least as good as the current worst can enter (ties included), which
             # after the first block leaves very little to sort.
             floor = best_s[r, -1]
@@ -259,7 +265,7 @@ def exact_top(x: Matrix, rows: I64, top: int) -> I64:
             ids = np.concatenate([best_i[r], new + block.start])
             keep = np.lexsort((ids, -scores))[:top]
             best_s[r], best_i[r] = scores[keep], ids[keep]
-    return best_i
+    return best_i, best_s
 
 
 def ann_quality(
