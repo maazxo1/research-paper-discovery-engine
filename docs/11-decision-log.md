@@ -51,6 +51,7 @@
 | 035 | LTR on judged generated queries ships | Accepted |
 | 036 | Streaming index builder: indexing blocked by term hash | Accepted |
 | 037 | Vector clustering reads a memory map in blocks | Accepted |
+| 038 | Graph features, similar papers and export are columnar and blocked | Accepted |
 
 ---
 
@@ -316,6 +317,18 @@
 - **Evidence:** On the 98,821-paper sample, the order-dependent codes, centroids, scales and cluster boundaries are byte-identical to the previous export, and the gate gives the same numbers (10@100 0.9313, 100@100 0.7295). Build 3.6 s, gate 8.9 s. The largest array at 1M is the training sample, about 2.2 GB; the 1M run has not been measured yet.
 - **Alternatives:** fewer training rows per centroid (less memory, but a different index); k-means on the GPU (faiss has no GPU package for Windows); mini-batch k-means (another algorithm to validate for no gain at this size).
 - **Consequences:** The index does not change, so earlier evaluation results stay valid. `ROW_CHUNK` trades memory for speed only.
+
+## ADR-038: Graph features, similar papers and the export are columnar and blocked
+- **Status:** Accepted · 2026-12-25 (Phase 3.4; doc 05 §6)
+- **Context:** `rpde index` turned the corpus into one Python object per paper and one dictionary per exported row, and built every candidate pair of similar papers in memory (up to 90 per paper). The full corpus has 1,044,636 papers and 19.3M in-corpus citations; the most cited paper has 66,611 citers in the corpus, and the shared-reference comparison costs 2.6 × 10^10 multiplications.
+- **Decision:**
+  1. Each step reads only its own corpus columns, as Arrow arrays. Feature columns are released before clustering; texts are read only for the export, which writes one row group (8,192 papers) at a time.
+  2. Similar papers are built for 32,768 papers at a time, keeping only the 20 selected per paper. The u8 scores are scaled over all selected pairs at the end, so block size does not affect the result.
+  3. Sparse products are cut by estimated work, not by row count, so papers that cite a classic do not make one product very large.
+  4. The blend is fitted from the candidates of the held-out citing papers only (10,000), not of the whole corpus.
+- **Evidence:** On the 98,821-paper sample, `docs.parquet`, `graph.parquet`, all eight arrays, the benchmark queries and `meta.json` are identical to the previous export (80 s, peak working set 3.1 GB, a large part of it CUDA and BLAS libraries). The 1M run has not been measured yet.
+- **Alternatives:** DuckDB or Polars for the joins (another engine for what a few NumPy calls do); ignoring very highly cited papers in the shared-reference signal (cheaper, but changes the result; IDF weighting already makes them count little).
+- **Consequences:** Exact embedding neighbours still compare all papers with all papers. That takes minutes on the GPU but far too long on a CPU-only GitHub runner, so the weekly merge (Phase 4) must update similar papers incrementally.
 
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).

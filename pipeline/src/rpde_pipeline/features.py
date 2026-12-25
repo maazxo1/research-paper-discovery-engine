@@ -19,15 +19,13 @@ from __future__ import annotations
 
 import logging
 import re
-from collections import Counter
-from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
 import numpy.typing as npt
+import pyarrow as pa
+import pyarrow.compute as pc
 import scipy.sparse as sp
-
-from rpde_pipeline.normalize import Paper
 
 log = logging.getLogger(__name__)
 
@@ -41,31 +39,62 @@ CITERANK_ALPHA = 0.5
 PAGERANK_DAMPING = 0.5
 MAX_FORWARD_YEARS = 1
 MIN_VENUE_PAPERS = 5
+# The corpus columns this module reads (corpus.read_columns).
+COLUMNS = (
+    "openalex_id",
+    "s2_corpus_id",
+    "references_oa",
+    "references_s2",
+    "year",
+    "cited_by",
+    "cites_last_2y",
+    "field_name",
+    "subfield_name",
+    "venue",
+    "work_type",
+    "is_oa",
+    "is_retracted",
+    "title",
+    "abstract",
+)
 
 
-def citation_edges(papers: Sequence[Paper]) -> tuple[I64, I64]:
+def _ints(corpus: pa.Table, column: str) -> I64:
+    return np.asarray(corpus[column].to_numpy(), dtype=np.int64)
+
+
+def _list_lengths(corpus: pa.Table, column: str) -> I64:
+    lengths = pc.fill_null(pc.list_value_length(corpus[column]), 0)
+    return np.asarray(lengths.to_numpy(), dtype=np.int64)
+
+
+def _resolve(ids: I64, refs: I64) -> I64:
+    """The row whose id equals each reference, or -1. Id 0 means "no id"."""
+    order = np.argsort(ids, kind="stable")
+    ranked = ids[order]
+    pos = np.searchsorted(ranked, refs, side="right") - 1
+    found = (pos >= 0) & (refs != 0)
+    found[found] = ranked[pos[found]] == refs[found]
+    rows = np.full(len(refs), -1, dtype=np.int64)
+    rows[found] = order[pos[found]]
+    return rows
+
+
+def citation_edges(corpus: pa.Table) -> tuple[I64, I64]:
     """(citing_row, cited_row) for every in-corpus citation: deduplicated, sorted, without
     self-loops or citations of papers more than MAX_FORWARD_YEARS newer than the citer."""
-    by_oa = {p.openalex_id: i for i, p in enumerate(papers) if p.openalex_id}
-    by_s2 = {p.s2_corpus_id: i for i, p in enumerate(papers) if p.s2_corpus_id}
-    src: list[int] = []
-    dst: list[int] = []
-    for i, p in enumerate(papers):
-        for refs, index in ((p.references_oa, by_oa), (p.references_s2, by_s2)):
-            for r in refs:
-                j = index.get(r)
-                if j is not None:
-                    src.append(i)
-                    dst.append(j)
-    n = len(papers)
-    s = np.asarray(src, dtype=np.int64)
-    d = np.asarray(dst, dtype=np.int64)
-    years = np.array([p.year for p in papers], dtype=np.int64)
-    keep = s != d
-    known = (years[s] > 0) & (years[d] > 0)
-    keep &= ~(known & (years[d] > years[s] + MAX_FORWARD_YEARS))
-    key = np.unique(s[keep] * n + d[keep])  # sorted, deduplicated
-    return key // n, key % n
+    n = corpus.num_rows
+    years = _ints(corpus, "year")
+    keys: list[I64] = []
+    for refs, ids in (("references_oa", "openalex_id"), ("references_s2", "s2_corpus_id")):
+        cited = pc.list_flatten(corpus[refs]).to_numpy().astype(np.int64)
+        d = _resolve(_ints(corpus, ids), cited)
+        s = np.repeat(np.arange(n), _list_lengths(corpus, refs))
+        known = (years[s] > 0) & (years[d] > 0)
+        keep = (d >= 0) & (s != d) & ~(known & (years[d] > years[s] + MAX_FORWARD_YEARS))
+        keys.append(s[keep] * n + d[keep])
+    key = np.unique(np.concatenate(keys))  # sorted, deduplicated
+    return key // max(1, n), key % max(1, n)
 
 
 def _transition(n: int, src: I64, dst: I64) -> sp.csr_matrix:
@@ -160,75 +189,100 @@ class FeatureTable:
     pagerank_p: U8
     cite_pctl_age: U8
     venue_prior: U8
+    n_refs: I64  # length of the paper's reference list, in or out of the corpus
     fields: list[str]
     subfields: list[str]
     in_corpus_edges: int
 
 
-def _dictionary(values: Sequence[str], limit: int) -> tuple[list[str], dict[str, int]]:
-    """Index 0 = unknown; then by frequency, ties alphabetical."""
-    counts = Counter(v for v in values if v)
-    names = ["", *sorted(counts, key=lambda v: (-counts[v], v))[: limit - 1]]
-    return names, {v: i for i, v in enumerate(names)}
+def _codes(corpus: pa.Table, column: str) -> tuple[list[str], I64]:
+    """(distinct values, index of each row's value)."""
+    encoded = pc.dictionary_encode(pc.fill_null(corpus[column], "")).combine_chunks()
+    if isinstance(encoded, pa.ChunkedArray):  # combine_chunks keeps chunks when it must
+        encoded = encoded.unify_dictionaries().combine_chunks()
+    return encoded.dictionary.to_pylist(), encoded.indices.to_numpy().astype(np.int64)
 
 
-def compute(papers: Sequence[Paper], as_of_year: int) -> FeatureTable:
-    n = len(papers)
-    src, dst = citation_edges(papers)
+def _dictionary(corpus: pa.Table, column: str, limit: int) -> tuple[list[str], I64]:
+    """(names, name index of each row). Index 0 = unknown; then by frequency, ties
+    alphabetical; names beyond `limit` become unknown."""
+    values, codes = _codes(corpus, column)
+    counts = np.bincount(codes, minlength=len(values))
+    ranked = sorted((c for c, v in enumerate(values) if v), key=lambda c: (-counts[c], values[c]))
+    ranked = ranked[: limit - 1]
+    index = np.zeros(len(values), dtype=np.int64)
+    index[ranked] = np.arange(1, len(ranked) + 1)
+    return ["", *(values[c] for c in ranked)], index[codes]
+
+
+def _venue_prior(venues: list[str], codes: I64, cited: I64) -> U8:
+    """Percentile of the venue's mean log-citations (venues with >= MIN_VENUE_PAPERS papers;
+    128 for the others). Spellings that differ only in case are one venue."""
+    out = np.full(len(codes), 128, dtype=np.uint8)
+    folded: dict[str, int] = {}
+    merged = np.array([folded.setdefault(v.casefold(), len(folded)) for v in venues], np.int64)
+    group = merged[codes]
+    logc = np.log1p(cited.astype(np.float64))
+    by_group = np.argsort(group, kind="stable")
+    sizes = np.bincount(group, minlength=len(folded))
+    members = np.split(by_group, np.cumsum(sizes)[:-1])
+    blank = folded.get("")
+    big = [m for g, m in enumerate(members) if g != blank and len(m) >= MIN_VENUE_PAPERS]
+    if big:
+        pct = percentile_u8(np.array([logc[m].mean() for m in big]))
+        for m, q in zip(big, pct, strict=True):
+            out[m] = q
+    return out
+
+
+def _flags(corpus: pa.Table, venues: list[str], venue_codes: I64) -> U8:
+    preprint_venue = np.array(["arxiv" in v.lower() for v in venues], dtype=bool)[venue_codes]
+    preprint_type = pc.fill_null(pc.equal(corpus["work_type"], "preprint"), False).to_numpy()
+    survey = [SURVEY.search(t) is not None for t in corpus["title"].to_pylist()]
+    bits = (
+        corpus["is_oa"].to_numpy(),
+        corpus["is_retracted"].to_numpy(),
+        pc.greater(pc.binary_length(corpus["abstract"]), 0).to_numpy(),
+        preprint_type | preprint_venue,
+        np.array(survey, dtype=bool),
+    )
+    flags = np.zeros(corpus.num_rows, dtype=np.uint8)
+    for bit, on in enumerate(bits):
+        flags |= np.asarray(on, dtype=bool).astype(np.uint8) << bit
+    return flags
+
+
+def compute(corpus: pa.Table, edges: tuple[I64, I64], as_of_year: int) -> FeatureTable:
+    """Features of every corpus row. `corpus` needs COLUMNS; `edges` is `citation_edges`."""
+    n = corpus.num_rows
+    src, dst = edges
     log.info("in-corpus citation edges: %d (%.1f per paper)", len(src), len(src) / max(1, n))
-    years = np.array([p.year for p in papers], dtype=np.int64)
+    years = _ints(corpus, "year")
     age = np.where(years > 0, as_of_year - years, 10).astype(np.float64)
     pr = pagerank(n, src, dst)
     cr = citerank(n, src, dst, age)
-    in_corpus = np.bincount(dst, minlength=n)
-    cited = np.array([p.cited_by for p in papers], dtype=np.int64)
-    cited = np.where(cited > 0, cited, in_corpus)  # LitSearch papers OpenAlex did not match
-    recent = np.array([p.cites_last_2y for p in papers], dtype=np.int64)
-
-    fields, f_idx = _dictionary([p.field_name for p in papers], 256)
-    subfields, s_idx = _dictionary([p.subfield_name for p in papers], 65536)
-    field = np.array([f_idx.get(p.field_name, 0) for p in papers], dtype=np.uint8)
-    subfield = np.array([s_idx.get(p.subfield_name, 0) for p in papers], dtype=np.uint16)
-
-    # Citation percentile within (year, field): fair across paper ages and disciplines.
-    cite_pctl = grouped_percentile_u8(cited.astype(np.float64), years * 256 + field)
-
-    # Venue prior: percentile of the venue's mean log-citations (venues with ≥ 5 papers).
-    logc = np.log1p(cited.astype(np.float64))
-    venue_rows: dict[str, list[int]] = {}
-    for i, p in enumerate(papers):
-        if p.venue:
-            venue_rows.setdefault(p.venue.casefold(), []).append(i)
-    big = {v: r for v, r in venue_rows.items() if len(r) >= MIN_VENUE_PAPERS}
-    venue_prior = np.full(n, 128, dtype=np.uint8)
-    if big:
-        names = list(big)
-        means = np.array([logc[big[v]].mean() for v in names])
-        pct = percentile_u8(means)
-        for v, q in zip(names, pct, strict=True):
-            venue_prior[big[v]] = q
-
-    flags = np.zeros(n, dtype=np.uint8)
-    for i, p in enumerate(papers):
-        f = 0
-        f |= 1 if p.is_oa else 0
-        f |= 2 if p.is_retracted else 0
-        f |= 4 if p.abstract else 0
-        f |= 8 if p.is_preprint else 0
-        f |= 16 if SURVEY.search(p.title) else 0
-        flags[i] = f
+    cited = _ints(corpus, "cited_by")
+    # LitSearch papers OpenAlex did not match have no count of their own.
+    cited = np.where(cited > 0, cited, np.bincount(dst, minlength=n))
+    fields, field = _dictionary(corpus, "field_name", 256)
+    subfields, subfield = _dictionary(corpus, "subfield_name", 65536)
+    venues, venue_codes = _codes(corpus, "venue")
 
     return FeatureTable(
         year=np.where((years > 1900) & (years <= 2155), years, 0),
-        field=field,
-        subfield=subfield,
-        flags=flags,
+        field=field.astype(np.uint8),
+        subfield=subfield.astype(np.uint16),
+        flags=_flags(corpus, venues, venue_codes),
         cites_log=log_count_u8(cited),
-        velocity=log_count_u8(recent),
+        velocity=log_count_u8(_ints(corpus, "cites_last_2y")),
         citerank_p=percentile_u8(cr),
         pagerank_p=percentile_u8(pr),
-        cite_pctl_age=cite_pctl,
-        venue_prior=venue_prior,
+        # Citation percentile within (year, field): fair across paper ages and disciplines.
+        cite_pctl_age=grouped_percentile_u8(cited.astype(np.float64), years * 256 + field),
+        venue_prior=_venue_prior(venues, venue_codes, cited),
+        n_refs=np.maximum(
+            _list_lengths(corpus, "references_oa"), _list_lengths(corpus, "references_s2")
+        ),
         fields=fields,
         subfields=subfields,
         in_corpus_edges=len(src),

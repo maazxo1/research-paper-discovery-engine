@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import asdict, fields
 from pathlib import Path
 
@@ -150,16 +150,26 @@ def readable_parquet(path: Path) -> bool:
     return True
 
 
+def to_table(papers: Iterable[Paper]) -> pa.Table:
+    return pa.Table.from_pylist([asdict(p) for p in papers], schema=SCHEMA)
+
+
 def write_corpus(papers: Iterable[Paper], path: Path) -> int:
-    rows = [asdict(p) for p in papers]
-    table = pa.Table.from_pylist(rows, schema=SCHEMA)
+    table = to_table(papers)
     path.parent.mkdir(parents=True, exist_ok=True)
     pq.write_table(table, path, compression="zstd")
     return int(table.num_rows)
 
 
 def read_corpus(path: Path) -> list[Paper]:
+    """Every paper as an object: convenient, but several GB at 1M papers. Steps that run on
+    the full corpus use `read_columns`."""
     return [Paper(**row) for row in pq.read_table(path).to_pylist()]
+
+
+def read_columns(path: Path, columns: Sequence[str]) -> pa.Table:
+    """Only the named corpus columns, in Arrow memory."""
+    return pq.read_table(path, columns=list(columns))
 
 
 def build(client: OpenAlexClient, out: Path = SAMPLE) -> Path:

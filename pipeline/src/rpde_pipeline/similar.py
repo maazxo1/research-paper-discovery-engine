@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import logging
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 import numpy as np
@@ -38,7 +38,10 @@ U8 = npt.NDArray[np.uint8]
 
 K_EACH = 30  # candidates per signal and paper
 K_OUT = 20  # similar papers stored per paper (doc 04 §9)
-ROW_CHUNK = 1_000
+PRODUCT_BUDGET = 20_000_000  # multiplications per sparse product (bounds its result)
+SCORE_CHUNK = 65_536  # pairs scored at a time (two float32 blocks of 256 MB at 1024-d)
+PAPER_BLOCK = 32_768  # papers whose candidate pairs are in memory at a time
+GPU_SCORES = 2**28  # similarity scores per GPU product (1 GB as float32)
 SIGNALS = ("cocite", "coupling", "emb")
 
 
@@ -74,25 +77,42 @@ def citation_profiles(n: int, src: I64, dst: I64) -> tuple[sp.csr_matrix, sp.csr
     return cocite.astype(np.float32), coupling.astype(np.float32)
 
 
-def sparse_topk(x: sp.csr_matrix, k: int = K_EACH, chunk: int = ROW_CHUNK) -> tuple[I32, I32, F32]:
-    """Top-k cosine neighbours (excluding self) of every row of a row-normalised matrix."""
-    xt = x.T.tocsc()
+def _row_chunks(x: sp.csr_matrix, rows: I64, budget: int) -> list[I64]:
+    """Splits `rows` so that each chunk's product with xT stays near `budget` multiplications
+    (at least one row each). The cost of a row is the summed length of the columns it uses:
+    a paper that cites a classic is compared with everyone else citing it."""
+    if len(rows) == 0:
+        return []
+    column_len = np.bincount(x.indices, minlength=x.shape[1])
+    running = np.r_[0, np.cumsum(column_len[x.indices], dtype=np.int64)]
+    cost = running[x.indptr[rows + 1]] - running[x.indptr[rows]]
+    chunk_of = (np.cumsum(cost) - cost) // budget
+    return np.split(rows, np.flatnonzero(np.diff(chunk_of)) + 1)
+
+
+def sparse_topk(
+    x: sp.csr_matrix, k: int = K_EACH, rows: I64 | None = None, budget: int = PRODUCT_BUDGET
+) -> tuple[I32, I32, F32]:
+    """Top-k cosine neighbours (excluding self) of the given rows (default: all) of a
+    row-normalised matrix."""
+    xt = x.T.tocsr()
     ii: list[I32] = []
     jj: list[I32] = []
     ss: list[F32] = []
-    for start in range(0, x.shape[0], chunk):
-        s = sp.csr_matrix(x[start : start + chunk] @ xt)
-        for r in range(s.shape[0]):
+    todo = np.arange(x.shape[0]) if rows is None else rows
+    for chunk in _row_chunks(x, todo, budget):
+        s = sp.csr_matrix(x[chunk] @ xt)
+        for r, row in enumerate(chunk.tolist()):
             lo, hi = s.indptr[r], s.indptr[r + 1]
             cols, vals = s.indices[lo:hi], s.data[lo:hi]
-            keep = cols != start + r
+            keep = cols != row
             cols, vals = cols[keep], vals[keep]
             if len(cols) == 0:
                 continue
             if len(cols) > k:
                 top = np.argpartition(-vals, k - 1)[:k]
                 cols, vals = cols[top], vals[top]
-            ii.append(np.full(len(cols), start + r, np.int32))
+            ii.append(np.full(len(cols), row, np.int32))
             jj.append(cols.astype(np.int32))
             ss.append(vals.astype(np.float32))
     if not ii:
@@ -107,6 +127,7 @@ def dense_topk(
     when available (1M x 1024 in minutes on an 8 GB GPU), else numpy (fine at 100k)."""
     n = v.shape[0]
     k = min(k, n - 1)
+    chunk = max(1, min(chunk, GPU_SCORES // n))
     out_j = np.empty((n, k), np.int32)
     out_s = np.empty((n, k), np.float32)
     try:
@@ -118,7 +139,10 @@ def dense_topk(
     if use_cuda:
         import torch
 
-        base = torch.from_numpy(np.ascontiguousarray(v, dtype=np.float16)).cuda()
+        base = torch.empty(v.shape, dtype=torch.float16, device="cuda")
+        for start in range(0, n, SCORE_CHUNK):  # copied in blocks: v may be a memory map
+            part = np.array(v[start : start + SCORE_CHUNK], dtype=np.float16)
+            base[start : start + SCORE_CHUNK] = torch.from_numpy(part)
         for start in range(0, n, chunk):
             q = base[start : start + chunk]
             s = (q @ base.T).float()
@@ -166,7 +190,7 @@ def candidate_pairs(
     return Pairs(pi, pj, x)
 
 
-def emb_scorer(v: F32, chunk: int = 1_000_000) -> Callable[[I32, I32], F32]:
+def emb_scorer(v: F32, chunk: int = SCORE_CHUNK) -> Callable[[I32, I32], F32]:
     def score(i: I32, j: I32) -> F32:
         out = np.empty(len(i), np.float32)
         for s in range(0, len(i), chunk):
@@ -286,24 +310,42 @@ def bucket2(x: F32, thresholds: tuple[float, float]) -> U8:
     return b.astype(np.uint8)
 
 
-def select_similar(pairs: Pairs, blend: Blend, k: int = K_OUT) -> tuple[I32, I32, U8, U8]:
-    """Top-k pairs per paper by blended score. Returns (i, j, score u8, components u8), with
-    components = cocite | coupling << 2 | emb << 4 (2-bit buckets, doc 04 §9)."""
-    s = blend.score(pairs.x)
+def _top_pairs(pairs: Pairs, s: F64, k: int) -> tuple[Pairs, F64]:
+    """Each paper's k best pairs, papers ascending, best first."""
     order = np.lexsort((-s, pairs.i))
     i = pairs.i[order]
-    starts = np.flatnonzero(np.r_[True, i[1:] != i[:-1]])
+    starts = np.flatnonzero(np.r_[True, i[1:] != i[:-1]]) if len(i) else np.zeros(0, np.int64)
     rank = np.arange(len(i)) - np.repeat(starts, np.diff(np.r_[starts, len(i)]))
     sel = order[rank < k]
-    si, sj, sx, ss = pairs.i[sel], pairs.j[sel], pairs.x[sel], s[sel]
-    lo, hi = np.percentile(ss, [1, 99.9]) if len(ss) else (0.0, 1.0)
-    score = np.clip(np.round(255 * (ss - lo) / max(hi - lo, 1e-9)), 0, 255).astype(np.uint8)
-    comp = np.zeros(len(sel), np.uint8)
+    return _subset(pairs, sel), s[sel]
+
+
+def _quantise(pairs: Pairs, s: F64) -> tuple[U8, U8]:
+    """(score u8, components u8), scaled over all stored pairs; components = cocite |
+    coupling << 2 | emb << 4 (2-bit buckets, doc 04 §9)."""
+    lo, hi = np.percentile(s, [1, 99.9]) if len(s) else (0.0, 1.0)
+    score = np.clip(np.round(255 * (s - lo) / max(hi - lo, 1e-9)), 0, 255).astype(np.uint8)
+    comp = np.zeros(len(s), np.uint8)
     for col in range(3):
-        nz = sx[:, col][sx[:, col] > 0]
+        nz = pairs.x[:, col][pairs.x[:, col] > 0]
         t = tuple(np.percentile(nz, [33.3, 66.7])) if len(nz) else (1.0, 1.0)
-        comp |= bucket2(sx[:, col], (float(t[0]), float(t[1]))) << (2 * col)
-    return si, sj, score, comp
+        comp |= bucket2(pairs.x[:, col], (float(t[0]), float(t[1]))) << (2 * col)
+    return score, comp
+
+
+def select_similar(
+    blocks: Iterable[Pairs], blend: Blend, k: int = K_OUT
+) -> tuple[I32, I32, U8, U8]:
+    """Top-k pairs per paper by blended score, as (i, j, score u8, components u8). Blocks hold
+    whole papers in ascending order; only the selected pairs are kept."""
+    top = [_top_pairs(p, blend.score(p.x), k) for p in blocks]
+    kept = Pairs(
+        np.concatenate([p.i for p, _ in top]),
+        np.concatenate([p.j for p, _ in top]),
+        np.concatenate([p.x for p, _ in top]),
+    )
+    score, comp = _quantise(kept, np.concatenate([s for _, s in top]))
+    return kept.i, kept.j, score, comp
 
 
 @dataclass(frozen=True)
@@ -318,37 +360,52 @@ class SimilarResult:
 
 def _observed(pairs: Pairs, n: int, src: I64, dst: I64) -> npt.NDArray[np.bool_]:
     """Pairs that are a citation still present in the graph (either direction)."""
-    edges = np.unique(np.r_[src * n + dst, dst * n + src])
-    k = pairs.i.astype(np.int64) * n + pairs.j
-    pos = np.searchsorted(edges, k)
-    pos = np.minimum(pos, max(0, len(edges) - 1))
-    return (edges[pos] == k) if len(edges) else np.zeros(len(k), bool)
+    if len(src) == 0:
+        return np.zeros(len(pairs), bool)
+    forward = pairs.i.astype(np.int64) * n + pairs.j
+    backward = pairs.j.astype(np.int64) * n + pairs.i
+    return np.asarray(np.isin(forward, src * n + dst) | np.isin(backward, src * n + dst))
+
+
+def _candidates(
+    n: int,
+    rows: I64,
+    cocite: sp.csr_matrix,
+    coupling: sp.csr_matrix,
+    emb: tuple[I32, I32, F32],
+    score_emb: Callable[[I32, I32], F32],
+) -> Pairs:
+    """Candidate pairs of the given papers (ascending), from all three signals."""
+    per_paper = len(emb[0]) // n  # dense_topk returns the same number for every paper
+    at = (rows[:, None] * per_paper + np.arange(per_paper)).ravel()
+    lists = {
+        "cocite": sparse_topk(cocite, rows=rows),
+        "coupling": sparse_topk(coupling, rows=rows),
+        "emb": (emb[0][at], emb[1][at], emb[2][at]),
+    }
+    return candidate_pairs(n, lists, score_emb)
 
 
 def compute_similar(
     n: int, src: I64, dst: I64, vectors: F32, n_holdout: int = 5_000
 ) -> SimilarResult:
-    """Fit the blend on held-out citations, then build SIM for every paper on the full graph."""
+    """Fit the blend on held-out citations, then build SIM for every paper on the full graph.
+    `vectors` may be a float16 memory map."""
     emb = dense_topk(vectors)
     score_emb = emb_scorer(vectors)
 
+    # Only the held-out citers are ranked here, so only their candidates are built.
     keep, fit, test = holdout_edges(src, dst, n_holdout)
-    cocite, coupling = citation_profiles(n, src[keep], dst[keep])
-    held = candidate_pairs(
-        n,
-        {"cocite": sparse_topk(cocite), "coupling": sparse_topk(coupling), "emb": emb},
-        score_emb,
-    )
+    citers = np.unique(np.array([a for a, _ in fit | test], dtype=np.int64))
+    held = _candidates(n, citers, *citation_profiles(n, src[keep], dst[keep]), emb, score_emb)
     # Link prediction: an edge the model can still see is not a prediction target.
     held = _subset(held, ~_observed(held, n, src[keep], dst[keep]))
-    fit_citers = {a for a, _ in fit}
-    in_fit = np.isin(held.i, np.fromiter(fit_citers, np.int64))
-    fit_pairs = _subset(held, in_fit)
+    in_fit = np.isin(held.i, np.array([a for a, _ in fit], dtype=np.int64))
+    fit_pairs, test_pairs = _subset(held, in_fit), _subset(held, ~in_fit)
     y = np.array(
         [(int(a), int(b)) in fit for a, b in zip(fit_pairs.i, fit_pairs.j, strict=True)], bool
     )
     blend = fit_logistic(fit_pairs.x, y)
-    test_pairs = _subset(held, np.isin(held.i, np.fromiter({a for a, _ in test}, np.int64)))
     report = {
         name: ranking_metrics(test_pairs, test_pairs.x[:, col].astype(np.float64), test)
         for col, name in enumerate(SIGNALS)
@@ -357,14 +414,13 @@ def compute_similar(
     log.info("similar papers: blend %s, held-out test %s", blend, report)
 
     cocite, coupling = citation_profiles(n, src, dst)
-    full = candidate_pairs(
-        n,
-        {"cocite": sparse_topk(cocite), "coupling": sparse_topk(coupling), "emb": emb},
-        score_emb,
+    blocks = (
+        _candidates(n, np.arange(lo, min(lo + PAPER_BLOCK, n)), cocite, coupling, emb, score_emb)
+        for lo in range(0, n, PAPER_BLOCK)
     )
-    si, sj, ss, sc = select_similar(full, blend)
+    si, sj, ss, sc = select_similar(blocks, blend)
     return SimilarResult(si, sj, ss, sc, blend, report)
 
 
-def _subset(p: Pairs, mask: npt.NDArray[np.bool_]) -> Pairs:
-    return Pairs(p.i[mask], p.j[mask], p.x[mask])
+def _subset(p: Pairs, sel: npt.NDArray[np.bool_] | I64) -> Pairs:
+    return Pairs(p.i[sel], p.j[sel], p.x[sel])

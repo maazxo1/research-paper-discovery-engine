@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
 
+from rpde_pipeline import similar
 from rpde_pipeline.similar import (
     Blend,
     Pairs,
@@ -45,7 +46,7 @@ def test_sparse_topk_equals_brute_force() -> None:
     n = 300
     src, dst = _graph(n)
     _, coupling = citation_profiles(n, src, dst)
-    i, j, s = sparse_topk(coupling, k=5, chunk=64)
+    i, j, s = sparse_topk(coupling, k=5, budget=2_000)
     dense = (coupling @ coupling.T).toarray()
     np.fill_diagonal(dense, 0)
     for r in range(n):
@@ -118,7 +119,7 @@ def test_select_similar_caps_per_paper_and_packs_buckets() -> None:
     j = np.tile(np.arange(30, dtype=np.int32), 2) + 10
     x = rng.random((n_pairs, 3)).astype(np.float32)
     x[0, 0] = 0
-    si, _sj, score, comp = select_similar(Pairs(i, j, x), Blend((1, 1, 1), 0), k=20)
+    si, _sj, score, comp = select_similar([Pairs(i, j, x)], Blend((1, 1, 1), 0), k=20)
     assert np.bincount(si).tolist() == [20, 20]
     assert score.dtype == np.uint8 and comp.max() < 64
     assert np.all(bucket2(np.array([0, 0.1, 0.5, 0.9], np.float32), (0.3, 0.6)) == [0, 1, 2, 3])
@@ -140,3 +141,26 @@ def test_compute_similar_beats_chance_on_a_clustered_graph() -> None:
     assert not np.any(r.i == r.j)
     assert (comm[r.i] == comm[r.j]).mean() > 0.9
     assert r.report["blend"]["map"] > 0
+
+
+def test_similar_papers_do_not_depend_on_the_block_sizes(monkeypatch: pytest.MonkeyPatch) -> None:
+    n = 300
+    src, dst = _graph(n)
+    v = rng.normal(size=(n, 16)).astype(np.float32)
+    v = (v / np.linalg.norm(v, axis=1, keepdims=True)).astype(np.float16)
+    whole = compute_similar(n, src, dst, v, n_holdout=40)
+    monkeypatch.setattr(similar, "PAPER_BLOCK", 37)
+    blocked = compute_similar(n, src, dst, v, n_holdout=40)
+    for field in ("i", "j", "score", "components"):
+        assert np.array_equal(getattr(whole, field), getattr(blocked, field)), field
+    assert whole.report == blocked.report
+
+
+def test_sparse_topk_of_some_rows_is_a_slice_of_all_rows() -> None:
+    cocite, _ = citation_profiles(300, *_graph(300))
+    rows = np.array([3, 4, 250])
+    i, j, s = sparse_topk(cocite, k=5)
+    some = sparse_topk(cocite, k=5, rows=rows, budget=1)
+    keep = np.isin(i, rows)
+    for a, b in zip((i[keep], j[keep], s[keep]), some, strict=True):
+        assert np.array_equal(a, b)

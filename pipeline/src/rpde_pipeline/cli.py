@@ -313,20 +313,26 @@ def _index(profile: str) -> int:
 
     from rpde_pipeline import export, features, similar, vectors
     from rpde_pipeline.config import AS_OF_YEAR, profile_dir
-    from rpde_pipeline.corpus import read_corpus
+    from rpde_pipeline.corpus import read_columns
     from rpde_pipeline.embed import EMBEDDER, check_tag, matrix_tag
 
     log = logging.getLogger("rpde.index")
     out = profile_dir(profile)
-    papers = read_corpus(out / "corpus.parquet")
     vectors_path = out / "vectors.f16.npy"
     # The manifest will name EMBEDDER as the model of these vectors: prove it.
     check_tag(vectors_path, matrix_tag(EMBEDDER.hf_name, EMBEDDER.dim, None))
     x = np.load(vectors_path, mmap_mode="r")  # float16; every step reads it in blocks
-    if x.shape[0] != len(papers):
-        raise SystemExit(f"vectors ({x.shape[0]}) do not match corpus ({len(papers)})")
-    feats = features.compute(papers, AS_OF_YEAR)
-    ivf = vectors.build_ivf(x, feats.year.astype(np.int64))
+    # Each step loads only its own corpus columns, so texts and vectors are never in memory
+    # together (ADR-038).
+    corpus = read_columns(out / "corpus.parquet", features.COLUMNS)
+    n = corpus.num_rows
+    if x.shape[0] != n:
+        raise SystemExit(f"vectors ({x.shape[0]}) do not match corpus ({n})")
+    edges = features.citation_edges(corpus)
+    feats = features.compute(corpus, edges, AS_OF_YEAR)
+    del corpus
+    log.info("features done")
+    ivf = vectors.build_ivf(x, feats.year)
     ann = vectors.ann_quality(ivf, x)
     log.info(
         "IVF quality (nprobe %d): 10@100 %.4f, 100@100 %.4f",
@@ -334,9 +340,10 @@ def _index(profile: str) -> int:
         ann.at_10_in_100,
         ann.at_100_in_100,
     )
-    src, dst = features.citation_edges(papers)
-    sim = similar.compute_similar(len(papers), src, dst, x)
-    meta = export.export(papers, feats, (src, dst), ivf, ann, out, EMBEDDER, sim)
+    sim = similar.compute_similar(n, *edges, x)
+    log.info("similar papers done")
+    corpus = read_columns(out / "corpus.parquet", export.COLUMNS)
+    meta = export.export(corpus, feats, edges, ivf, ann, out, EMBEDDER, sim)
     if ann.at_10_in_100 < vectors.MIN_ANN_10_AT_100:
         log.error(
             "ANN gate failed: 10@100 %.4f < %.2f (doc 04 §8)",

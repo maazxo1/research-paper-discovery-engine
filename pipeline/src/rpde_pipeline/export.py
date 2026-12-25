@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -22,16 +21,19 @@ import duckdb
 import numpy as np
 import numpy.typing as npt
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
 from rpde_pipeline.config import RAW_LITSEARCH
+from rpde_pipeline.corpus import SCHEMA
 from rpde_pipeline.embed import EmbedderSpec
 from rpde_pipeline.features import FeatureTable
-from rpde_pipeline.normalize import Paper
 from rpde_pipeline.similar import SimilarResult
 from rpde_pipeline.vectors import NPROBE, NPROBE_MAX, AnnQuality, Ivf
 
 log = logging.getLogger(__name__)
+
+I64 = npt.NDArray[np.int64]
 
 # The index builder streams one row group at a time, so these bound its memory.
 DOC_ROW_GROUP = 8_192
@@ -48,62 +50,89 @@ def _write_array(arrays: dict[str, Any], out: Path, name: str, a: npt.NDArray[An
     arrays[name] = {"dtype": a.dtype.name, "shape": list(a.shape), "file": f"arrays/{name}.bin"}
 
 
+# Corpus columns copied to docs.parquet, and the features stored next to them.
+TEXT_COLUMNS = (
+    "source",
+    "openalex_id",
+    "s2_corpus_id",
+    "title",
+    "abstract",
+    "authors",
+    "author_ids",
+    "venue",
+    "doi",
+    "arxiv_id",
+    "oa_url",
+    "pub_date",
+    "cited_by",
+)
+COLUMNS = (*TEXT_COLUMNS, "s2_aliases")
+FEATURE_COLUMNS = (
+    "year",
+    "field",
+    "subfield",
+    "flags",
+    "cites_log",
+    "velocity",
+    "citerank_p",
+    "pagerank_p",
+    "cite_pctl_age",
+    "venue_prior",
+)
+DOC_SCHEMA = pa.schema(
+    [
+        ("doc_id", pa.int64()),
+        *((c, SCHEMA.field(c).type) for c in TEXT_COLUMNS),
+        ("n_refs_external", pa.int64()),
+        *((c, pa.int64()) for c in FEATURE_COLUMNS),
+    ]
+)
+
+
+def _write_docs(
+    corpus: pa.Table, feats: FeatureTable, refs_external: I64, order: I64, path: Path
+) -> None:
+    """docs.parquet in doc-id order, one row group in memory at a time."""
+    # `take` copies a chunked column whole on every call, so each column becomes one chunk;
+    # abstracts can exceed the 2 GB of 32-bit string offsets, hence large_string.
+    texts = corpus.select(TEXT_COLUMNS)
+    at = texts.schema.get_field_index("abstract")
+    texts = texts.set_column(at, "abstract", texts["abstract"].cast(pa.large_string()))
+    texts = texts.combine_chunks()
+    with pq.ParquetWriter(path, DOC_SCHEMA, compression="snappy") as writer:
+        for start in range(0, len(order), DOC_ROW_GROUP):
+            rows = order[start : start + DOC_ROW_GROUP]
+            block = texts.take(pa.array(rows))
+            full_date = pc.equal(pc.utf8_length(block["pub_date"]), 10)
+            columns = {
+                "doc_id": np.arange(start, start + len(rows)),
+                **{c: block[c] for c in TEXT_COLUMNS},
+                "pub_date": pc.if_else(full_date, block["pub_date"], ""),
+                "n_refs_external": refs_external[rows],
+                **{c: getattr(feats, c)[rows].astype(np.int64) for c in FEATURE_COLUMNS},
+            }
+            table = pa.table([columns[c] for c in DOC_SCHEMA.names], names=DOC_SCHEMA.names)
+            writer.write_table(table.cast(DOC_SCHEMA), row_group_size=DOC_ROW_GROUP)
+
+
 def export(
-    papers: Sequence[Paper],
+    corpus: pa.Table,
     feats: FeatureTable,
-    edges: tuple[npt.NDArray[np.int64], npt.NDArray[np.int64]],
+    edges: tuple[I64, I64],
     ivf: Ivf,
     ann: AnnQuality,
     out: Path,
     embedder: EmbedderSpec,
     similar: SimilarResult | None = None,
 ) -> dict[str, Any]:
+    """Writes the index builder's input. `corpus` needs COLUMNS."""
     out.mkdir(parents=True, exist_ok=True)
-    order = ivf.order
-    doc_of_row = np.empty(len(papers), dtype=np.int64)
-    doc_of_row[order] = np.arange(len(papers))
+    n = corpus.num_rows
+    doc_of_row = np.empty(n, dtype=np.int64)
+    doc_of_row[ivf.order] = np.arange(n)
     src, dst = edges
-    out_deg = np.bincount(src, minlength=len(papers))
-
-    rows = []
-    for doc, row in enumerate(order.tolist()):
-        p = papers[row]
-        refs_total = max(len(p.references_oa), len(p.references_s2))
-        rows.append(
-            {
-                "doc_id": doc,
-                "source": p.source,
-                "openalex_id": p.openalex_id,
-                "s2_corpus_id": p.s2_corpus_id,
-                "title": p.title,
-                "abstract": p.abstract,
-                "authors": p.authors,
-                "author_ids": p.author_ids,
-                "venue": p.venue,
-                "doi": p.doi,
-                "arxiv_id": p.arxiv_id,
-                "oa_url": p.oa_url,
-                "pub_date": p.pub_date if len(p.pub_date) == 10 else "",
-                "cited_by": p.cited_by,
-                "n_refs_external": max(0, refs_total - int(out_deg[row])),
-                "year": int(feats.year[row]),
-                "field": int(feats.field[row]),
-                "subfield": int(feats.subfield[row]),
-                "flags": int(feats.flags[row]),
-                "cites_log": int(feats.cites_log[row]),
-                "velocity": int(feats.velocity[row]),
-                "citerank_p": int(feats.citerank_p[row]),
-                "pagerank_p": int(feats.pagerank_p[row]),
-                "cite_pctl_age": int(feats.cite_pctl_age[row]),
-                "venue_prior": int(feats.venue_prior[row]),
-            }
-        )
-    pq.write_table(
-        pa.Table.from_pylist(rows),
-        out / "docs.parquet",
-        compression="snappy",
-        row_group_size=DOC_ROW_GROUP,
-    )
+    refs_external = np.maximum(0, feats.n_refs - np.bincount(src, minlength=n))
+    _write_docs(corpus, feats, refs_external, ivf.order, out / "docs.parquet")
 
     gsrc = doc_of_row[src]
     gdst = doc_of_row[dst]
@@ -133,12 +162,12 @@ def export(
         _write_array(arrays, out, "sim_comp", similar.components[s_order])
     (out / "arrays.json").write_text(json.dumps(arrays, indent=1))
 
-    queries = _litsearch_queries(papers, doc_of_row)
+    queries = _litsearch_queries(corpus, doc_of_row)
     (out / "litsearch-queries.json").write_text(json.dumps(queries, indent=1))
     missing = sum(len(q["missing_corpusids"]) for q in queries)
 
     meta = {
-        "n_docs": len(papers),
+        "n_docs": n,
         "k": len(ivf.first_doc) - 1,
         "dim": int(ivf.centroids_q.shape[1]),
         # The Worker embeds queries with exactly this model and instruction (embedder.ts).
@@ -165,20 +194,25 @@ def export(
         "litsearch_queries": len(queries),
         "litsearch_gold_missing": missing,
         "sources": {
-            "litsearch": sum(1 for p in papers if p.source == "litsearch"),
-            "openalex": sum(1 for p in papers if p.source == "openalex"),
+            name: int(pc.sum(pc.equal(corpus["source"], name)).as_py() or 0)
+            for name in ("litsearch", "openalex")
         },
     }
     (out / "meta.json").write_text(json.dumps(meta, indent=1))
-    log.info("exported %d docs to %s (gold papers missing: %d)", len(papers), out, missing)
+    log.info("exported %d docs to %s (gold papers missing: %d)", n, out, missing)
     return meta
 
 
-def _litsearch_queries(
-    papers: Sequence[Paper], doc_of_row: npt.NDArray[np.int64]
-) -> list[dict[str, Any]]:
-    by_s2 = {a: i for i, p in enumerate(papers) for a in p.s2_aliases}
-    by_s2.update({p.s2_corpus_id: i for i, p in enumerate(papers) if p.s2_corpus_id})
+def _s2_rows(corpus: pa.Table) -> dict[int, int]:
+    """Row of every S2 corpus id: a paper's own id wins over an alias."""
+    aliases = corpus["s2_aliases"].to_pylist()
+    rows = {a: i for i, ids in enumerate(aliases) for a in ids or ()}
+    rows.update({s2: i for i, s2 in enumerate(corpus["s2_corpus_id"].to_pylist()) if s2})
+    return rows
+
+
+def _litsearch_queries(corpus: pa.Table, doc_of_row: I64) -> list[dict[str, Any]]:
+    by_s2 = _s2_rows(corpus)
     con = duckdb.connect()
     rows = con.execute(
         f"SELECT query_set, query, specificity, quality, corpusids "

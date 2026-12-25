@@ -2,11 +2,13 @@ import numpy as np
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from rpde_pipeline.corpus import to_table
 from rpde_pipeline.features import (
     CITERANK_ALPHA,
     PAGERANK_DAMPING,
     citation_edges,
     citerank,
+    compute,
     grouped_percentile_u8,
     pagerank,
     percentile_u8,
@@ -55,5 +57,27 @@ def test_citation_edges_drop_self_loops_duplicates_and_future_citations() -> Non
         Paper(source="openalex", openalex_id=3, year=2023),  # 3 years after the citer
         Paper(source="litsearch", s2_corpus_id=9, year=2021, references_s2=[9]),
     ]
-    src, dst = citation_edges(papers)
+    src, dst = citation_edges(to_table(papers))
     assert list(zip(src.tolist(), dst.tolist(), strict=True)) == [(0, 1)]
+
+
+def test_compute_dictionaries_flags_and_venue_prior() -> None:
+    def paper(i: int, **kw: object) -> Paper:
+        return Paper(source="openalex", openalex_id=i + 1, year=2020, title="T", **kw)  # type: ignore[arg-type]
+
+    papers = [
+        # One venue in two spellings, 5 papers together: enough for a prior, and the best one.
+        *(paper(i, venue="NeurIPS" if i % 2 else "NEURIPS", cited_by=100) for i in range(5)),
+        *(paper(i, venue="Workshop", cited_by=1) for i in range(5, 10)),
+        paper(10, venue="Rare", cited_by=9_999, field_name="B"),
+        paper(11, venue="arXiv (Cornell)", field_name="A", abstract="x", is_oa=True),
+        paper(12, work_type="preprint", field_name="A", is_retracted=True),
+        Paper(source="openalex", title="A Survey of X", field_name="B", year=1800),
+    ]
+    corpus = to_table(papers)
+    f = compute(corpus, citation_edges(corpus), 2026)
+    assert f.venue_prior.tolist() == [255] * 5 + [0] * 5 + [128] * 4
+    assert f.fields == ["", "A", "B"]  # unknown first, then by count, ties alphabetical
+    assert f.field.tolist() == [0] * 10 + [2, 1, 1, 2]
+    assert f.flags.tolist() == [0] * 11 + [1 | 4 | 8, 2 | 8, 16]
+    assert f.year[-1] == 0  # outside the storable range
