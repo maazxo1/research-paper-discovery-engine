@@ -22,6 +22,8 @@ import { HotSet, openIndex } from "@rpde/index-access";
 import { plan as makePlan } from "@rpde/query-parser";
 import { AccumulatorPool } from "@rpde/search";
 import { dirSource, parseNpyF32 } from "./disk.js";
+import { loadStatic } from "./ltr.js";
+import { ltrOrder } from "./ltr-order.js";
 import { quickSearch } from "./quick.js";
 
 export type CaseKind = "title" | "author";
@@ -124,6 +126,9 @@ async function main(): Promise<void> {
   const handle = await openIndex(source);
   const hot = new HotSet(handle, source);
   await hot.prepare();
+  // Score the order users get: the index's learned ranker when it ships one, else RRF.
+  const model = await hot.loadModel();
+  const lookup = model === null ? null : await loadStatic(handle, source);
   const pool = new AccumulatorPool();
   const ranks: (number | null)[] = [];
   for (const [i, c] of cases.entries()) {
@@ -135,15 +140,21 @@ async function main(): Promise<void> {
       vectors === null ? null : vectors.row(i),
       pool,
     );
+    const order =
+      model !== null && lookup !== null
+        ? ltrOrder(model, makePlan(c.query), r, handle.manifest.corpus.n_docs, lookup)
+        : r.fusedNoDiv;
     ranks.push(
       rankOf(
-        r.fusedNoDiv.map((e) => e.id),
+        order.map((e) => e.id),
         c.expect,
       ),
     );
   }
-  const report = { lexicalOnly, kinds: evaluate(cases, ranks) };
+  const ranker = model === null ? null : model.meta.modelVersion;
+  const report = { lexicalOnly, ranker, kinds: evaluate(cases, ranks) };
   await writeFile(join(dir, "report.json"), `${JSON.stringify(report, null, 1)}\n`);
+  console.log(`order: ${ranker === null ? "RRF (no learned ranker)" : `learned ranker ${ranker}`}`);
   for (const [kind, k] of Object.entries(report.kinds)) {
     console.log(
       `${kind}: ${k.passed}/${k.cases} within rank ${k.maxRank} (${(100 * k.rate).toFixed(1)}%, needs ${100 * k.minPass}%) ${k.ok ? "ok" : "FAIL"}`,

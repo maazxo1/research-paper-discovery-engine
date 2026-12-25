@@ -265,7 +265,7 @@
 - **Consequences:** A synthetic busy day (40k searches, Zipf queries, 1.5k new papers, 20 Deep runs) ends with every bucket under its cap. Rerank is refused from 10:58 UTC and query embeddings only from 22:04 UTC. All new papers are embedded, and only 7 tokens are refused for budget against 3,559 reranks (`apps/worker/test/budget-sim.test.ts`). The rerank costs one more Worker request per reranked search.
 
 ## ADR-034: The learned ranker trains on citation contexts with popularity balancing, and ships only if it beats fusion on judged queries
-- **Status:** Accepted · 2026-12-24 (Phase 3.6, 3.7; doc 06 §5, doc 08 §2)
+- **Status:** Accepted · 2026-12-24, ship criterion met by ADR-035 (Phase 3.6, 3.7; doc 06 §5, doc 08 §2)
 - **Context:** The first LambdaMART model, trained on CitCtx-RPDE (unarXive citing sentences whose cited paper is in the corpus), beat RRF on CitCtx-test (nDCG@10 0.393 vs 0.225) and lost badly on held-out LitSearch (0.199 vs 0.442, row E0). Diagnosis, without tuning anything on LitSearch:
   1. *Popularity.* CitCtx labels come from citations, so 96% of training queries point at papers in the most cited fifth of the corpus. The citation-graph features carried 62% of the model's gain.
   2. *Not a corpus-source artefact.* On CitCtx-test the ranker gains as much where the cited paper is from the LitSearch side of the sample (0.207 → 0.416) as from the OpenAlex side.
@@ -278,6 +278,18 @@
 - **Evidence (sample, LitSearch nDCG@10):** C0 0.442; E 0.257; E0 0.199; E2 0.247. Balancing is a real improvement over E0 (+0.057, p = 0.003 after Holm), but no CitCtx-trained ranker approaches C0.
 - **Alternatives:** ship E anyway (it is worse than the order it replaces); drop LTR from the project (loses RQ2, and judged labels may fix it); tune on LitSearch (would leave no held-out test).
 - **Consequences:** The search quality served today is C0's. LTR becomes an experiment with a stated ship criterion, and the report can show why citation-context supervision alone misleads a ranker.
+
+## ADR-035: The learned ranker trains on judged generated queries and ships (Qwen3 labels, no citation-graph features)
+- **Status:** Accepted · 2026-12-25 (Phase 3.7; doc 15; follows ADR-034)
+- **Context:** ADR-034 held the ranker back until one trained on judged labels beat C0 on held-out judged queries. Doc 15's plan produced that data: 972 generated queries (popularity-stratified source papers, never LitSearch or CitCtx-dev/test targets), 964 kept by the consistency filter (the source paper is among the fused candidates), pooled to 36,414 query–paper pairs.
+- **Judge choice (changed after seeing results, disclosed):** the expert calibration (984 pairs from CSFCube and TREC-COVID, `out/<profile>/calibration/report.json`) gave mean quadratic κ 0.497 for Qwen3-8B alone, 0.272 for Llama-3.1-8B, and 0.500 for the minimum of the two, which the pre-set rule (best mean κ) selected. On CSFCube, Qwen3 (0.525) agrees with the experts more than two experts agree with each other (0.468); Llama over-grades in 53–57% of pairs. The pool was judged by **Qwen3 alone**: the 0.003 gap is far inside sampling noise, and one judge halves the GPU time (about 6 h instead of 12). `ltr/judged-labels.json` records the rule used next to the calibration's choice.
+- **Decision:** ship the candidate the judged-dev selection picked, **LambdaMART on judged labels with the citation-graph features hidden** (61 trees, `ltr-10645f075df1`; parity max |Δ| 0 over 12,752 rows). Of the three candidates (judged; judged + CitCtx as a 0.34%-weight auxiliary; judged without the citation graph), it had the best popularity-stratified dev nDCG@10 (0.812).
+- **Evidence:**
+  - *Ship gate (judged-test, 112 queries, nDCG@10):* RRF 0.799 → ranker 0.815, p = 0.038 (paired randomisation); the least-cited strata improve too (0.768 → 0.788). Passed.
+  - *LitSearch, run once afterwards (597 queries):* nDCG@10 0.442 → 0.464 (+0.022, p = 0.005, Holm-adjusted 0.087); R@20 0.632 → 0.663 (+0.032, p = 0.007, Holm 0.115). The direction confirms the gate; after correction over the whole ablation table it is not significant at 0.05. Rows E0 and E2 now name the superseded CitCtx rankers (runs from 2026-12-24); E is the shipped model.
+  - *Behaviour tests (thresholds fixed before any run):* exact title at rank 1, 93.0% with RRF → **98.5%** with the ranker (needs 95%); surname + two topic words in the top 10, 79.0% → **88.0%** (needs 80%). The test now scores the served order (the ranker when the index ships one); it had been scoring RRF only.
+- **Alternatives:** keep RRF (fails both behaviour checks and loses on both judged-test and LitSearch); use the two-judge "min" rule (same label quality on calibration, twice the GPU time); add the CitCtx auxiliary (lower dev score).
+- **Consequences:** the index ships `ltr`; the Worker's `/v1/search/rank` reorders the fused top 150. Citation influence still reaches users through the paper pages and the graph view, not through ranking. The 1M index retrains nothing: the same model ships, with the behaviour tests and LitSearch re-run on the full index before deploy.
 
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).
