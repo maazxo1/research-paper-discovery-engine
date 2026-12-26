@@ -4,6 +4,7 @@
  */
 import { termHash, termPack } from "@rpde/codecs";
 import {
+  arxivMonth,
   BLOCK_DOCS,
   CardBlockReader,
   CardFlag,
@@ -334,7 +335,19 @@ describe("stores", () => {
       expect(look(parsePaperKey(paperKey(d)) ?? 0n)).toBe(d.docId);
     }
     expect(look(idKey.doi("10.9999/not-here"))).toBe(-1);
-    expect(out.files.filter((f) => f.path.includes("/idmap/"))).toHaveLength(256);
+    expect(out.files.filter((f) => f.path.includes("/idmap/"))).toHaveLength(256 + 1);
+    // The recent-ids file holds exactly the arXiv papers of the build month and the 3 before.
+    const recent = new IdMapReader(file(paths.recentArxiv(3)), { verify: true });
+    let expected = 0;
+    for (const d of input.docs) {
+      if (!d.arxivId) continue;
+      const isRecent = (arxivMonth(d.arxivId) ?? 0) >= 2026 * 12 + 11 - 3;
+      const hit = recent.lookup(idKey.arxiv(d.arxivId));
+      expect(hit >= 0).toBe(isRecent);
+      if (isRecent) expected++;
+    }
+    expect(expected).toBeGreaterThan(0);
+    expect(recent.count).toBeLessThanOrEqual(expected);
   });
 
   it("suggest: every titled paper is in its prefix partition, heaviest first", () => {

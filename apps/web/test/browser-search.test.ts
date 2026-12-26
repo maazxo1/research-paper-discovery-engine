@@ -119,6 +119,28 @@ describe("browserSearchApi", () => {
     expect(r.results.length).toBeGreaterThan(0);
   });
 
+  it("passes new papers near the query on to rank", async () => {
+    const delta_dense = { ids: [2 ** 31 + 4], scores: [0.7] };
+    const w = fakeWorker({
+      embed: async () =>
+        Response.json({
+          model: space.model,
+          dim: space.dim,
+          query_instruction: space.query_instruction,
+          vector: encodeVectorB64(unitVector()),
+          degraded: [],
+          delta_dense,
+        }),
+    });
+    const api = browserSearchApi({
+      getClient: createIndexClient(memorySource(files)),
+      fetch: w.fetch,
+      fallback: noFallback,
+    });
+    await api(qs("language model"));
+    expect(w.ranks.at(-1)?.body).toMatchObject({ delta_dense });
+  });
+
   it("over-fetches when filters are set (the Worker post-filters)", async () => {
     const w = fakeWorker();
     const api = browserSearchApi({

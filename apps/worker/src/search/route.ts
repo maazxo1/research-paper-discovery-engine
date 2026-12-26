@@ -16,6 +16,7 @@ import { rerankShareLeft } from "../budget.js";
 import type { Embedder } from "../embed.js";
 import { EMBED_MODEL, embedderMatches } from "../embedder.js";
 import { type Ctx, log, openIndexOr503, prepareSearch, Timer } from "./common.js";
+import { type ScoredIds, searchDeltaDense } from "./delta-dense.js";
 import { acceptFor } from "./filters.js";
 import { rerankConfig } from "./rerank-token.js";
 import { rankAndShape } from "./shape.js";
@@ -80,6 +81,13 @@ export function searchRoute(deps: SearchDeps) {
       return [];
     });
 
+    const deltaDense = vector
+      .then((v) => (v === null ? null : searchDeltaDense(c.env.DB, v)))
+      .catch((e: unknown): ScoredIds | null => {
+        warn("delta vectors failed", e);
+        return null;
+      });
+
     const accumulator = accumulators.acquire();
     const [r, pins] = await Promise.all([
       timer
@@ -118,6 +126,7 @@ export function searchRoute(deps: SearchDeps) {
         terms: r.terms.map((t) => t.term),
         // Rounded as the browser sends them, so both paths give the model the same inputs.
         signals: wireLists({ lex: r.lex, dense: r.dense }),
+        deltaDense: await deltaDense,
       },
       degraded,
       partial: r.partial,

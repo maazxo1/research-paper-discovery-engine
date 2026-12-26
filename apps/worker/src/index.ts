@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { workersAiEmbedder } from "./embed.js";
 import { ProblemError, problemResponse } from "./http/problem.js";
 import { tryGetIndex } from "./index-state.js";
+import { scheduled } from "./ingest/scheduled.js";
 import { getPaper } from "./routes/papers.js";
 import { embedRoute } from "./search/embed-route.js";
 import { rankRoute } from "./search/rank-route.js";
@@ -94,4 +95,4 @@ export function createApp(deps: SearchDeps = PROD_DEPS): Hono<AppEnv> {
 }
 
 export const app = createApp();
-export default app;
+export default { fetch: app.fetch, scheduled } satisfies ExportedHandler<Env>;

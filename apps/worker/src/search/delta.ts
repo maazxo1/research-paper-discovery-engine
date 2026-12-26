@@ -45,6 +45,8 @@ export function sourceUrl(r: {
 export interface DeltaResult {
   readonly ids: number[];
   readonly cards: ReadonlyMap<number, DeltaCard>;
+  /** Of `ids`, the papers that contain every word of the query (keyword search only). */
+  readonly full: ReadonlySet<number>;
   /** Why no query ran, when none did. */
   readonly skipped?: "empty" | "no-terms" | "guard";
   readonly rowsRead: number;
@@ -99,6 +101,7 @@ interface Row {
   doi: string | null;
   arxiv_id: string | null;
   openalex_id: number | null;
+  full?: number;
 }
 
 export async function searchDelta(
@@ -111,6 +114,7 @@ export async function searchDelta(
   const none = (skipped: NonNullable<DeltaResult["skipped"]>): DeltaResult => ({
     ids: [],
     cards: new Map(),
+    full: new Set(),
     skipped,
     rowsRead: 0,
   });
@@ -119,39 +123,76 @@ export async function searchDelta(
   if (nDelta === 0) return none("empty");
   if (estimateMatches(df, nBase, nDelta) > MATCH_GUARD) return none("guard");
 
-  // Flags in delta_papers use the feature-store bits (doc 04 §13): 1 OA, 2 retracted, 8 preprint.
+  return readRows(
+    db,
+    `SELECT ${COLUMNS},
+            p.id IN (SELECT rowid FROM delta_fts WHERE delta_fts MATCH ?7) AS full
+     FROM delta_fts JOIN delta_papers p ON p.id = delta_fts.rowid
+     WHERE delta_fts MATCH ?1 AND ${FILTER_SQL}
+     ORDER BY bm25(delta_fts, 3.0, 1.0, 0.5)
+     LIMIT ${DELTA_LIMIT}`,
+    plan.fts,
+    f,
+    [plan.ftsAll],
+  );
+}
+
+/** The cards of the given new papers that pass the filter (vector candidates), any order. */
+export async function deltaCards(
+  db: D1Database,
+  ids: readonly number[],
+  f: DocFilter,
+): Promise<DeltaResult> {
+  if (ids.length === 0) return { ids: [], cards: new Map(), full: new Set(), rowsRead: 0 };
+  return readRows(
+    db,
+    `SELECT ${COLUMNS} FROM delta_papers p
+     WHERE p.id IN (SELECT value FROM json_each(?1)) AND ${FILTER_SQL}`,
+    JSON.stringify(ids),
+    f,
+  );
+}
+
+const COLUMNS = `p.id, p.title, p.abstract, p.authors_json, p.venue_name, p.year, p.field,
+  p.subfield, p.flags, p.doi, p.arxiv_id, p.openalex_id`;
+/** Flags in delta_papers use the feature-store bits (doc 04 §13): 1 OA, 2 retracted, 8 preprint. */
+const FILTER_SQL = `(?2 IS NULL OR p.year >= ?2) AND (?3 IS NULL OR p.year <= ?3)
+  AND (?4 = 0 OR (p.flags & 2) = 0)
+  AND (?5 IS NULL OR ((p.flags & 1) != 0) = ?5)
+  AND (?6 IS NULL OR ((p.flags & 8) != 0) = ?6)`;
+
+/** Runs a query whose ?1 is `first`, ?2-?6 the filter and ?7… `rest`, and builds the cards. */
+async function readRows(
+  db: D1Database,
+  sql: string,
+  first: string,
+  f: DocFilter,
+  rest: readonly (string | null)[] = [],
+): Promise<DeltaResult> {
   const res = await db
-    .prepare(
-      `SELECT p.id, p.title, p.abstract, p.authors_json, p.venue_name, p.year, p.field,
-              p.subfield, p.flags, p.doi, p.arxiv_id, p.openalex_id
-       FROM delta_fts JOIN delta_papers p ON p.id = delta_fts.rowid
-       WHERE delta_fts MATCH ?1
-         AND (?2 IS NULL OR p.year >= ?2) AND (?3 IS NULL OR p.year <= ?3)
-         AND (?4 = 0 OR (p.flags & 2) = 0)
-         AND (?5 IS NULL OR ((p.flags & 1) != 0) = ?5)
-         AND (?6 IS NULL OR ((p.flags & 8) != 0) = ?6)
-       ORDER BY bm25(delta_fts, 3.0, 1.0, 0.5)
-       LIMIT ${DELTA_LIMIT}`,
-    )
+    .prepare(sql)
     .bind(
-      plan.fts,
+      first,
       f.yearMin ?? null,
       f.yearMax ?? null,
       f.excludeRetracted ? 1 : 0,
       f.oa === undefined ? null : f.oa ? 1 : 0,
       f.preprint === undefined ? null : f.preprint ? 1 : 0,
+      ...rest,
     )
     .all<Row>();
   const rowsRead = res.meta.rows_read ?? 0;
   console.log(JSON.stringify({ level: "info", msg: "delta query", rows_read: rowsRead }));
   const cards = new Map<number, DeltaCard>();
   const ids: number[] = [];
+  const full = new Set<number>();
   for (const r of res.results) {
     // New papers have no citation counts yet, so a citation threshold excludes them.
     if (f.minCitesLog !== undefined) continue;
     if (f.fields !== undefined && !f.fields.has(r.field ?? 0)) continue;
     if (f.subfields !== undefined && !f.subfields.has(r.subfield ?? 0)) continue;
     ids.push(r.id);
+    if (r.full === 1) full.add(r.id);
     let authors: string[] = [];
     try {
       const parsed = JSON.parse(r.authors_json) as unknown;
@@ -173,5 +214,5 @@ export async function searchDelta(
       url: sourceUrl(r),
     });
   }
-  return { ids, cards, rowsRead };
+  return { ids, cards, full, rowsRead };
 }

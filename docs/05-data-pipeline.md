@@ -131,15 +131,14 @@ The input is the hand-off of `rpde <profile> index` (`export.py`): `docs.parquet
 
 ## 8. Freshness
 
-### 8.1 Daily delta (Worker cron, 02:00 UTC)
-Implemented as **resumable chunks**: each cron invocation processes ≤ 200 records, persists the cursor in `ingest_state` and, if more remain, schedules a continuation through a DO alarm. This keeps each invocation within 10 ms CPU, since network I/O does not count.
-1. `arxiv`: OAI-PMH `ListRecords&metadataPrefix=arXiv&set=cs&from={watermark}` (plus stat.ML). Follow `resumptionToken`.
-2. `openalex`: `/works?filter=from_updated_date:{watermark},primary_topic.field.id:17&cursor=*&per-page=200`.
-3. Normalise → resolve against the ID map of the active index (already in base → skip, or update the retraction flag only) → upsert `delta_papers` (idempotent: unique DOI/arXiv + `source_updated_at` guard) → insert `delta_fts`.
-4. Embed papers with `vec_bin IS NULL` via Workers AI in batches (budget bucket `embed_delta`).
-5. `retractions`: download the Retraction Watch CSV diff and upsert `retractions`. Base papers get flagged at the next compaction, and the Worker overlays the flags at query time until then.
+### 8.1 Daily delta (Worker cron, every 2 minutes; ADR-040)
+Each run does **one step** and saves its position in the same D1 transaction as its data, so it fits in 10 ms of CPU (network waits do not count) and can be repeated safely. Runs alternate between the two steps; one with nothing to do gives its turn to the other. Code: `apps/worker/src/ingest/`.
+1. **Harvest:** one page of 25 from the arXiv query API, `(cat:cs.* OR cat:stat.ML) AND submittedDate:[from TO to]`, newest first. A sweep starts after 02:00 UTC and covers the last 7 days (28 days before the index build on a first deployment, in 7-day windows). Withdrawn papers and entries without a title or abstract are dropped. Papers in `idmap/recent-arxiv.bin` or already in `delta_papers` are skipped; the rest are inserted with their FTS rows and counters. A failed page is retried on later runs, and passed over after 60 failures in a row.
+2. **Embed:** the 8 oldest papers without a vector, as the same `"{title}. {abstract}"` text the base corpus was embedded from, charged to `embed_delta`. Vectors go to `delta_papers.vec` and sign codes to `delta_vec_pack`.
 
-Write budget: ~1.5k papers × (1 row + 1 FTS row) + small state ≈ 3–5k rows/day (limit 100k).
+OpenAlex is not a daily source: its created/updated filters need a paid plan. The weekly merge adds other publishers' papers through the free `from_publication_date` filter, plus revised abstracts and retraction notices.
+
+Write budget: about 800 papers a day at about 3 rows each, plus an update each and one state row per run: under 10k rows/day (limit 100k).
 
 ### 8.2 Weekly compaction (`.github/workflows/compaction.yml`, Sunday 03:00 UTC + manual)
 ```yaml

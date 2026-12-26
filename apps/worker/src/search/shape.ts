@@ -30,7 +30,8 @@ import {
   sortPool,
 } from "@rpde/search";
 import type { IndexState } from "../index-state.js";
-import { type DeltaResult, searchDelta } from "./delta.js";
+import { type DeltaCard, type DeltaResult, deltaCards, searchDelta } from "./delta.js";
+import { mergeByScore, type ScoredIds } from "./delta-dense.js";
 import { type DocFilter, passes } from "./filters.js";
 import type { SearchParams } from "./params.js";
 import { newNonce, signToken, TOKEN_TTL_S } from "./rerank-token.js";
@@ -48,6 +49,8 @@ export interface Candidates {
   readonly terms: readonly string[];
   /** The engines' lists with scores (learned-ranker features); null when not available. */
   readonly signals: RetrievedLists | null;
+  /** New papers near the query vector, scored like the dense candidates (ADR-040). */
+  readonly deltaDense: ScoredIds | null;
 }
 
 /** Explanations show this many of a result's largest feature contributions. */
@@ -95,6 +98,20 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
       return null;
     });
 
+  // New papers by meaning. Their scores compare with the base candidates' only when the
+  // browser sent those scores (older pages do not).
+  const denseScores = c.signals?.dense?.scores;
+  const near =
+    c.dense !== null && c.deltaDense !== null && denseScores !== undefined ? c.deltaDense : null;
+  const nearP: Promise<DeltaResult | null> =
+    near === null
+      ? Promise.resolve(null)
+      : s.time("delta_cards", deltaCards(s.db, near.ids, filter)).catch((e: unknown) => {
+          s.log("delta cards failed", e);
+          degraded.add("delta");
+          return null;
+        });
+
   const base = new Set<number>([...(c.lex ?? []), ...(c.dense ?? []), ...c.pins]);
   // Centroids are the retrieval side's concern: the caller loaded them if it needed them.
   const prepP = hot.prepare(base, { centroids: false }).catch((e: unknown) => {
@@ -109,7 +126,8 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
         return null;
       })
     : Promise.resolve(null);
-  const [delta, prep, model] = await Promise.all([deltaP, prepP, modelP]);
+  const [delta, nearCards, prep, model] = await Promise.all([deltaP, nearP, prepP, modelP]);
+  const cards = new Map<number, DeltaCard>([...(delta?.cards ?? []), ...(nearCards?.cards ?? [])]);
   if (prep.warming) degraded.add("warming");
 
   const keep = (id: number): boolean => {
@@ -121,11 +139,28 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
   if (c.lex !== null) {
     lists.push({ name: "lex", ids: c.lex.filter(keep), weight: plan.weights.lexical });
   }
+  // New papers that the vector side ranks among the base candidates.
+  const confirmed = new Set<number>();
   if (c.dense !== null) {
-    lists.push({ name: "dense", ids: c.dense.filter(keep), weight: plan.weights.dense });
+    let ids: readonly number[] = c.dense;
+    if (near !== null && nearCards !== null && denseScores !== undefined) {
+      const ok = near.ids.map((id) => nearCards.cards.has(id));
+      ids = mergeByScore(
+        { ids: [...c.dense], scores: Array.from(denseScores) },
+        {
+          ids: near.ids.filter((_, i) => ok[i]),
+          scores: near.scores.filter((_, i) => ok[i]),
+        },
+      );
+    }
+    for (const id of ids) if (id >= DELTA_ID_BASE) confirmed.add(id);
+    lists.push({ name: "dense", ids: ids.filter(keep), weight: plan.weights.dense });
   }
   if (delta !== null && delta.ids.length > 0) {
-    lists.push({ name: "delta", ids: delta.ids, weight: plan.weights.lexical });
+    // This list's first paper is fused beside the base index's best keyword match, so sharing
+    // one common word is not enough to be in it: every word, or the vector side's agreement.
+    const ids = delta.ids.filter((id) => delta.full.has(id) || confirmed.has(id));
+    lists.push({ name: "delta", ids, weight: plan.weights.lexical });
   }
   // No cluster diversification: it cost recall and nDCG on LitSearch (ADR-029).
   let pool = fuse(lists, c.pins.filter(keep));
@@ -196,7 +231,7 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
     return {
       doc: e.id,
       is_new: isNew,
-      card: isNew ? (delta?.cards.get(e.id) ?? null) : null,
+      card: isNew ? (cards.get(e.id) ?? null) : null,
       ...(p.explain
         ? {
             explain: {
@@ -268,7 +303,7 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
       ? {
           stats: {
             ...s.stats,
-            delta_rows_read: delta?.rowsRead ?? 0,
+            delta_rows_read: (delta?.rowsRead ?? 0) + (nearCards?.rowsRead ?? 0),
             features_loaded: prep.loaded.length,
             ltr_model: ltr?.model.meta.modelVersion ?? null,
             rerank,

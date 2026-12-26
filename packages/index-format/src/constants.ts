@@ -57,5 +57,7 @@ export const paths = {
   graph: (v: number, blk: number) => `idx/v${v}/graph/g${pad(blk, 5)}.bin`,
   idmap: (v: number, bucket: number) =>
     `idx/v${v}/idmap/${bucket.toString(16).padStart(2, "0")}.bin`,
+  /** arXiv ids of the newest base papers only, so the daily ingest reads one small file. */
+  recentArxiv: (v: number) => `idx/v${v}/idmap/recent-arxiv.bin`,
   suggest: (v: number, prefix: string) => `idx/v${v}/suggest/${encodeURIComponent(prefix)}.bin`,
 } as const;

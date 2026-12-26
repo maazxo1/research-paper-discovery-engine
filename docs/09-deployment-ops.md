@@ -46,7 +46,7 @@ Workers Paid, R2 (needs a payment method on file), Vectorize beyond the free tie
     { "tag": "v1", "new_sqlite_classes": ["BudgetDO"] },                    // Phase 2
     { "tag": "v2", "new_sqlite_classes": ["DeepSearchDO", "EventDO"] }      // Phase 5
   ],
-  "triggers": { "crons": ["0 2 * * *", "*/15 2-5 * * *"] },   // daily ingest + continuation window
+  "triggers": { "crons": ["*/2 * * * *"] },   // daily new papers, one small step per run (ADR-040)
   "vars": { "ENVIRONMENT": "production", "PUBLIC_ABSTRACTS": "all" },
   "env": {
     "staging": { "name": "rpde-staging", "vars": { "ENVIRONMENT": "staging" },
@@ -108,8 +108,8 @@ Workers Paid, R2 (needs a payment method on file), Vectorize beyond the free tie
 | Compaction failed midway | Nothing was purged, so production is unaffected. Fix it, then re-run the workflow manually. |
 | Daily request cap reached (error 1027) | Static browsing keeps working. Check for abuse (EventDO/BudgetDO counters) and tighten the per-IP limits in `FLAGS`. |
 | Neuron budget exhausted early | Check the bucket usage. Reranking stops by itself when its bucket is empty; shrink that bucket if another one needs the neurons. |
-| D1 write limit hit | Pause the arXiv continuation crons (flag `INGEST_PAUSED`) and compact early. |
-| Embedding parity broken (Workers AI model update) | Freeze the delta embedding (`EMBED_PAUSED`), re-run the parity check, and if the model changed, re-embed on the local GPU + rebuild the index. |
+| D1 write limit hit | Pause the harvest (`INGEST_PAUSED=1`) and compact early. |
+| Embedding parity broken (Workers AI model update) | Freeze the delta embedding (`EMBED_PAUSED=1`), re-run the parity check, and if the model changed, re-embed on the local GPU + rebuild the index. |
 | Security incident (leaked secret) | Rotate it via `wrangler secret put`, invalidate sessions (`DELETE FROM sessions`), revoke the GitHub OAuth secret. |
 
 ## 8. Cost statement

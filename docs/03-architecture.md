@@ -194,7 +194,7 @@ stateDiagram-v2
 Each state runs in a short DO invocation triggered by an alarm. LLM calls are I/O, so they don't count toward CPU. Progress streams over a hibernatable WebSocket. A run reserves its neuron estimate up front, and if the budget is exhausted the run ends with the best results so far. With **BYOK** (user-supplied LLM key, kept only in the browser and sent per request), runs bypass the shared budget.
 
 ### 7.5 Daily freshness (cron, inside the Worker)
-`Cron 02:00 UTC` → harvest arXiv OAI-PMH (cs.\*, stat.ML) + OpenAlex delta + Retraction Watch diff → normalise and dedup against `idmap` → insert `delta_papers` (+ FTS5) → embed via Workers AI (~850 neurons) → store binary + int8 vectors as BLOBs. The work is chunked across several cron invocations to respect CPU limits, with progress tracked in the `ingest_state` table.
+A cron every 2 minutes does one small step, because a scheduled Worker has 10 ms of CPU (ADR-040): read one page of 25 papers from the arXiv query API (cs.\*, stat.ML), or embed 8 stored papers with Workers AI. Pages are checked against the index's `recent-arxiv.bin` and `delta_papers`; new papers, their FTS rows and the sweep position are written in one D1 transaction. A sweep starts after 02:00 UTC and covers the last 7 days of submissions. Papers from other publishers and retraction notices arrive with the weekly merge.
 
 ### 7.6 Weekly compaction (GitHub Actions)
 Export the delta from D1 → merge into the corpus on HF → recompute graph metrics, similar papers and LTR features → build index `vN+1` → validate → eval gate → `wrangler deploy` → delete compacted delta rows. Details in [05](05-data-pipeline.md) §7.

@@ -28,5 +28,7 @@
   // SQLite-backed Durable Objects are the only kind Workers Free allows (doc 09).
   "durable_objects": { "bindings": [{ "name": "BUDGET", "class_name": "BudgetDO" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BudgetDO"] }],
+  // Daily new papers (ADR-040): one small step per run; idle runs cost one D1 row.
+  "triggers": { "crons": ["*/2 * * * *"] },
   "vars": { "ENVIRONMENT": "development" }
 }

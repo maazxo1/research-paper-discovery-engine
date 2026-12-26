@@ -32,6 +32,12 @@ export function queryReserve(text: string): number {
   return ((INSTRUCTION_TOKENS + Math.ceil(text.length / 2)) * NEURONS_PER_M_TOKENS) / 1e6;
 }
 
+/** Neurons to reserve before embedding papers: at most one token per three characters. */
+export function documentReserve(texts: readonly string[]): number {
+  const chars = texts.reduce((s, t) => s + t.length, 0);
+  return ((chars / 3) * NEURONS_PER_M_TOKENS) / 1e6;
+}
+
 /** The manifest fields that identify the embedding space of the paper vectors. */
 export interface VectorSpace {
   readonly model: string;

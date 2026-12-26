@@ -65,9 +65,8 @@ Query embedding (Workers AI, budget bucket `embed_query`) → float query agains
 - **Fallback:** embed budget exhausted or AI error → skip with `degraded:["dense"]`.
 
 ### 3.3 Delta segment (D1)
-One D1 round trip using `db.batch`:
-1. `SELECT rowid, bm25(delta_fts, 3.0, 1.0, 0.5) FROM delta_fts WHERE delta_fts MATCH ?1 ORDER BY 2 LIMIT 50`
-2. `SELECT ids, bins FROM delta_vec_pack` (1–2 rows: packed binary codes, rebuilt by the daily cron). The asymmetric code scan (§3.2) happens in the Worker (~0.3 ms), and the top 50 get int8 rescoring from a follow-up `SELECT id, vec_i8 FROM delta_papers WHERE id IN (…)` (50 rows).
+1. **Keywords** (`/rank`): FTS5 MATCH on any query word except filler words, ordered by `bm25(delta_fts, 3.0, 1.0, 0.5)`, top 50, joined to the card fields. A match enters the fusion only if the paper contains every such word or is also in the merged vector list, because this list's best paper is fused beside the base index's best.
+2. **Vectors** (`/embed`, ADR-040): the packed sign codes are kept in memory per isolate (list re-read every 10 minutes, at most two packs loaded per request, newest first) and scanned with the base index's scorer (§3.2). The 20 nearest go to the browser with the query vector, come back in the `/rank` body, and are merged into the vector list by score, after filters. The list keeps its length, so a new paper enters only by beating a base candidate.
 
 **Read budget (ADR-022).** D1 Free allows 5M rows read/day, and D1 counts every row a query touches. Target: **≤ 60 rows read per search on average** (60k searches ≈ 3.6M). Measured in [spike 03](spikes/spike-03-d1-fts5.md): an FTS5 MATCH reads about 2 rows per matching paper. Controls:
 - **Match guard:** before step 1, estimate delta matches as `df_base(term) / N_base × N_delta` using the base index statistics (free, already loaded). If the estimate exceeds 150, skip delta lexical for that query (`degraded:["delta_lexical"]`) and rely on delta dense.

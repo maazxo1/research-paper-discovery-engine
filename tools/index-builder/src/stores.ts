@@ -4,6 +4,7 @@
  * doc-id order and hands every file to the sink as soon as it is complete.
  */
 import {
+  arxivMonth,
   BLOCK_DOCS,
   CARD_MAX_AUTHORS,
   type Card,
@@ -36,6 +37,8 @@ import { U32Vec } from "./vec.js";
 
 export const SNIPPET_CHARS = 300;
 export const VENUE_SHORT_CHARS = 48;
+/** Whole months before the build month whose arXiv ids go into the recent-ids file. */
+export const RECENT_ARXIV_MONTHS = 3;
 const UNKNOWN_ENTITY = 0xffffffff;
 
 /** Cut `text` to at most `max` characters at a word boundary, adding an ellipsis when cut. */
@@ -267,14 +270,27 @@ export class IdMapBuilder {
     doc: new U32Vec(64),
   }));
 
+  private readonly recent = new Map<bigint, number>();
+  private readonly recentFrom: number;
+
   constructor(
     private readonly v: number,
     private readonly sink: FileSink,
-  ) {}
+    builtAt: string,
+  ) {
+    const t = new Date(builtAt);
+    this.recentFrom = t.getUTCFullYear() * 12 + t.getUTCMonth() - RECENT_ARXIV_MONTHS;
+  }
 
   add(d: SampleDoc): void {
     if (d.doi) this.push(idKey.doi(d.doi), d.docId);
-    if (d.arxivId) this.push(idKey.arxiv(d.arxivId), d.docId);
+    if (d.arxivId) {
+      const key = idKey.arxiv(d.arxivId);
+      this.push(key, d.docId);
+      if ((arxivMonth(d.arxivId) ?? 0) >= this.recentFrom && !this.recent.has(key)) {
+        this.recent.set(key, d.docId);
+      }
+    }
     if (d.openalexId > 0) this.push(idKey.openalex(d.openalexId), d.docId);
     if (d.s2CorpusId > 0) this.push(idKey.s2(d.s2CorpusId), d.docId);
   }
@@ -304,6 +320,10 @@ export class IdMapBuilder {
         bytes: writeIdMap(Array.from(seen, ([key, d]) => ({ key, doc: d }))),
       });
     }
+    this.sink.write({
+      path: paths.recentArxiv(this.v),
+      bytes: writeIdMap(Array.from(this.recent, ([key, doc]) => ({ key, doc }))),
+    });
     return { keys, duplicates };
   }
 }

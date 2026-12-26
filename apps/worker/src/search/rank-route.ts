@@ -9,11 +9,12 @@
  * taken from the server's own parse of `q`, never from the body.
  */
 import type { RetrievedLists } from "@rpde/ranking";
-import { BROWSER_BUDGET, BROWSER_FILTERED_BUDGET } from "@rpde/search";
+import { BROWSER_BUDGET, BROWSER_FILTERED_BUDGET, DELTA_ID_BASE } from "@rpde/search";
 import * as z from "zod/mini";
 import { rerankShareLeft } from "../budget.js";
 import { ProblemError } from "../http/problem.js";
 import { type Ctx, log, openIndexOr503, prepareSearch, Timer } from "./common.js";
+import { DELTA_DENSE_TOP } from "./delta-dense.js";
 import { rerankConfig } from "./rerank-token.js";
 import { MAX_PINS } from "./route.js";
 import { rankAndShape } from "./shape.js";
@@ -51,6 +52,15 @@ const Body = z.strictObject({
       .check(z.maxLength(BROWSER_FILTERED_BUDGET.lexK)),
   ),
   dense_scores: z.optional(scores(BROWSER_FILTERED_BUDGET.denseTop, "dense_scores")),
+  /** New papers near the query, as `/embed` returned them (ADR-040). */
+  delta_dense: z.optional(
+    z.strictObject({
+      ids: z
+        .array(z.int().check(z.gte(DELTA_ID_BASE), z.lt(2 * DELTA_ID_BASE)))
+        .check(z.maxLength(DELTA_DENSE_TOP)),
+      scores: scores(DELTA_DENSE_TOP, "delta_dense.scores"),
+    }),
+  ),
   pins: z._default(ids(MAX_PINS, "pins"), []),
   /** Base-index df of the query's lexical terms (the delta match guard). */
   df: z._default(z.record(z.string(), z.int().check(z.nonnegative())), {}),
@@ -108,6 +118,7 @@ export async function readRankBody(c: Ctx, v: number, nDocs: number): Promise<Ra
   aligned("lex_scores", r.data.lex_scores, r.data.lex);
   aligned("lex_title_hits", r.data.lex_title_hits, r.data.lex);
   aligned("dense_scores", r.data.dense_scores, r.data.dense);
+  aligned("delta_dense", r.data.delta_dense?.scores, r.data.delta_dense?.ids ?? null);
   for (const list of [r.data.lex ?? [], r.data.dense ?? [], r.data.pins]) {
     for (const id of list) {
       if (id >= nDocs) throw new ProblemError("validation-error", `body: doc ${id} out of range`);
@@ -166,6 +177,7 @@ export function rankRoute() {
         df,
         terms,
         signals: signalsOf(body),
+        deltaDense: body.delta_dense ?? null,
       },
       degraded: new Set(body.degraded),
       partial: body.partial,

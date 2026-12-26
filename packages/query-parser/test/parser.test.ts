@@ -126,6 +126,10 @@ describe("plan", () => {
     );
     expect(p.denseText).toBe("graph neural networks");
     expect(p.fts).toBe('("graph" OR "neural" OR "networks")');
+    expect(p.ftsAll).toBe('("graph" AND "neural" AND "networks")');
+    // Filler words are neither required nor allowed to match on their own.
+    expect(plan("what is the role of attention").fts).toBe('("role" OR "attention")');
+    expect(plan('"state of the art"').fts).toBe('("state of the art")');
     expect(p.weights).toEqual({ lexical: 1, dense: 0.6 });
   });
 

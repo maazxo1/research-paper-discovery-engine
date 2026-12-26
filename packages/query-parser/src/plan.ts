@@ -3,7 +3,7 @@
  * values become warnings, never errors, so any user input yields a usable plan.
  */
 import { parsePaperKey } from "@rpde/index-format";
-import { analyze, authorTerm, venueTerms } from "@rpde/tokenizer";
+import { analyze, authorTerm, STOPWORDS, venueTerms } from "@rpde/tokenizer";
 import { type Clause, parse, type Query } from "./ast.js";
 
 /** Lexical term cap per query: the read budget has 12 pack reads (doc 06 §9). */
@@ -42,6 +42,8 @@ export interface Plan {
   readonly denseText: string;
   /** Safe FTS5 MATCH expression for the delta segment, or null when there is nothing to match. */
   readonly fts: string | null;
+  /** The same, requiring every word instead of any. */
+  readonly ftsAll: string | null;
   /** RRF weights by query class (§2.2). */
   readonly weights: { readonly lexical: number; readonly dense: number };
   readonly warnings: readonly string[];
@@ -81,6 +83,14 @@ function parseYear(v: string): { min?: number; max?: number } | null {
 }
 
 const TYPES = new Set(["article", "preprint", "proceedings"]);
+
+/** Question words are not index stopwords (that list is fixed by the index, doc 04 §7.1). */
+const QUESTION_WORDS: ReadonlySet<string> = new Set(
+  "what which who whose how when where why do does did can could should would from its our we i".split(
+    " ",
+  ),
+);
+const isFiller = (w: string): boolean => STOPWORDS.has(w) || QUESTION_WORDS.has(w);
 
 /** FTS5 string literal: everything inside double quotes is literal except `"` (doubled). */
 const ftsQuote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
@@ -128,7 +138,8 @@ export function plan(input: string | Query): Plan {
     }
   };
   const ftsText = (text: string, column: string | null, phrase: boolean): string[] => {
-    const words = rawWords(text);
+    // FTS5 indexes stopwords; a query must not require (or exclude) them. Phrases keep theirs.
+    const words = rawWords(text).filter((w) => phrase || !isFiller(w.toLowerCase()));
     if (words.length === 0) return [];
     const prefix = column === null ? "" : `${column} : `;
     return phrase ? [prefix + ftsQuote(words.join(" "))] : words.map((w) => prefix + ftsQuote(w));
@@ -266,13 +277,12 @@ export function plan(input: string | Query): Plan {
 
   const pos = ftsPos.slice(0, MAX_FTS_TOKENS);
   const neg = ftsNeg.slice(0, MAX_FTS_TOKENS);
-  // OR for recall over the small delta segment (BM25 ranks it); NOT applies to the group.
-  const fts =
+  // Any word for recall (BM25 ranks); all words to tell strong matches apart (ADR-040).
+  // NOT applies to the group.
+  const ftsJoin = (op: "OR" | "AND"): string | null =>
     pos.length === 0
       ? null
-      : neg.length === 0
-        ? `(${pos.join(" OR ")})`
-        : `(${pos.join(" OR ")}) NOT (${neg.join(" OR ")})`;
+      : `(${pos.join(` ${op} `)})${neg.length === 0 ? "" : ` NOT (${neg.join(" OR ")})`}`;
 
   return {
     ast,
@@ -288,7 +298,8 @@ export function plan(input: string | Query): Plan {
     citedBy,
     ids,
     denseText,
-    fts,
+    fts: ftsJoin("OR"),
+    ftsAll: ftsJoin("AND"),
     weights: WEIGHTS[cls],
     warnings,
   };

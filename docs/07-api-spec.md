@@ -12,7 +12,7 @@ Two surfaces:
 | Paper keys | Stable external keys: `oa:W2741809807`, `arxiv:1706.03762`, `doi:10.48550/arxiv.1706.03762`, `s2:13756489` (Semantic Scholar corpus id, for papers with no other id). A paper's canonical key is the first of these it has, in that order, and is stored on its card (04 §5.1). Lookups also accept bare `W…` ids, DOIs and DOI URLs. Internal doc IDs are never exposed in URLs (they change per index version). |
 | Pagination | `page` + `size` (≤ 50), served from the top-200 pool for search. Cursor-based for library lists. |
 | Headers (response) | `X-Request-Id`, `X-Index-Version`, `Server-Timing` (`parse;dur=…, lex;dur=…, dense;dur=…, delta;dur=…, ltr;dur=…, ce;dur=…`) |
-| Caching | `GET /v1/search` `Cache-Control: private, max-age=60`; `/v1/search/embed` `private, max-age=86400` (`no-store` when there is no vector); `/v1/search/rank` `private, no-store`. `/idx/manifest.json` `public, max-age=60, must-revalidate`. Feeds `public, max-age=21600`. Static index `public, max-age=31536000, immutable`. |
+| Caching | `GET /v1/search` `Cache-Control: private, max-age=60`; `/v1/search/embed` `private, max-age=86400` (3600 when it lists new papers, `no-store` when there is no vector); `/v1/search/rank` `private, no-store`. `/idx/manifest.json` `public, max-age=60, must-revalidate`. Feeds `public, max-age=21600`. Static index `public, max-age=31536000, immutable`. |
 | Auth | Session cookie `rpde_session` (HttpOnly, Secure, SameSite=Lax). Mutating requests need the `Origin` header to match. |
 | Idempotency | `PUT` and `DELETE` are idempotent. `POST /deep` accepts an `Idempotency-Key`. |
 
@@ -80,7 +80,7 @@ Result cards are **not** in the response for base-index papers (ADR-025): the br
   "query_instruction": "Given a web search query, retrieve relevant passages that answer the query",
   "vector": "Xyf3pTag…", "degraded": [] }
 ```
-`vector` is base64 of `dim` little-endian float16 values (2 KiB for 1,024 dimensions), embedded from the dense text of the parsed query. The browser uses it only if `model`, `dim` and `query_instruction` match its index manifest. Failures are values: `vector: null` with `degraded` `["dense_budget"]` (neuron bucket empty) or `["dense"]` (AI error, or the deployed index uses another model, in which case no neurons are spent). Header `X-Embed-Source: memory | d1 | ai | none`.
+`vector` is base64 of `dim` little-endian float16 values (2 KiB for 1,024 dimensions), embedded from the dense text of the parsed query. The browser uses it only if `model`, `dim` and `query_instruction` match its index manifest. Failures are values: `vector: null` with `degraded` `["dense_budget"]` (neuron bucket empty) or `["dense"]` (AI error, or the deployed index uses another model, in which case no neurons are spent). `delta_dense: { ids, scores }` lists up to 20 new papers near the query (ADR-040); it is absent when there are none. Header `X-Embed-Source: memory | d1 | ai | none`.
 
 ### 2.2 `POST /v1/search/rank`
 The query string is exactly `GET /v1/search`'s (same parameters, validation and response shape). The JSON body (≤ 32 KB) carries the browser's candidates:
@@ -95,6 +95,7 @@ The query string is exactly `GET /v1/search`'s (same parameters, validation and 
 | `pins` | ≤ 3 ids resolved from pasted DOIs / arXiv / OpenAlex ids |
 | `df` | base-index document frequency of the query terms (the delta match guard, ADR-022); terms the server's parse of `q` does not contain are ignored |
 | `degraded` | the browser's own retrieval flags: `lexical`, `dense`, `dense_budget`, `dense_pending`, `partial-exclusion`, `navigational` |
+| `delta_dense` | optional; `/embed`'s `delta_dense`, passed on unchanged: ≤ 20 ids from 2³¹ with one score each. Used only together with `dense_scores` |
 | `partial`, `reads`, `bytes` | read-budget outcome; `reads`/`bytes` are echoed in `stats` with `explain=true` |
 
 Unknown fields are rejected (400). The server applies the feature-store filters, merges the D1 delta, fuses, sorts and pages exactly as `GET /v1/search` does; `stats.retrieval` is `"browser"`.

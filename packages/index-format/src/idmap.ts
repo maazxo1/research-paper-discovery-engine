@@ -26,6 +26,14 @@ export function normalizeArxiv(id: string): string {
     .replace(/v\d+$/, "");
 }
 
+/** Submission month of a new-style arXiv id as months since year 0, or null (old-style ids). */
+export function arxivMonth(id: string): number | null {
+  const m = /^(\d{2})(\d{2})\.\d{4,5}$/.exec(normalizeArxiv(id));
+  if (m === null) return null;
+  const month = Number(m[2]);
+  return month >= 1 && month <= 12 ? (2000 + Number(m[1])) * 12 + month - 1 : null;
+}
+
 export const idKey = {
   doi(doi: string): bigint {
     return termHash(`doi:${normalizeDoi(doi)}`);

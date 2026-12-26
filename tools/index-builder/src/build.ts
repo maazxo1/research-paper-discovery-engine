@@ -127,7 +127,7 @@ export class IndexBuilder {
     this.lexical = new LexicalBuilder(this.params, spill, opts.working);
     this.docStore = new DocStoreBuilder(v, this.out);
     this.features = new FeatureBuilder(v, this.out);
-    this.ids = new IdMapBuilder(v, this.out);
+    this.ids = new IdMapBuilder(v, this.out, opts.builtAt);
     this.suggest = new SuggestBuilder(v, this.out);
     this.readBack = new ReadBack(meta.n_docs);
     this.citerankP = new Uint8Array(meta.n_docs);

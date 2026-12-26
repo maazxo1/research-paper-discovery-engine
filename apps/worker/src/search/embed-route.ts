@@ -11,10 +11,12 @@
  */
 import { encodeVectorB64 } from "@rpde/codecs";
 import { plan as makePlan } from "@rpde/query-parser";
+import { wireScore } from "@rpde/ranking";
 import { EMBED_DIM, EMBED_MODEL, embedderMatches, QUERY_INSTRUCTION } from "../embedder.js";
 import { ProblemError } from "../http/problem.js";
 import { tryGetIndex } from "../index-state.js";
-import { type Ctx, Timer } from "./common.js";
+import { type Ctx, log, Timer } from "./common.js";
+import { type ScoredIds, searchDeltaDense } from "./delta-dense.js";
 import type { SearchDeps } from "./route.js";
 
 export const MAX_QUERY_CHARS = 500;
@@ -26,6 +28,8 @@ export interface EmbedResponse {
   /** Base64 little-endian float16, `dim` values; null when there is no vector. */
   readonly vector: string | null;
   readonly degraded: readonly string[];
+  /** New papers near the query (ADR-040), for the browser to pass on to `/rank`. */
+  readonly delta_dense?: ScoredIds;
 }
 
 export function embedRoute(deps: SearchDeps) {
@@ -54,15 +58,30 @@ export function embedRoute(deps: SearchDeps) {
       c.header("x-embed-source", "none");
     } else {
       const emb = await timer.mark("embed", deps.embedder(c.env).embed(text, c.executionCtx));
-      body = emb.ok
-        ? out(encodeVectorB64(emb.vector))
-        : out(null, [emb.reason === "budget" ? "dense_budget" : "dense"]);
+      if (emb.ok) {
+        const delta = await timer
+          .mark("delta", searchDeltaDense(c.env.DB, emb.vector))
+          .catch((e: unknown): ScoredIds => {
+            log("warn", "delta vectors failed", c.get("requestId"), e);
+            return { ids: [], scores: [] };
+          });
+        body = {
+          ...out(encodeVectorB64(emb.vector)),
+          ...(delta.ids.length === 0
+            ? {}
+            : { delta_dense: { ids: delta.ids, scores: delta.scores.map(wireScore) } }),
+        };
+      } else {
+        body = out(null, [emb.reason === "budget" ? "dense_budget" : "dense"]);
+      }
       c.header("x-embed-source", emb.ok ? emb.source : "none");
     }
     c.header("server-timing", timer.header());
     // The vector of a given text never changes within a deployed model: cache it in the
-    // browser. Failures are not cached.
-    c.header("cache-control", body.vector === null ? "no-store" : "private, max-age=86400");
+    // browser. The new papers near it do, so an answer with some lives an hour. Failures are
+    // not cached.
+    const age = body.delta_dense === undefined ? 86_400 : 3600;
+    c.header("cache-control", body.vector === null ? "no-store" : `private, max-age=${age}`);
     return c.json(body);
   };
 }

@@ -55,7 +55,10 @@ interface EmbedResponse {
   readonly query_instruction: string | null;
   readonly vector: string | null;
   readonly degraded: readonly string[];
+  readonly delta_dense?: { readonly ids: readonly number[]; readonly scores: readonly number[] };
 }
+
+type DeltaDense = NonNullable<EmbedResponse["delta_dense"]>;
 
 /** A failure of the browser's own retrieval (not of the Worker): use the fallback. */
 class RetrievalError extends Error {
@@ -74,6 +77,7 @@ export function browserSearchApi(deps: BrowserSearchDeps): SearchApi {
     client: IndexClient,
     signal: AbortSignal | undefined,
     degraded: Set<string>,
+    onDelta: (d: DeltaDense) => void,
   ): Promise<Float32Array | null> {
     let res: Response;
     try {
@@ -103,7 +107,9 @@ export function browserSearchApi(deps: BrowserSearchDeps): SearchApi {
       degraded.add("dense");
       return null;
     }
-    return decodeVectorB64(body.vector, space.dim);
+    const v = decodeVectorB64(body.vector, space.dim);
+    if (body.delta_dense !== undefined) onDelta(body.delta_dense);
+    return v;
   }
 
   async function rank(
@@ -138,8 +144,14 @@ export function browserSearchApi(deps: BrowserSearchDeps): SearchApi {
     const filtered = FILTER_PARAMS.some((k) => params.has(k));
     const degraded = new Set<string>();
 
+    // New papers near the query, found by the Worker (ADR-040): passed on to the rank call.
+    let deltaDense: DeltaDense | undefined;
     const vector =
-      plan.denseText.length === 0 ? Promise.resolve(null) : embed(q, client, signal, degraded);
+      plan.denseText.length === 0
+        ? Promise.resolve(null)
+        : embed(q, client, signal, degraded, (d) => {
+            deltaDense = d;
+          });
     // Fail fast on abort; anything else is already a value (null + degraded).
     vector.catch(() => {});
 
@@ -165,6 +177,7 @@ export function browserSearchApi(deps: BrowserSearchDeps): SearchApi {
             lex_title_hits: [...lex.titleHits],
           }),
       ...(dense === null ? {} : { dense_scores: Array.from(dense.scores, wireScore) }),
+      ...(dense === null || deltaDense === undefined ? {} : { delta_dense: deltaDense }),
       pins,
       df: Object.fromEntries(lex?.df ?? []),
       degraded: extra.degraded,

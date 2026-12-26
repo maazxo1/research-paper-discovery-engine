@@ -29,7 +29,7 @@ erDiagram
 | PAPER full record (paper page) | Doc store (§5.2), read by the browser | `delta_papers` |
 | PAPER ranking attributes | Feature store (§6), Worker hot set | `delta_papers` columns |
 | PAPER text index | Hashed postings packs + tails (§7) | `delta_fts` (FTS5) |
-| PAPER embedding | IVF index (§8) | `delta_vec_pack`, `delta_papers.vec_i8` |
+| PAPER embedding | IVF index (§8) | `delta_vec_pack`, `delta_papers.vec` |
 | CITATION | CSR graph (§9) | `delta_papers.refs_json` |
 | SIMILAR | Graph block `sim` section (§9) | — (computed at compaction) |
 | EXTERNAL_ID | ID map (§10) | `delta_papers.doi`, `arxiv_id`, `openalex_id` |
@@ -313,6 +313,8 @@ section SIM:  u32 off[n+1]; per node: varint count, count × (u32 doc_id, u8 sco
 Only **in-corpus** edges are stored. External reference counts live in the doc store. Readers: the browser (paper page, graph view, "similar papers") and DeepSearchDO steps (citation expansion), never the standard search path.
 
 ## 10. ID map (`idmap/{hh}.bin`, kind 11)
+`idmap/recent-arxiv.bin` has the same layout and holds only the arXiv ids submitted in the build month and the three months before it, so the daily ingest can skip known papers with one small read (ADR-040).
+
 Key = `xxhash64("doi:" + lower(doi))` (a `https://doi.org/` or `doi:` prefix is removed first), `"arxiv:" + lower(id_without_version)`, `"oa:W" + n`, or `"s2:" + corpus_id` (Semantic Scholar; LitSearch papers that have no other id). Every id a paper has is indexed. The paper's **public key** (`paperKey` in `@rpde/index-format`, stored on its card) is the first of OpenAlex, arXiv, DOI and S2 it has; `parsePaperKey` maps a public key, or a pasted `W…` id, DOI or DOI URL, back to its id-map key. Bucket = high byte of the hash (256 files). Payload: sorted `u64 key[]`, then `u32 doc_id[]`. Lookup is a binary search. Collisions are verified against the doc record.
 
 ## 11. Entities (authors, topics, venues)
@@ -333,8 +335,7 @@ CREATE TABLE delta_papers (
   authors       TEXT NOT NULL DEFAULT '',       -- space-joined names; FTS5 external content reads it by name (ADR-022)
   year          INTEGER, pub_date TEXT, field INTEGER, subfield INTEGER, flags INTEGER NOT NULL DEFAULT 0,
   refs_json     TEXT,                           -- base doc ids this paper cites (resolved at ingest)
-  vec_bin       BLOB,                           -- 128 bytes
-  vec_i8        BLOB,                           -- 128 bytes (D' = 128) + 2-byte f16 scale
+  vec           TEXT,                           -- base64 float16 LE, 1,024 values; NULL = not embedded yet (ADR-040)
   embed_model   TEXT,
   source        TEXT NOT NULL,                  -- arxiv|openalex
   source_updated_at TEXT NOT NULL,
@@ -342,7 +343,7 @@ CREATE TABLE delta_papers (
 );
 CREATE UNIQUE INDEX ux_delta_doi   ON delta_papers(doi)      WHERE doi IS NOT NULL;
 CREATE UNIQUE INDEX ux_delta_arxiv ON delta_papers(arxiv_id) WHERE arxiv_id IS NOT NULL;
-CREATE INDEX ix_delta_embed ON delta_papers(id) WHERE vec_bin IS NULL;
+CREATE INDEX ix_delta_embed ON delta_papers(id) WHERE vec IS NULL;
 
 CREATE VIRTUAL TABLE delta_fts USING fts5(
   title, abstract, authors,
@@ -353,14 +354,13 @@ CREATE VIRTUAL TABLE delta_fts USING fts5(
 -- Every delta_fts column must exist by name in delta_papers: remote D1 rejects every MATCH otherwise
 -- (spike 03; enforced by a schema test).
 
--- Packed delta vectors: one row per chunk of ≤ 8,192 papers, rebuilt by the daily cron after embedding.
--- A search reads 1–2 rows here instead of one row per delta paper (ADR-022).
+-- Sign codes of embedded delta papers, one row per 1,024 provisional ids (ADR-022, ADR-040).
+-- recs: 176-character records, base64 of u32 LE (id - 2^31) + 128 code bytes, appended with ||.
 CREATE TABLE delta_vec_pack (
-  chunk      INTEGER PRIMARY KEY,
-  first_id   INTEGER NOT NULL,
-  ids        BLOB NOT NULL,               -- u32 LE doc ids (low 31 bits), count = length/4
-  bins       BLOB NOT NULL,               -- count × 128 bytes, same order as ids (≤ 1 MiB, D1 row limit 2 MB)
-  built_at   TEXT NOT NULL
+  chunk INTEGER PRIMARY KEY,
+  n     INTEGER NOT NULL,
+  model TEXT NOT NULL,
+  recs  TEXT NOT NULL
 );
 
 CREATE TABLE ingest_state (source TEXT PRIMARY KEY, watermark TEXT NOT NULL, cursor TEXT, updated_at TEXT NOT NULL);

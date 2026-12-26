@@ -1,0 +1,71 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/ZhalPVjl+UQTNPBpNrGoJ+N2VNc</id>
+  <title>arXiv Query: search_query=cat:cs.* AND submittedDate:"202612160000 TO 202612230000"&amp;id_list=&amp;start=0&amp;max_results=50</title>
+  <updated>2026-12-26T04:17:04Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=cat:cs.*+AND+submittedDate:%22202612160000+TO+202612230000%22&amp;start=0&amp;max_results=50&amp;id_list=" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>50</opensearch:itemsPerPage>
+  <opensearch:totalResults>3</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
+  <entry>
+    <id>http://arxiv.org/abs/2612.25653v1</id>
+    <title>Length-Sensitive Sample Compression for Finite VC Classes</title>
+    <updated>2026-12-16T00:02:18Z</updated>
+    <link href="https://arxiv.org/abs/2612.25653v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2612.25653v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Let $\mathcal H$ be a binary class of VC dimension $d\ge 1$ on a domain of $n$ points. We construct one deterministic sample compression scheme that works for all sample lengths. It sends an unordered subset of the labeled sample with no side information. The reconstructor may predict outside the class. The worst-case size is $O(d\ln(2+\ln(n/d)))$. This bound is subquadratic in $d$ when $\ln\ln(en/d)=o(d)$. For a realizable sample of $m\ge 1$ distinct points, the size is at most $O(\min\{m, d[1+\ln(\ln(en/d)/(1+\max\{0,\ln(m/d)\}))]\})$. In particular, the size is $O_γ(d)$ when $m\ge d(n/d)^γ$ for fixed $0&lt;γ\le 1$. The decoder needs no knowledge of $m$. The proof first counts successful keys of a fixed length using a minimax argument and then chooses a single decoding table for all lengths. We also show how to combine the finite-domain scheme with a second scheme using $k$ labeled points and $b$ auxiliary bits. Adapting Mergen's run pairing and Hall matching, we retain the first scheme's sample-by-sample size guarantee while imposing a cap of $9k+3b+3$ points with no auxiliary bits. We combine this construction with Li's theorem in Lean 4 to impose a simultaneous $O(d^2)$ cap. For $N$ hypotheses on an arbitrary domain we obtain $O(d[1+\max\{0,\ln(\ln(2N)/d)\}])$. A more general bound depends on the prior mass of the consistent hypotheses and the number of sample columns separated under that prior. The linear sample compression conjecture remains open.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.DS" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-12-16T00:02:18Z</published>
+    <arxiv:comment>22 pages. Ancillary Lean 4 proofs cover Proposition 11 and its combination with Li's quadratic theorem. The length-sensitive application assumes the long-sample table proved in the paper</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Jianghong Zhou</name>
+    </author>
+    <author>
+      <name>Hao Rong</name>
+    </author>
+    <author>
+      <name>Chen Lin</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2612.25654v1</id>
+    <title>Frozen RNA Foundation Models Already Generalize: On-Policy Iterative Refinement with Vizsla</title>
+    <updated>2026-12-16T00:02:34Z</updated>
+    <link href="https://arxiv.org/abs/2612.25654v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2612.25654v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>RNA foundation models predict secondary structure accurately within familiar families but often generalize poorly to new ones. Here, we show that a decoder can recover transferable folding patterns from these models without updating their weights. Our method, Vizsla, combines intermediate layers of frozen RNA foundation models with thermodynamic pairing probabilities to predict a two-dimensional map of base pairs. Vizsla encodes the sequence once, then revises the map by preserving confident stems and reconsidering competing pairs. Training on incomplete reference structures teaches the decoder to add missing pairs but gives it no examples of incorrect pairs to remove. We therefore train it for one additional epoch on its own partial predictions, with three teachers providing feedback on each candidate pair. On 18,718 RNAs from held-out families in CHANRG, increasing refinement from one to eight rounds lowers F1 under supervised training alone but raises it after on-policy distillation in all three variants. On RNAs of at least 280 nucleotides, replacing the baseline decoder on frozen RiboLoop with Vizsla reduces the false positive rate for pseudoknots by a factor of 28. Combining three open-weight encoders with 1.66 million trainable parameters, Vizsla-Open improves equal-stratum F1 by 17.2 points over RiNALMo-651M and 7.4 over structRFM. In leave-one-family-out tests on ArchiveII, Vizsla outperforms Loop-148M on all nine matched families without distillation, gaining 13.3 macro F1 points.</summary>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="q-bio.BM" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-12-16T00:02:34Z</published>
+    <arxiv:comment>22 pages, 6 figures, 5 tables. Code and pretrained weights: https://github.com/bobzhou-source/vizsla-rna</arxiv:comment>
+    <arxiv:primary_category term="cs.LG"/>
+    <author>
+      <name>Qunbo Zhou</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/2612.25655v1</id>
+    <title>Edge AI-Enabled Task-Oriented Semantic Communications for Next-Generation Wireless Mobile Networks</title>
+    <updated>2026-12-16T00:04:31Z</updated>
+    <link href="https://arxiv.org/abs/2612.25655v1" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/2612.25655v1" rel="related" type="application/pdf" title="pdf"/>
+    <summary>Task-oriented semantic communication reduces network load by transmitting only task-relevant semantic information rather than all raw data, and its effectiveness depends on the matched knowledge bases (KBs) between the transmitter and receiver. However, KB matching cannot always be guaranteed in dynamic mobile networks due to changing user demands, mobile device mobility, and evolving environments. Knowledge mismatch may cause the receiver to misinterpret otherwise correctly transmitted semantics, impair semantic model performance and require model adaptation, degrade task accuracy, and potentially lead to incorrect decisions. Thus, maintaining KB alignment and adapting semantic models are significantly crucial; yet, KB and model updates compete with task traffic and execution for scarce radio, computing, and energy resources, while cloud-only updates introduce additional backhaul latency. To address these challenges, this article proposes a three-layer edge AI-enabled semantic network framework for adaptive KB and semantic model updating in next-generation wireless mobile networks. The framework incorporates three key designs: cooperative knowledge sharing to address KB mismatch issue, generative AI to generate mismatched KBs at the edge, and distributed learning to overcome the high computational demand of model updating. A novel six-stage control loop with operational specifics is further designed to integrate these key designs into a unified, continuously self-correcting lifecycle. We also present a wireless vehicular network case study to demonstrate the performance benefits of the proposed framework under practical task, radio, and computation constraints. We further identify emerging open research directions arising from the proposed framework, including real-world validation, joint orchestration, and standardization and trust.</summary>
+    <category term="cs.NI" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2026-12-16T00:04:31Z</published>
+    <arxiv:primary_category term="cs.NI"/>
+    <author>
+      <name>Hong Chen</name>
+    </author>
+    <author>
+      <name>Iqra Batool</name>
+    </author>
+    <author>
+      <name>Fang Fang</name>
+    </author>
+    <author>
+      <name>Xianbin Wang</name>
+    </author>
+  </entry>
+</feed>

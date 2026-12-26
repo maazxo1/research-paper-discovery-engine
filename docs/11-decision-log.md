@@ -52,7 +52,8 @@
 | 036 | Streaming index builder: indexing blocked by term hash | Accepted |
 | 037 | Vector clustering reads a memory map in blocks | Accepted |
 | 038 | Graph features, similar papers and export are columnar and blocked | Accepted |
-| 039 | The rerank blend weight is chosen on judged queries, and rerank ships only if it helps | Proposed |
+| 039 | The rerank blend weight is chosen on judged queries, and rerank ships only if it helps | Accepted |
+| 040 | Daily new papers from arXiv's query API, one small step per cron run | Accepted |
 
 ---
 
@@ -345,6 +346,25 @@
 - **The skip rule is dropped.** Rule v1 reranked 100% of the judged-test and LitSearch queries, so row H equals row G1. On judged-dev neither engine overlap, score gap, query class nor length correlated significantly with the gain (strongest: overlap, ρ = −0.14, p = 0.12). Production now reranks every first page while the day's bucket lasts, about 3,000 a day at ~0.9 neurons each. Rule v1 stays in `tools/eval-runner` so row H can be reproduced.
 - **Longer text is better on LitSearch, and is left open.** Row G (1,200 characters) scores 0.504 against row E's 0.464 (Holm p = 0.003). *Disclosure:* that result prompted a follow-up on the judged queries at 300, 600 and 1,200 characters: dev 0.820, 0.823, 0.829; test 0.828, 0.832, 0.832 (300 vs 1,200: p = 0.30). A later switch to longer text would therefore be partly guided by LitSearch, and its LitSearch score could no longer be called held out.
 - **Why not now:** the browser only has the 300-character snippet. Full doc blocks would add 2 to 3.6 MB per search, and the static route ignores byte ranges (it answers 200 with the whole file). The workable form is a separate store with the rest of the text, fetched after the first results show: about 0.8 MB more per new search on the sample and about 2,040 more files at 1M papers, with ~3x the neurons per call. How many blocks a page touches at 1M papers is unknown until that index exists, so the choice is made then. The store is additive: no existing file changes.
+
+## ADR-040: Daily new papers come from arXiv's query API, one small step per cron run
+- **Status:** Accepted · 2026-12-26 (Phase 4; doc 05 §8.1, doc 06 §3.3; amends ADR-001 and ADR-022). Measured locally; CPU on Cloudflare still has to be measured at the next deploy.
+- **Context:** Three parts of the planned daily job do not work at $0 or in 10 ms of CPU.
+  1. *OpenAlex updates are a paid feature.* With the free key, `from_created_date`, `from_updated_date` and sorting by `created_date` answer 403 "Plan upgrade required", and the changefiles endpoint was retired in August 2026. `from_publication_date` stays free.
+  2. *arXiv OAI-PMH pages are too large.* One day of `set=cs` came as one page of 1,300 records and 4.1 MB, and the client cannot choose the size. Receiving costs about 4 ms of CPU per MB (spike 08), before any parsing.
+  3. *D1 BLOBs reach a Worker as arrays of numbers,* so reading 700 KB of packed codes would cost more CPU than the whole search.
+- **Decision:**
+  1. **Source:** the arXiv query API (`cat:cs.* OR cat:stat.ML`, 25 papers per page, about 60 KB), free and without a key. Papers from other publishers join in the weekly merge through OpenAlex's `from_publication_date`.
+  2. **One step per run:** a cron every 2 minutes either reads one page or embeds one batch of 8, alternating, and an idle run costs a few D1 rows. The papers, their FTS rows, the counters and the sweep's position are one D1 transaction, so a run that dies changes nothing and is repeated.
+  3. **Sweeps:** once a day after 02:00 UTC, over the last 7 days of submission dates, because arXiv announces papers days after submission. Newest first: papers announced during a sweep push others to later pages, so a page may repeat papers but not skip any. A new deployment starts 28 days before its index was built.
+  4. **Skipping known papers:** the index carries `idmap/recent-arxiv.bin`, the arXiv ids of the build month and the three before it (tens of KB). Resolving 25 ids through the hashed ID map would read up to 25 files of over 100 KB each.
+  5. **Vectors as base64 text:** the full float16 vector in `delta_papers.vec` (the weekly merge needs it, since GitHub's machines have no GPU) and sign codes in `delta_vec_pack`, 1,024 papers per row. A record is 132 bytes, which base64 encodes without padding, so new records are appended by string concatenation in the transaction that stores the vectors. The int8 rescoring codes are dropped.
+  6. **Search:** `/v1/search/embed` scans the packs with the base index's own scorer and returns the 20 nearest new papers; the browser passes them to `/v1/search/rank`, which merges them into the vector list **by score**. A new paper enters only by beating a base candidate. As a separate RRF list its best paper would have ranked beside the best base paper however weak the match.
+  7. **A keyword match alone needs every word.** The delta's FTS query matches any word, and with 100 real papers in the trial "bert pretraining" put four unrelated new papers on the first page. A new paper now enters the keyword list only if it contains every word (filler words aside) or the vector side also ranks it. Requiring every word outright was tried and lost papers the vector side had confirmed.
+- **Consequences:** about 5,500 matching papers are submitted a week, so a daily sweep is about 220 runs of the 720 a day. Embedding measured 0.35 neurons per paper (0.23 was assumed), so the 900-neuron bucket covers about 2,500 papers a day against about 800 new ones, and the first 28 days (about 22,000 papers) take about 9 days to embed; they are searchable by keyword before that. A revised abstract is not picked up until the weekly merge. The packs hold about 12,000 papers at most in one search (the newest); a weekly merge keeps the delta under that.
+- **Read cost:** the trial's searches read 88 to 333 D1 rows each with only 100 new papers, above ADR-022's average target of 60. ADR-022's match guard (150 estimated matches) still bounds it: at 500 rows a search the 5M daily limit allows about 10,000 searches, more than the query-embedding budget does. To be re-measured with a full week of papers.
+- **Open:** arXiv answered 429 to requests 14 seconds apart in the local trial. The job retries every run and spaces its requests by at least 2 minutes, but Cloudflare's outgoing addresses are shared, so the refusal rate has to be watched after the deploy.
+- **Rejected:** *GitHub Actions for the daily job* (no CPU limit and it could reuse the Python code, but scheduled workflows stop after 60 days without repository activity, and the budget lives in the Worker). *Resuming an OAI page part-way:* the response still has to be received up to that point.
 
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).

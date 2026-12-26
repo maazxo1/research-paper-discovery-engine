@@ -42,6 +42,7 @@ export {
   writeFile,
 } from "./header.js";
 export {
+  arxivMonth,
   IdMapReader,
   idBucket,
   idKey,
