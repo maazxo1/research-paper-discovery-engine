@@ -5,8 +5,8 @@
  *     [--in ../../out/sample] [--out ../../out/sample/site] [--index-version 1] \
  *     [--built-at 2026-12-23T00:00:00Z] [--snapshot litsearch+openalex-sample] [--ltr-model dir] [--no-ltr]
  *
- * The learned ranker is shipped when `{in}/ltr/model/model.json` exists (from
- * `rpde <profile> ltr train`) and passes the parity gate; `--ltr-model <dir>` ships another
+ * The learned ranker is `{in}/ltr/model/model.json` (from `rpde <profile> ltr train`) and must
+ * pass the parity gate; the build fails without one. `--ltr-model <dir>` ships another
  * exported model (an ablation candidate under `{in}/ltr/candidates/`); `--no-ltr` builds without.
  *
  * Documents stream through `IndexBuilder`; files are built in `{out}/.build-v{N}` and moved to
@@ -84,8 +84,9 @@ async function main(): Promise<void> {
   }
   const modelDir = resolve(values["ltr-model"] ?? join(inDir, "ltr/model"));
   const ltr = values["no-ltr"] ? undefined : await loadLtr(modelDir);
-  if (values["ltr-model"] !== undefined && ltr === undefined) {
-    throw new Error(`--ltr-model: no model.json in ${modelDir}`);
+  if (!values["no-ltr"] && ltr === undefined) {
+    // An index without its ranker answers worse and says nothing: that must be asked for.
+    throw new Error(`no model.json in ${modelDir}: pass --ltr-model <dir>, or --no-ltr`);
   }
   console.log(
     ltr === undefined ? "no learned ranker: RRF order" : `learned ranker ${ltr.meta.model_version}`,

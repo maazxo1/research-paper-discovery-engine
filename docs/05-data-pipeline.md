@@ -112,7 +112,7 @@ WHERE primary_topic.field.id = 'https://openalex.org/fields/17'      -- Computer
 
 ## 7. Index build (`tools/index-builder`, Node 22, TypeScript)
 ```
-pnpm --filter @rpde/index-builder build-index --in ../../out/full --out ../../out/full/site --index-version 5
+pnpm --filter @rpde/index-builder build-index --in ../../out/full --out ../../out/full/site --index-version 5 --ltr-model ../../out/sample/ltr/model
 ```
 The input is the hand-off of `rpde <profile> index` (`export.py`): `docs.parquet` in doc-id order (cluster-major), `graph.parquet`, the vector and similar-paper arrays, `meta.json`, and the trained ranker in `ltr/model`. Documents **stream** through `IndexBuilder`, so memory does not hold the corpus (ADR-036):
 
