@@ -9,7 +9,6 @@ import type { Plan } from "@rpde/query-parser";
 import {
   contributions,
   FEATURES,
-  featureMatrix,
   N_FEATURES,
   priorLevel,
   type RankedList,
@@ -187,6 +186,8 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
     /** Final scores (with the boost), and the model's own. */
     scores: Map<number, number>;
     raw: Map<number, number>;
+    /** The features the model saw; null for a paper it did not rank. */
+    features: (id: number) => Float64Array | null;
   } | null = null;
   const state = ltrState(
     wantsLtr,
@@ -202,11 +203,11 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
     const r = rankPool(pool, model, q, c.signals, lookup, prior);
     pool = r.pool;
     const byId = (xs: Float64Array) => new Map(r.ranked.map((e, k) => [e.id, xs[k] as number]));
-    ltr = { model, scores: byId(r.scores), raw: byId(r.model) };
+    ltr = { model, scores: byId(r.scores), raw: byId(r.model), features: r.features };
   }
   const explainLtr = (e: PoolEntry): Record<string, unknown> | null => {
-    if (ltr === null || c.signals === null || !ltr.scores.has(e.id)) return null;
-    const x = featureMatrix(q, c.signals, [e], lookup, ltr.model.meta.asOfYear);
+    const x = ltr?.features(e.id) ?? null;
+    if (ltr === null || x === null) return null;
     const contrib = contributions(ltr.model.forest, x);
     const top = FEATURES.map((f, k) => ({
       feature: f,

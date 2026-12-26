@@ -1,6 +1,6 @@
 import type { LtrModel } from "@rpde/index-format";
 import { plan } from "@rpde/query-parser";
-import { N_FEATURES } from "@rpde/ranking";
+import { featureMatrix, N_FEATURES } from "@rpde/ranking";
 import { describe, expect, it } from "vitest";
 import { DELTA_ID_BASE, type PoolEntry } from "../src/index.js";
 import { ltrReorder, querySignals, rankPool } from "../src/ltr.js";
@@ -83,5 +83,20 @@ describe("rankPool", () => {
     const r = run(null);
     expect(r.pool.map((e) => e.id)).toEqual([9, 1, DELTA_ID_BASE + 1, 2, 3]);
     expect(r.scores).toEqual(r.model);
+  });
+
+  it("returns the features each scored paper was scored with", () => {
+    const r = run(null);
+    expect(r.features(2)).toEqual(
+      featureMatrix(
+        { nTerms: 1, idfMax: 1, queryClass: "keyword" },
+        { lex: null, dense: null },
+        [entry(2)],
+        () => null,
+        2026,
+      ),
+    );
+    expect(r.features(9)).toBeNull(); // pinned
+    expect(r.features(DELTA_ID_BASE + 1)).toBeNull();
   });
 });

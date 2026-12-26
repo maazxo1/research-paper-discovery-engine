@@ -9,6 +9,7 @@ import {
   boostScores,
   featureMatrix,
   idfMax,
+  N_FEATURES,
   predictBatch,
   type QuerySignals,
   type RetrievedLists,
@@ -80,6 +81,8 @@ export interface RankedPool {
   readonly scores: Float64Array;
   /** Their model scores. */
   readonly model: Float64Array;
+  /** The features the model saw for a paper; null if it was not scored. */
+  readonly features: (id: number) => Float64Array | null;
 }
 
 /**
@@ -97,13 +100,18 @@ export function rankPool(
   prior: CitationPrior | null,
 ): RankedPool {
   let raw = new Float64Array(0);
+  let rows: Float64Array = new Float64Array(0);
+  const rowOf = new Map<number, number>();
   const r = ltrReorder(
     pool,
     (e) => e.id < DELTA_ID_BASE,
     (ranked) => {
-      const x = featureMatrix(q, signals, ranked, lookup, model.meta.asOfYear);
+      rows = featureMatrix(q, signals, ranked, lookup, model.meta.asOfYear);
+      ranked.forEach((e, k) => {
+        rowOf.set(e.id, k);
+      });
       raw = new Float64Array(ranked.length);
-      predictBatch(model.forest, x, ranked.length, raw);
+      predictBatch(model.forest, rows, ranked.length, raw);
       if (prior === null) return raw;
       return boostScores(
         raw,
@@ -112,5 +120,12 @@ export function rankPool(
       );
     },
   );
-  return { ...r, model: raw };
+  return {
+    ...r,
+    model: raw,
+    features: (id) => {
+      const k = rowOf.get(id);
+      return k === undefined ? null : rows.subarray(k * N_FEATURES, (k + 1) * N_FEATURES);
+    },
+  };
 }
