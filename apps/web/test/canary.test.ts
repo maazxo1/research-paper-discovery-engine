@@ -33,6 +33,16 @@ describe("the daily check's verdict", () => {
     expect(problems(change(1, { titles: [] }), FRESH, NOW)).toEqual([]);
   });
 
+  it("reports a model that stopped answering", () => {
+    expect(problems(good(), FRESH, NOW, { embedded: true, reranked: true })).toEqual([]);
+    expect(problems(good(), FRESH, NOW, { embedded: false, reranked: true })[0]).toContain(
+      "embedding model",
+    );
+    expect(problems(good(), FRESH, NOW, { embedded: true, reranked: false })[0]).toContain(
+      "reranked",
+    );
+  });
+
   it("reports lost papers, failures, missing vectors, slowness and a stuck collection", () => {
     expect(problems(change(2, { titles: ["Other"] }), FRESH, NOW)).toHaveLength(2);
     expect(problems(change(1, { error: "503" }), FRESH, NOW)[0]).toContain("503");

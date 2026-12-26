@@ -41,7 +41,9 @@ def test_production_embedder_is_qwen3_with_its_query_instruction() -> None:
 def test_worker_pins_the_same_model_and_instruction() -> None:
     """The Worker's constants (apps/worker/src/embedder.ts) must equal the pipeline's."""
     src = (REPO / "apps/worker/src/embedder.ts").read_text(encoding="utf-8")
-    assert f'export const EMBED_MODEL = "{EMBEDDER.workers_ai}";' in src
+    models = (REPO / "apps/worker/src/ai/models.ts").read_text(encoding="utf-8")
+    assert f'embed: "{EMBEDDER.workers_ai}",' in models
+    assert "export const EMBED_MODEL = MODELS.embed;" in src
     assert f'"{EMBEDDER.query_instruction}"' in src
     assert f"export const EMBED_DIM = {EMBEDDER.dim};" in src
 

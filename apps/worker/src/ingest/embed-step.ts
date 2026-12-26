@@ -5,8 +5,9 @@
  */
 import { binarize, encodeBase64, encodeVectorB64 } from "@rpde/codecs";
 import { DELTA_ID_BASE } from "@rpde/search";
+import { reportedNeurons } from "../ai/call.js";
+import { logModelFailure } from "../ai/models.js";
 import type { BudgetDO } from "../budget.js";
-import { reportedNeurons } from "../embed.js";
 import { documentReserve, EMBED_DIM, EMBED_MODEL } from "../embedder.js";
 
 /** Papers per call: about 170 KB of JSON comes back, which is most of the step's CPU. */
@@ -68,6 +69,7 @@ export async function embedStep(d: EmbedDeps): Promise<EmbedStepResult> {
   try {
     out = await d.run(texts);
   } catch (e) {
+    logModelFailure(EMBED_MODEL, e);
     await d.budget.reconcile(r.bucket, r.day, estimate, 0);
     throw e;
   }

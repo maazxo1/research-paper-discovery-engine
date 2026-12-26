@@ -1,13 +1,15 @@
 /**
  * Which embedding model the Worker uses for queries, and whether a deployed index was built
- * with it (ADR-009 as amended by ADR-030). No imports, so Node-side test tooling can read it.
+ * with it (ADR-009 as amended by ADR-030). Imports only constants, so Node-side test tooling can
+ * read it.
  *
  * Papers are embedded once on the local GPU without a prompt; queries go to Workers AI as
  * `queries` with the instruction below. Spike 05b measured local ↔ Workers AI parity at
  * cosine ≥ 0.9967 (papers) and ≥ 0.9995 (queries).
  */
+import { MODELS } from "./ai/models.js";
 
-export const EMBED_MODEL = "@cf/qwen/qwen3-embedding-0.6b";
+export const EMBED_MODEL = MODELS.embed;
 export const EMBED_DIM = 1024;
 
 /**

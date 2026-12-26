@@ -13,14 +13,14 @@
  */
 import { blendOrder, DEFAULT_ALPHA } from "@rpde/ranking";
 import * as z from "zod/mini";
+import { reportedNeurons, withTimeout } from "../ai/call.js";
+import { logModelFailure, MODELS } from "../ai/models.js";
 import { budget } from "../budget.js";
-import { reportedNeurons } from "../embed.js";
 import { ProblemError } from "../http/problem.js";
 import type { Ctx } from "./common.js";
-import { log } from "./common.js";
 import { hmacKey, MAX_TOKEN_CHARS, verifyToken } from "./rerank-token.js";
 
-export const RERANK_MODEL = "@cf/baai/bge-reranker-base";
+export const RERANK_MODEL = MODELS.rerank;
 export const RERANK_TIMEOUT_MS = 600;
 export const MAX_ITEMS = 25;
 export const MAX_TITLE = 300;
@@ -93,14 +93,6 @@ async function readBody(c: Ctx): Promise<z.infer<typeof Body>> {
   return r.data;
 }
 
-function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | "timeout"> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const t = new Promise<"timeout">((resolve) => {
-    timer = setTimeout(() => resolve("timeout"), ms);
-  });
-  return Promise.race([p, t]).finally(() => clearTimeout(timer));
-}
-
 export function rerankRoute() {
   return async (c: Ctx): Promise<Response> => {
     const requestId = c.get("requestId");
@@ -152,7 +144,7 @@ export function rerankRoute() {
         RERANK_TIMEOUT_MS,
       );
     } catch (e) {
-      log("warn", "rerank call failed", requestId, e);
+      logModelFailure(RERANK_MODEL, e, requestId);
       out = null;
     }
     c.header("server-timing", `rerank;dur=${Date.now() - t0}`);

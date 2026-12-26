@@ -7,6 +7,8 @@
  * the search answers lexically with `degraded: ["dense"]`.
  */
 import { decodeF16Array, encodeF16Array } from "@rpde/codecs";
+import { reportedNeurons, withTimeout } from "./ai/call.js";
+import { logModelFailure } from "./ai/models.js";
 import { type Bucket, budget } from "./budget.js";
 import { EMBED_DIM, EMBED_MODEL, QUERY_INSTRUCTION, queryReserve } from "./embedder.js";
 
@@ -72,27 +74,12 @@ class Lru<V> {
 const memory = new Lru<Float32Array>(LRU_SIZE);
 let writes = 0;
 
-/** The cost a Workers AI response reports (spike 04: `meta.neurons` or `usage.neurons`). */
-export function reportedNeurons(out: unknown): number | null {
-  const o = out as { meta?: { neurons?: unknown }; usage?: { neurons?: unknown } } | null;
-  const n = o?.meta?.neurons ?? o?.usage?.neurons;
-  return typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : null;
-}
-
 function toVector(out: unknown): Float32Array | null {
   const data = (out as { data?: unknown } | null)?.data;
   const row = Array.isArray(data) ? data[0] : undefined;
   if (!Array.isArray(row) || row.length !== EMBED_DIM) return null;
   const v = Float32Array.from(row as number[]);
   return v.every(Number.isFinite) ? v : null;
-}
-
-function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | "timeout"> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const t = new Promise<"timeout">((resolve) => {
-    timer = setTimeout(() => resolve("timeout"), ms);
-  });
-  return Promise.race([p, t]).finally(() => clearTimeout(timer));
 }
 
 export function workersAiEmbedder(env: Env): Embedder {
@@ -135,7 +122,7 @@ export function workersAiEmbedder(env: Env): Embedder {
           EMBED_TIMEOUT_MS,
         );
       } catch (e) {
-        console.warn(JSON.stringify({ level: "warn", msg: "embed call failed", error: String(e) }));
+        logModelFailure(EMBED_MODEL, e);
         out = null;
       }
       if (out === "timeout") {

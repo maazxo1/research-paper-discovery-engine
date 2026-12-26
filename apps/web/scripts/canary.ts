@@ -12,6 +12,7 @@ import { parseArgs } from "node:util";
 import { browserSearchApi } from "../src/lib/browser-search.js";
 import { displayOrder } from "../src/lib/display-order.js";
 import { browserIndexSource, createIndexClient } from "../src/lib/index-client.js";
+import { refine, rerankItems } from "../src/lib/rerank.js";
 import { runSearch } from "../src/lib/search-query.js";
 import {
   CASES,
@@ -23,6 +24,8 @@ import {
 } from "./canary-cases.js";
 
 const RETRY_AFTER_MS = 5000;
+/** Enough to survive one slow reranker call, at about one neuron each. */
+const RERANK_TRIES = 3;
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 async function main(): Promise<void> {
@@ -53,6 +56,16 @@ async function main(): Promise<void> {
     }
   };
 
+  const rerankOnce = async (q: string): Promise<boolean> => {
+    const { response, hits } = await runSearch(api, getClient, { q });
+    const items = rerankItems(response.rerank_docs ?? [], hits);
+    if (response.rerank_token === undefined || items === null) return false;
+    const order = await refine(response.rerank_token, items, undefined, (input, init) =>
+      fetch(base + input, init),
+    );
+    return order !== null;
+  };
+
   const results: CanaryResult[] = [];
   for (const c of CASES) {
     let r = await once(c);
@@ -67,6 +80,21 @@ async function main(): Promise<void> {
     );
   }
 
+  // Known searches may be answered from the two-day vector cache. This one cannot be.
+  const today = new Date().toISOString().slice(0, 10);
+  const fresh = await runSearch(api, getClient, { q: `language models ${today}` }).catch(
+    () => null,
+  );
+  const embedded = fresh !== null && !fresh.response.degraded.some((d) => d.startsWith("dense"));
+  let reranked = false;
+  for (const c of CASES.slice(0, RERANK_TRIES)) {
+    if (reranked) break;
+    reranked = await rerankOnce(c.q).catch(() => false);
+  }
+  console.log(
+    `models: embedding ${embedded ? "ok" : "FAILED"}, reranking ${reranked ? "ok" : "FAILED"}`,
+  );
+
   let collectedTo: string | null = null;
   const bad: string[] = [];
   try {
@@ -77,7 +105,7 @@ async function main(): Promise<void> {
   } catch (e) {
     bad.push(`the health endpoint failed: ${message(e)}`);
   }
-  bad.push(...problems(results, collectedTo, Date.now()));
+  bad.push(...problems(results, collectedTo, Date.now(), { embedded, reranked }));
 
   const summary = `${results.filter(found).length} of ${results.length} searches found their paper.`;
   const report = [

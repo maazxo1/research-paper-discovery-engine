@@ -23,12 +23,13 @@
       "migrations_dir": "migrations"
     }
   ],
-  // Workers AI: query embeddings (bge-m3), metered by BudgetDO (doc 06 §10).
+  // Workers AI: query and new-paper embeddings, reranking (src/ai/models.ts), metered by BudgetDO (doc 06 §10).
   "ai": { "binding": "AI" },
   // SQLite-backed Durable Objects are the only kind Workers Free allows (doc 09).
   "durable_objects": { "bindings": [{ "name": "BUDGET", "class_name": "BudgetDO" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BudgetDO"] }],
   // Daily new papers (ADR-040): one small step per run; idle runs cost one D1 row.
   "triggers": { "crons": ["*/2 * * * *"] },
-  "vars": { "ENVIRONMENT": "development" }
+  // `pnpm dev` overrides this with "development".
+  "vars": { "ENVIRONMENT": "production" }
 }

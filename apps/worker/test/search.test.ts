@@ -1,13 +1,13 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { DELTA_ID_BASE, SERVER_BUDGET } from "@rpde/search";
 import { beforeEach, describe, expect, it } from "vitest";
+import { reportedNeurons } from "../src/ai/call.js";
 import { BUCKETS, budget, validReservation } from "../src/budget.js";
 import {
   clearEmbedMemory,
   EMBED_DIM,
   type Embedder,
   normalizeQueryText,
-  reportedNeurons,
   workersAiEmbedder,
 } from "../src/embed.js";
 import {

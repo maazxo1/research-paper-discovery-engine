@@ -112,13 +112,25 @@ export const MAX_MEDIAN_MS = 6000;
 /** The daily collection starts at 02:00 UTC. */
 export const MAX_COLLECTION_AGE_MS = 36 * 3_600_000;
 
+/** Whether the two models behind a search still answer. */
+export interface ModelCheck {
+  /** A search nobody made before, so its query vector had to come from the model. */
+  readonly embedded: boolean;
+  /** At least one page was reordered by the cross-encoder. */
+  readonly reranked: boolean;
+}
+
 /** The problems worth an issue; empty when the site is healthy. */
 export function problems(
   results: readonly CanaryResult[],
   collectedTo: string | null,
   now: number,
+  models: ModelCheck = { embedded: true, reranked: true },
 ): string[] {
   const out: string[] = [];
+  const runbook = "check the Worker logs for a retired model (doc 09 §7)";
+  if (!models.embedded) out.push(`the embedding model did not answer a new search: ${runbook}`);
+  if (!models.reranked) out.push(`no page was reranked: ${runbook}`);
   const failed = results.filter((r) => r.error !== null);
   for (const r of failed) out.push(`"${r.case.q}" failed: ${r.error}`);
   const answered = results.filter((r) => r.error === null);

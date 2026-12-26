@@ -5,7 +5,7 @@
   "description": "RPDE edge API: search, user data, cron ingest, Durable Objects",
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "wrangler dev --var ENVIRONMENT:development",
     "types": "wrangler types",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
