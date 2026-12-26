@@ -132,7 +132,7 @@ async function main(): Promise<void> {
   // Score the order users get: the index's learned ranker when it ships one, else RRF.
   const model = await hot.loadModel();
   const prior = await servedPrior(hot);
-  const lookup = model === null ? null : await loadStatic(handle, source);
+  const lookup = model === null ? null : await loadStatic(hot);
   const pool = new AccumulatorPool();
   const papers = new PaperReader(handle, source);
   const ranks: (number | null)[] = [];

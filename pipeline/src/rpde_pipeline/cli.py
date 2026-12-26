@@ -228,7 +228,7 @@ def _boost_parser(stages: Any) -> None:
     b.add_argument("boost_step", choices=("dump", "pool", "tune", "gate", "pages", "sets"))
     b.add_argument("--site", type=Path, help="built index (dump, pages; default the profile's)")
     b.add_argument("--beta", type=float, help="strength to gate (gate)")
-    b.add_argument("--signal", choices=("cites", "pctl"), default="cites")
+    b.add_argument("--signal", choices=("cites",), default="cites")
     b.add_argument("--ratio", default="1", help="surname ratio to gate (gate)")
 
 

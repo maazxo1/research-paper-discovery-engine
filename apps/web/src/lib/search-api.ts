@@ -213,7 +213,6 @@ export const DEGRADED_NOTES: Readonly<Record<string, string>> = {
   lexical: "Keyword matching failed, so these results are matched by meaning only.",
   delta: "Papers added this week could not be searched.",
   delta_lexical: "Your query is very common, so papers added this week were not keyword-searched.",
-  warming: "Some filters are still being checked for a few results.",
   "partial-exclusion": "Some excluded terms could not be fully applied.",
   hot_set: "Filters and sorting could not be applied to every result.",
   features: "Filters and sorting could not be applied to every result.",

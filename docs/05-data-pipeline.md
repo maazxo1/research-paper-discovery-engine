@@ -116,7 +116,7 @@ pnpm --filter @rpde/index-builder build-index --in ../../out/full --out ../../ou
 ```
 The input is the hand-off of `rpde <profile> index` (`export.py`): `docs.parquet` in doc-id order (cluster-major), `graph.parquet`, the vector and similar-paper arrays, `meta.json`, and the trained ranker in `ltr/model`. Documents **stream** through `IndexBuilder`, so memory does not hold the corpus (ADR-036):
 
-1. **Per document:** card and doc blocks, feature chunks, id-map keys, suggestions, and lexical entries (`@rpde/tokenizer`) spilled to 64 partitions by term hash.
+1. **Per document:** card and doc blocks, paper features, id-map keys, suggestions, and lexical entries (`@rpde/tokenizer`) spilled to 64 partitions by term hash.
 2. **Lexical index**, one partition at a time: drop bigrams with df < 10, BM25F **impacts**, the exact global quantile for the u8 scale, pruning of long lists, head/tail split, then **hashed packs and tail files**.
 3. **Vectors** (clustered and quantised by the Python step, ADR-027): int8 centroids and one 1024-bit sign-code file per cluster.
 4. **Graph blocks** (OUT/IN/SIM) and the **learned ranker** (`model/ltr.bin`).

@@ -8,8 +8,6 @@
  */
 import {
   BLOCK_DOCS,
-  FEATURE_CHUNK_DOCS,
-  FEATURE_RECORD_BYTES,
   FORMAT_VERSION,
   type Manifest,
   paperKey,
@@ -32,7 +30,6 @@ import {
   FeatureBuilder,
   IdMapBuilder,
   type IdMapStats,
-  PriorBuilder,
   SuggestBuilder,
 } from "./stores.js";
 import { buildVectors } from "./vectors.js";
@@ -110,7 +107,6 @@ export class IndexBuilder {
   private readonly lexical: LexicalBuilder;
   private readonly docStore: DocStoreBuilder;
   private readonly features: FeatureBuilder;
-  private readonly prior: PriorBuilder;
   private readonly ids: IdMapBuilder;
   private readonly suggest: SuggestBuilder;
   private readonly readBack: ReadBack;
@@ -129,8 +125,7 @@ export class IndexBuilder {
     this.params = { ...DEFAULT_LEXICAL, ...opts.lexical };
     this.lexical = new LexicalBuilder(this.params, spill, opts.working);
     this.docStore = new DocStoreBuilder(v, this.out);
-    this.features = new FeatureBuilder(v, this.out);
-    this.prior = new PriorBuilder(v, meta.n_docs, CITATION_PRIOR.signal, this.out);
+    this.features = new FeatureBuilder(v, meta.n_docs, this.out);
     this.ids = new IdMapBuilder(v, this.out, opts.builtAt);
     this.suggest = new SuggestBuilder(v, this.out);
     this.readBack = new ReadBack(meta.n_docs);
@@ -148,7 +143,6 @@ export class IndexBuilder {
     this.lexical.add(d);
     this.docStore.add(d);
     this.features.add(d);
-    this.prior.add(d);
     this.ids.add(d);
     this.suggest.add(d);
     this.readBack.add(d);
@@ -161,8 +155,7 @@ export class IndexBuilder {
     if (nDocs !== meta.n_docs) throw new Error(`${nDocs} documents, meta.n_docs ${meta.n_docs}`);
 
     this.docStore.finish();
-    this.features.finish();
-    this.prior.finish();
+    const subfieldFields = this.features.finish(meta.subfields.length);
     const idmap = this.ids.finish();
     this.suggest.finish();
     buildVectors(v, arrays, meta, out);
@@ -223,11 +216,9 @@ export class IndexBuilder {
         ann_100_in_100: meta.ann.at_100_in_100,
       },
       features: {
-        chunk_docs: FEATURE_CHUNK_DOCS,
-        record_bytes: FEATURE_RECORD_BYTES,
-        n_chunks: Math.ceil(nDocs / FEATURE_CHUNK_DOCS),
         fields: meta.fields,
         subfields: meta.subfields,
+        subfield_fields: subfieldFields,
       },
       blocks: { block_docs: BLOCK_DOCS, n_blocks: Math.ceil(nDocs / BLOCK_DOCS) },
       ...(model === null ? {} : { ltr: model.manifest }),

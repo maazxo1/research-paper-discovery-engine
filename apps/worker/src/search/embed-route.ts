@@ -52,6 +52,11 @@ export function embedRoute(deps: SearchDeps) {
 
     let body: EmbedResponse;
     const index = text.length === 0 ? null : await tryGetIndex(c.env);
+    // The rank step of this search follows in a moment and needs the paper features. A fresh
+    // isolate loads them here, on this request's CPU, not on top of the ranking's.
+    if (index !== null && index.hot.features === null) {
+      c.executionCtx.waitUntil(index.hot.loadFeatures().catch(() => {})); // rank reports it
+    }
     if (text.length === 0) {
       body = out(null);
     } else if (index !== null && !embedderMatches(index.handle.manifest.vector)) {

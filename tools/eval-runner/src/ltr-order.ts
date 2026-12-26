@@ -6,7 +6,7 @@
 import type { HotSet } from "@rpde/index-access";
 import type { LtrModel } from "@rpde/index-format";
 import type { Plan } from "@rpde/query-parser";
-import { type StaticLookup, wireLists } from "@rpde/ranking";
+import { priorLevel, type StaticLookup, wireLists } from "@rpde/ranking";
 import {
   BROWSER_BUDGET,
   type CitationPrior,
@@ -19,10 +19,10 @@ import type { QuickRun } from "./quick.js";
 
 /** The boost the index ships, as the Worker applies it; null when it has none. */
 export async function servedPrior(hot: HotSet): Promise<CitationPrior | null> {
-  const levels = await hot.loadPrior();
   const boost = hot.index.manifest.prior;
-  if (levels === null || boost === undefined) return null;
-  return { beta: boost.beta, level: (doc) => levels.level(doc) };
+  if (boost === undefined) return null;
+  const features = await hot.loadFeatures();
+  return { beta: boost.beta, level: (doc) => priorLevel(features.citesLog(doc)) };
 }
 
 export function ltrRun(

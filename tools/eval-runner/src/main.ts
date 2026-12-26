@@ -191,7 +191,7 @@ async function run(inDir: string, siteDir: string, productionOnly: boolean): Pro
   // Row E (the learned ranker) when the index carries one.
   const model = await hot.loadModel();
   const prior = await servedPrior(hot);
-  const lookup = model === null ? null : await loadStatic(handle, source);
+  const lookup = model === null ? null : await loadStatic(hot);
   const w = {
     A3: new RunWriter("A3"),
     B1: new RunWriter("B1"),

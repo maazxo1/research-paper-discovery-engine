@@ -1,15 +1,6 @@
 import { buildIndex } from "@rpde/index-builder";
 import { fixtureCorpus } from "@rpde/index-builder/fixture";
-import {
-  BLOCK_DOCS,
-  FEATURE_CHUNK_DOCS,
-  type Features,
-  paperKey,
-  paths,
-  writeFeatureChunk,
-  writeModel,
-  writePrior,
-} from "@rpde/index-format";
+import { BLOCK_DOCS, FeatureWriter, paperKey, paths, writeModel } from "@rpde/index-format";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   AssetReadError,
@@ -121,73 +112,50 @@ describe("sources", () => {
 });
 
 describe("HotSet", () => {
-  // An index with 8 feature chunks: the fixture's real chunk 0 plus 7 small synthetic ones.
-  const record: Features = {
-    year: 2020,
-    field: 1,
-    subfield: 0,
-    flags: 0,
-    citesLog: 1,
-    velocity: 2,
-    citerankP: 3,
-    pagerankP: 4,
-    citePctlAge: 5,
-    venuePrior: 6,
-  };
-  const multi = (): { handle: IndexHandle; src: ReturnType<typeof counting> } => {
-    const extra = Array.from({ length: 7 }, (_, i) => ({
-      path: paths.feature(1, i + 1),
-      bytes: writeFeatureChunk(Array(4).fill({ ...record, citesLog: i + 1 })),
-    }));
-    const manifest = { ...built.manifest, features: { ...built.manifest.features, n_chunks: 8 } };
-    return { handle: { manifest, v: 1 }, src: counting(memorySource([...files, ...extra])) };
-  };
-  const docsIn = (chunks: number[]) => chunks.map((c) => c * FEATURE_CHUNK_DOCS + 1);
+  const handle: IndexHandle = { manifest: built.manifest, v: 1 };
 
-  it("loads stage 1 plus 2 chunks first, then 4 per request, flagging warming", async () => {
-    const { handle, src } = multi();
+  it("prepare loads the centroids only, once for concurrent requests", async () => {
+    const src = counting(memorySource(files));
     const hot = new HotSet(handle, src);
-    const all = docsIn([0, 1, 2, 3, 4, 5, 6, 7]);
-
-    const r1 = await hot.prepare(all);
-    expect(r1.warming).toBe(true);
-    expect(r1.loaded).toEqual([paths.centroids(1), paths.feature(1, 0), paths.feature(1, 1)]);
+    expect(hot.ready).toBe(false);
+    await Promise.all([hot.prepare(), hot.prepare()]);
+    await hot.prepare();
     expect(hot.ready).toBe(true);
     expect(hot.centroids.k).toBe(5);
-
-    const r2 = await hot.prepare(all);
-    expect(r2.loaded).toHaveLength(4);
-    expect(r2.warming).toBe(true);
-    const r3 = await hot.prepare(all);
-    expect(r3.loaded).toEqual([paths.feature(1, 6), paths.feature(1, 7)]);
-    expect(r3.warming).toBe(false);
-    expect((await hot.prepare(all)).loaded).toEqual([]);
-    expect(hot.chunkOf(3 * FEATURE_CHUNK_DOCS + 1)?.citesLog(1)).toBe(3);
-    expect(src.reads).toHaveLength(9); // centroids, 8 chunks: each read exactly once
-    expect(new Set(src.reads).size).toBe(9);
+    expect(src.reads).toEqual([paths.centroids(1)]);
   });
 
-  it("only loads chunks the request needs, and ignores ids past the last chunk", async () => {
-    const { handle } = multi();
-    const hot = new HotSet(handle, multi().src);
-    const r = await hot.prepare(docsIn([5, 99]));
-    expect(r.loaded.filter((p) => p.includes("/feat/"))).toEqual([paths.feature(1, 5)]);
-    expect(r.warming).toBe(false);
-  });
-
-  it("concurrent requests share loads", async () => {
-    const { handle, src } = multi();
+  it("knows every paper after one read", async () => {
+    const src = counting(memorySource(files));
     const hot = new HotSet(handle, src);
-    const before = src.reads.length;
-    await Promise.all([
-      hot.prepare(docsIn([0, 1])),
-      hot.prepare(docsIn([0, 1])),
-      hot.prepare(docsIn([1])),
-    ]);
-    const after = src.reads.slice(before);
-    expect(after.sort()).toEqual(
-      [paths.centroids(1), paths.feature(1, 0), paths.feature(1, 1)].sort(),
+    expect(hot.features).toBeNull();
+    const [core, again] = await Promise.all([hot.loadFeatures(), hot.loadFeatures()]);
+    expect(again).toBe(core);
+    expect(hot.features).toBe(core);
+    for (const d of corpus.docs) {
+      expect([core.year(d.docId), core.field(d.docId), core.citesLog(d.docId)]).toEqual([
+        d.year,
+        d.field,
+        d.citesLog,
+      ]);
+    }
+    expect(src.reads).toEqual([paths.featureCore(1)]);
+    const impact = await hot.loadImpact();
+    expect(impact.velocity(7)).toBe(corpus.docs[7]?.velocity);
+    await hot.loadImpact();
+    expect(src.reads).toEqual([paths.featureCore(1), paths.featureImpact(1)]);
+  });
+
+  it("refuses a feature file of another size, and retries on the next request", async () => {
+    const short = files.map((f) =>
+      f.path === paths.featureCore(1) ? { ...f, bytes: new FeatureWriter(3).writeCore() } : f,
     );
+    const src = counting(memorySource(short));
+    const hot = new HotSet(handle, src);
+    await expect(hot.loadFeatures()).rejects.toThrow(/features of 3 papers, not 600/);
+    await expect(hot.loadFeatures()).rejects.toThrow(/features of 3 papers/);
+    expect(hot.features).toBeNull();
+    expect(src.reads).toHaveLength(2);
   });
 
   it("a failed stage 1 can be retried", async () => {
@@ -202,34 +170,6 @@ describe("HotSet", () => {
     fail = false;
     await hot.prepare();
     expect(hot.ready).toBe(true);
-  });
-
-  describe("citation levels", () => {
-    it("loads one file, once, for every paper", async () => {
-      const src = counting(memorySource(files));
-      const hot = new HotSet({ manifest: built.manifest, v: 1 }, src);
-      const [a, b] = await Promise.all([hot.loadPrior(), hot.loadPrior()]);
-      expect(b).toBe(a);
-      expect(a?.n).toBe(built.manifest.corpus.n_docs);
-      expect(src.reads).toEqual([paths.prior(1)]);
-      await hot.loadPrior();
-      expect(src.reads).toHaveLength(1);
-    });
-
-    it("gives null without the manifest entry, and rejects then retries a bad file", async () => {
-      const { prior: _, ...older } = built.manifest;
-      const src = counting(memorySource(files));
-      expect(await new HotSet({ manifest: older, v: 1 }, src).loadPrior()).toBeNull();
-      expect(src.reads).toHaveLength(0);
-      const short = files.map((f) =>
-        f.path === paths.prior(1) ? { ...f, bytes: writePrior(new Uint8Array(3)) } : f,
-      );
-      const broken = counting(memorySource(short));
-      const hot = new HotSet({ manifest: built.manifest, v: 1 }, broken);
-      await expect(hot.loadPrior()).rejects.toThrow(/3 citation levels/);
-      await expect(hot.loadPrior()).rejects.toThrow(/3 citation levels/);
-      expect(broken.reads).toHaveLength(2);
-    });
   });
 
   describe("learned ranker", () => {

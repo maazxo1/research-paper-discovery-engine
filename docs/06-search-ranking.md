@@ -38,7 +38,7 @@ year    := YYYY | YYYY '..' YYYY | '>' YYYY | '<' YYYY
 The parser produces an **AST** and then a **plan**:
 - `lexTerms`: tokens via `@rpde/tokenizer`, including bigrams and `a:` / `v:` fielded terms. Negations become exclusion sets.
 - `nameGuesses`: in keyword queries of 2–6 plain words, each word as a possible surname (`a:vaswani`). The lexical engine uses a guess only when more papers have the word as an author than in their text, so "vaswani" counts and "attention" does not. At most 4, within the 12 terms, in the browser only (ADR-044).
-- `filters`: a predicate over columns (year, field, subfield, flags), evaluated on columnar chunks.
+- `filters`: a predicate over columns (year, field, subfield, flags), evaluated on the feature columns ([04](04-storage-and-index-format.md) §6).
 - `graphFilters`: `cites:X` / `citedby:X`, resolved through graph blocks.
 - `denseText`: the free text without operators.
 - `deltaFts`: a safe FTS5 expression compiled from the AST (quoted tokens only). Raw user input never reaches FTS5.
@@ -101,7 +101,7 @@ Seeds = the first 20 fused results. Their graph blocks (OUT + IN) are read and p
 
 The shipped model was trained **without the graph group**: on held-out judged queries that beat every version that used citation counts (ADR-035).
 
-`title_coverage` and `title_all` come from the **title bits** stored next to each posting ([04](04-storage-and-index-format.md) §7.4), so they need no text. Static features come from the 12-byte feature records ([04](04-storage-and-index-format.md) §6). Documents whose feature chunk is not loaded yet (cold isolate, §2.3 of 04) get missing values, and the GBDT handles them natively.
+`title_coverage` and `title_all` come from the **title bits** stored next to each posting ([04](04-storage-and-index-format.md) §7.4), so they need no text. Static features come from `feat/core.bin` ([04](04-storage-and-index-format.md) §6), which holds every paper. `velocity`, `citerank_p`, `pagerank_p`, `cite_pctl_age` and `venue_prior` are not loaded for ranking: they are always missing, in training as in serving (ADR-049).
 
 A **single feature spec** (`packages/ranking/features.json`) drives both the offline training extractor (Python reads the same JSON) and the Worker. A parity test checks identical vectors on 200 fixtures.
 
@@ -153,7 +153,7 @@ The browser budget is exactly the configuration evaluated on LitSearch (row C0),
 | Request | Work | I/O |
 |---|---|---|
 | `GET /v1/search/embed` | parse, BudgetDO reserve, cache lookup, base64 encode | 1 AI call or 1 D1 read, 1 DO call |
-| `POST /v1/search/rank` | validate ≤ 32 KB body, feature-store lookups (hot set), delta, RRF, sort, facets, JSON | ≤ 4 feature chunks on a cold isolate, 1 D1 batch |
+| `POST /v1/search/rank` | validate ≤ 32 KB body, feature-store lookups (hot set), delta, RRF, sort, facets, JSON | the feature file on a cold isolate (§2.3 of 04), 1 D1 batch |
 
 Measured results are in [results/cloudflare-exit-check.md](results/cloudflare-exit-check.md).
 

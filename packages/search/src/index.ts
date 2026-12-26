@@ -29,6 +29,7 @@ export {
   type Facets,
   facets,
   fuse,
+  needsImpact,
   POOL,
   type PoolEntry,
   RRF_K,

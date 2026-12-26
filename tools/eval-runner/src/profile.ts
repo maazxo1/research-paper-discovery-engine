@@ -137,14 +137,14 @@ async function main(): Promise<void> {
       maxReads: Math.max(0, BROWSER_BUDGET.waveReads - packCount),
     });
     lap("dense");
-    await hotSet.prepare(new Set([...(lex?.ids ?? []), ...dense.ids]));
+    const core = await hotSet.loadFeatures();
     lap("features");
     const lists: RankedList[] = [];
     if (lex !== null) lists.push({ name: "lex", ids: [...lex.ids], weight: q.weights.lexical });
     lists.push({ name: "dense", ids: [...dense.ids], weight: q.weights.dense });
     const pool = fuse(lists, []);
     lap("fuse");
-    const f = facets(pool, hotSet);
+    const f = facets(pool, core);
     lap("facets");
     const body = JSON.stringify({
       results: pool.slice(0, 20).map((e) => ({ doc: e.id, is_new: false, card: null })),

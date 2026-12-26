@@ -85,7 +85,7 @@ async function main(): Promise<void> {
   const model = await hot.loadModel();
   const prior = await servedPrior(hot);
   if (model === null) throw new Error("the index has no learned ranker");
-  const lookup = await loadStatic(handle, source);
+  const lookup = await loadStatic(hot);
   const pool = new AccumulatorPool();
 
   const run = async (nameGuesses: number) => {

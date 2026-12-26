@@ -6,8 +6,7 @@
  * a test keeps the two equal.
  *
  * A feature that does not apply is NaN (LightGBM's missing value): a document not in the
- * lexical list has no lexical score; a document whose feature chunk is not loaded yet
- * (`warming`) has no static features.
+ * lexical list has no lexical score; without the feature file no document has static features.
  */
 
 export const FEATURES = [
@@ -41,6 +40,15 @@ export const FEATURES = [
   "retracted",
 ] as const;
 export type FeatureName = (typeof FEATURES)[number];
+/** Always missing since ADR-049: no shipped ranker used them, and the Worker would have had to
+ * load them for every paper. They keep their places, which the shipped model's trees name. */
+const NOT_SERVED = [
+  "velocity",
+  "citerank_p",
+  "pagerank_p",
+  "cite_pctl_age",
+  "venue_prior",
+] as const;
 export const N_FEATURES = FEATURES.length;
 
 /** Index of each feature in the vector. */
@@ -49,17 +57,12 @@ export const F = Object.fromEntries(FEATURES.map((n, i) => [n, i])) as Record<Fe
 /** Query classes (doc 06 §2.2), numbered as the parser names them. */
 export const QUERY_CLASSES = ["navigational", "keyword", "natural", "author"] as const;
 
-/** The static part of a document: a FeatureChunk satisfies this structurally. */
+/** The static part of a document: `CoreFeatures` satisfies this structurally. */
 export interface StaticFeatureSource {
   /** Full year, 0 when unknown. */
   year(i: number): number;
   flags(i: number): number;
   citesLog(i: number): number;
-  velocity(i: number): number;
-  citerankP(i: number): number;
-  pagerankP(i: number): number;
-  citePctlAge(i: number): number;
-  venuePrior(i: number): number;
 }
 
 /** Feature-record flag bits (doc 04 §6). */
@@ -100,7 +103,7 @@ export function idfMax(nDocs: number, df: Iterable<number>): number {
 
 /**
  * Writes one candidate's feature vector into `out` at `off`. `doc`'s static record is
- * `src.fn(i)` with `i` its index in the chunk, or `src` is null while the chunk is cold.
+ * `src.fn(i)`, or `src` is null when the features could not be loaded.
  */
 export function extractFeatures(
   out: Float64Array,
@@ -135,11 +138,7 @@ export function extractFeatures(
   const flags = src.flags(i);
   const year = src.year(i);
   out[off + F.cites_log] = src.citesLog(i);
-  out[off + F.velocity] = src.velocity(i);
-  out[off + F.citerank_p] = src.citerankP(i);
-  out[off + F.pagerank_p] = src.pagerankP(i);
-  out[off + F.cite_pctl_age] = src.citePctlAge(i);
-  out[off + F.venue_prior] = src.venuePrior(i);
+  for (const f of NOT_SERVED) out[off + F[f]] = NaN_;
   out[off + F.age_years] = year > 0 ? Math.max(0, asOfYear - year) : NaN_;
   out[off + F.is_oa] = flags & FLAG.oa ? 1 : 0;
   out[off + F.is_preprint] = flags & FLAG.preprint ? 1 : 0;
@@ -165,7 +164,7 @@ export interface PoolCandidate {
   readonly score: number;
 }
 
-/** Looks up a base document's static record: the chunk and the index within it, or null. */
+/** Looks up a base document's static record: the columns and its index, or null when not loaded. */
 export type StaticLookup = (doc: number) => { src: StaticFeatureSource; i: number } | null;
 
 /**

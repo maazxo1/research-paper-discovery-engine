@@ -4,13 +4,14 @@
  * browser): delta segment, feature-store filters, RRF, sort, page and facets. It needs the
  * feature store and D1, which is why it stays in the Worker.
  */
-import { FEATURE_CHUNK_DOCS, type LtrModel, type PriorLevels } from "@rpde/index-format";
+import type { CoreFeatures, ImpactFeatures, LtrModel } from "@rpde/index-format";
 import type { Plan } from "@rpde/query-parser";
 import {
   contributions,
   FEATURES,
   featureMatrix,
   N_FEATURES,
+  priorLevel,
   type RankedList,
   type RetrievedLists,
   type StaticLookup,
@@ -21,6 +22,7 @@ import {
   DELTA_ID_BASE,
   facets,
   fuse,
+  needsImpact,
   type PoolEntry,
   querySignals,
   RERANK_TOP,
@@ -112,13 +114,15 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
           return null;
         });
 
-  const base = new Set<number>([...(c.lex ?? []), ...(c.dense ?? []), ...c.pins]);
-  // Centroids are the retrieval side's concern: the caller loaded them if it needed them.
-  const prepP = hot.prepare(base, { centroids: false }).catch((e: unknown) => {
+  const lost = (e: unknown): null => {
     s.log("features failed", e);
     degraded.add("features");
-    return { warming: true, loaded: [] as readonly string[] };
-  });
+    return null;
+  };
+  const coreP: Promise<CoreFeatures | null> = hot.loadFeatures().catch(lost);
+  const impactP: Promise<ImpactFeatures | null> = needsImpact(p.sort)
+    ? hot.loadImpact().catch(lost)
+    : Promise.resolve(null);
   const wantsLtr = p.mode === "standard" && p.sort === "relevance";
   const modelP: Promise<LtrModel | null> = wantsLtr
     ? hot.loadModel().catch((e: unknown) => {
@@ -126,28 +130,17 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
         return null;
       })
     : Promise.resolve(null);
-  // All citation levels or none: a boost for some candidates only would reorder at random.
-  const levelsP: Promise<PriorLevels | null> = wantsLtr
-    ? hot.loadPrior().catch((e: unknown) => {
-        s.log("citation levels failed", e);
-        degraded.add("prior");
-        return null;
-      })
-    : Promise.resolve(null);
-  const [delta, nearCards, prep, model, levels] = await Promise.all([
+  const [delta, nearCards, core, impact, model] = await Promise.all([
     deltaP,
     nearP,
-    prepP,
+    coreP,
+    impactP,
     modelP,
-    levelsP,
   ]);
   const cards = new Map<number, DeltaCard>([...(delta?.cards ?? []), ...(nearCards?.cards ?? [])]);
-  if (prep.warming) degraded.add("warming");
 
   const keep = (id: number): boolean => {
-    if (id >= DELTA_ID_BASE) return true;
-    const chunk = hot.chunkOf(id);
-    return chunk === null || passes(filter, chunk, id & (FEATURE_CHUNK_DOCS - 1));
+    return id >= DELTA_ID_BASE || core === null || passes(filter, core, id);
   };
   const lists: RankedList[] = [];
   if (c.lex !== null) {
@@ -178,20 +171,17 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
   }
   // No cluster diversification: it cost recall and nDCG on LitSearch (ADR-029).
   let pool = fuse(lists, c.pins.filter(keep));
-  if (p.sort !== "relevance") pool = sortPool(pool, p.sort, hot);
+  if (p.sort !== "relevance") pool = sortPool(pool, p.sort, core, impact);
 
   // Learned ranker (doc 06 §5): reorders the base papers of the fused pool. Features use the
   // engines' own ranks and scores, as in training (`ltr.ts dump`).
-  const lookup: StaticLookup = (doc) => {
-    const src = hot.chunkOf(doc);
-    return src === null ? null : { src, i: doc & (FEATURE_CHUNK_DOCS - 1) };
-  };
+  const lookup: StaticLookup = (doc) => (core === null ? null : { src: core, i: doc });
   const q = querySignals(plan, c.df, handle.manifest.corpus.n_docs, c.terms.length);
   const boost = handle.manifest.prior;
   const prior: CitationPrior | null =
-    levels === null || boost === undefined
+    core === null || boost === undefined
       ? null
-      : { beta: boost.beta, level: (doc) => levels.level(doc) };
+      : { beta: boost.beta, level: (doc) => priorLevel(core.citesLog(doc)) };
   let ltr: {
     model: LtrModel;
     /** Final scores (with the boost), and the model's own. */
@@ -313,13 +303,12 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
     size: p.size,
     results,
     ...(rerankToken === null ? {} : { rerank_token: rerankToken, rerank_docs: rerankDocs }),
-    facets: facets(pool, hot),
+    facets: facets(pool, core),
     ...(p.explain
       ? {
           stats: {
             ...s.stats,
             delta_rows_read: (delta?.rowsRead ?? 0) + (nearCards?.rowsRead ?? 0),
-            features_loaded: prep.loaded.length,
             ltr_model: ltr?.model.meta.modelVersion ?? null,
             rerank,
           },

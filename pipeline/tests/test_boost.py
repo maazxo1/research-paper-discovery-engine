@@ -13,7 +13,7 @@ from rpde_pipeline.judge import known
 
 def cand(qid: int, model: list[float], cites: list[int]) -> Candidates:
     n = len(model)
-    sig = {"cites": np.array(cites, dtype=float), "pctl": np.zeros(n)}
+    sig = {"cites": np.array(cites, dtype=float)}
     return Candidates(qid, np.arange(n) + 100, np.array(model), sig, ())
 
 
@@ -48,7 +48,7 @@ def out(tmp_path: Path) -> Path:
     whose answer is first either way."""
     model = [float(-i) for i in range(20)]
     cites = [15 if i == 11 else 0 for i in range(20)]
-    base = {"model": model, "cites": cites, "pctl": [0] * 20, "lex": [], "dense": []}
+    base = {"model": model, "cites": cites, "lex": [], "dense": []}
     gen = [
         {"qid": i, "cls": "author", "query": "q", "source": "doc:11", "bucket": b}
         for i, b in enumerate([known.CITED] * 60)

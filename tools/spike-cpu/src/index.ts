@@ -24,7 +24,7 @@ import {
   openIndex,
   SEARCH_READ_LIMITS,
 } from "@rpde/index-access";
-import { FeatureChunk, paths } from "@rpde/index-format";
+import { CoreFeatures, paths } from "@rpde/index-format";
 import { plan as makePlan } from "@rpde/query-parser";
 import {
   AccumulatorPool,
@@ -82,9 +82,9 @@ export default {
       const n = Number(url.searchParams.get("n") ?? "2");
       const src = source(env);
       let docs = 0;
-      for (let c = 0; c < n; c++) {
-        const bytes = await src.get(paths.feature(1, c));
-        if (bytes !== null) docs += new FeatureChunk(bytes).count;
+      for (let i = 0; i < n; i++) {
+        const bytes = await src.get(paths.featureCore(1));
+        if (bytes !== null) docs += new CoreFeatures(bytes, []).count;
       }
       return done({ docs });
     }

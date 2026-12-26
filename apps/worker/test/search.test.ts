@@ -331,7 +331,7 @@ describe("GET /v1/search", () => {
       expect(2015 + (doc % 11)).toBeGreaterThanOrEqual(2018);
       expect(2015 + (doc % 11)).toBeLessThanOrEqual(2020);
       expect(doc % 2).toBe(1); // open access = odd ids in the fixture
-      expect(1 + (doc % 3)).toBe(2);
+      expect(1 + ((doc % 7) % 3)).toBe(2);
     }
     for (const [y] of body.facets.year) expect(y >= 2018 && y <= 2020).toBe(true);
   });

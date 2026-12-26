@@ -9,12 +9,7 @@
  *   treated as "not a preprint", and the response carries a warning.
  */
 import type { HotSet } from "@rpde/index-access";
-import {
-  FEATURE_CHUNK_DOCS,
-  type FeatureChunk,
-  FeatureFlag,
-  quantizeLogCount,
-} from "@rpde/index-format";
+import { type CoreFeatures, FeatureFlag, quantizeLogCount } from "@rpde/index-format";
 import type { Plan } from "@rpde/query-parser";
 import type { SearchParams } from "./params.js";
 
@@ -70,35 +65,33 @@ export function buildFilter(
   return { filter, warnings };
 }
 
-/** Whether record `i` of `chunk` passes the filter. Unknown years fail a year bound. */
-export function passes(f: DocFilter, chunk: FeatureChunk, i: number): boolean {
-  const flags = chunk.flags(i);
+/** Whether a document passes the filter. Unknown years fail a year bound. */
+export function passes(f: DocFilter, features: CoreFeatures, i: number): boolean {
+  const flags = features.flags(i);
   if (f.excludeRetracted && flags & FeatureFlag.retracted) return false;
   if (f.oa !== undefined && Boolean(flags & FeatureFlag.openAccess) !== f.oa) return false;
   if (f.preprint !== undefined && Boolean(flags & FeatureFlag.preprint) !== f.preprint) {
     return false;
   }
   if (f.yearMin !== undefined || f.yearMax !== undefined) {
-    const y = chunk.year(i);
+    const y = features.year(i);
     if (y === 0) return false;
     if (f.yearMin !== undefined && y < f.yearMin) return false;
     if (f.yearMax !== undefined && y > f.yearMax) return false;
   }
-  if (f.fields !== undefined && !f.fields.has(chunk.field(i))) return false;
-  if (f.subfields !== undefined && !f.subfields.has(chunk.subfield(i))) return false;
-  if (f.minCitesLog !== undefined && chunk.citesLog(i) < f.minCitesLog) return false;
+  if (f.fields !== undefined && !f.fields.has(features.field(i))) return false;
+  if (f.subfields !== undefined && !f.subfields.has(features.subfield(i))) return false;
+  if (f.minCitesLog !== undefined && features.citesLog(i) < f.minCitesLog) return false;
   return true;
 }
 
 /**
- * A doc-id predicate for the retrieval engines. Documents whose feature chunk is not loaded
- * yet cannot be checked: they pass here and are checked again after the request's chunks load
- * (or reported as `warming`).
+ * A doc-id predicate for the retrieval engines. Until the features are loaded, documents pass
+ * here; the rank step checks every one of them.
  */
 export function acceptFor(hot: HotSet, f: DocFilter): (doc: number) => boolean {
   return (doc) => {
-    const chunk = hot.chunkOf(doc);
-    if (chunk === null) return true;
-    return passes(f, chunk, doc & (FEATURE_CHUNK_DOCS - 1));
+    const features = hot.features;
+    return features === null || passes(f, features, doc);
   };
 }

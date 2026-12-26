@@ -46,6 +46,8 @@ GRADED_SETS = ("judged-train", "judged-dev", "judged-test")
 FOLDS = 5
 #: Citation features: more citations may only raise a score (as Semantic Scholar's ranker).
 CITATION = train.GROUPS["citation graph"]
+#: Features the Worker does not load for ranking (ADR-049): no candidate may learn from them.
+NOT_SERVED = frozenset({"velocity", "citerank_p", "pagerank_p", "cite_pctl_age", "venue_prior"})
 CURRENT = "current"
 #: The surname rule the first round chose; every candidate is searched with it.
 RATIO = "0.25"
@@ -154,7 +156,7 @@ class Data:
             meta = json.loads((ltr / f"{n}.dump.json").read_text(encoding="utf-8"))
             if meta["as_of_year"] != AS_OF_YEAR:
                 raise RuntimeError(f"{n} was dumped as of {meta['as_of_year']}, not {AS_OF_YEAR}")
-            sets[n] = train.load_split(ltr, n, features)
+            sets[n] = hidden(train.load_split(ltr, n, features), features, NOT_SERVED)
         sets["judged-train"] = informative(sets["judged-train"], boost.grades_by_query(out))
         return Data(features, sets)
 

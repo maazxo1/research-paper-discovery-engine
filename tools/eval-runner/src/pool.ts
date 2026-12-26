@@ -130,7 +130,7 @@ async function main(): Promise<void> {
   await hot.prepare();
   const model = await hot.loadModel();
   const prior = await servedPrior(hot);
-  const lookup = model === null ? null : await loadStatic(handle, source);
+  const lookup = model === null ? null : await loadStatic(hot);
   const pool = new AccumulatorPool();
   const out: PoolRow[] = [];
   const meta: PoolMeta[] = [];

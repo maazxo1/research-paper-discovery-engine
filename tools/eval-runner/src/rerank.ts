@@ -101,7 +101,7 @@ async function main(): Promise<void> {
   const model = await hot.loadModel();
   const prior = await servedPrior(hot);
   if (model === null) throw new Error("the index carries no learned ranker: nothing to rerank");
-  const lookup = await loadStatic(handle, source);
+  const lookup = await loadStatic(hot);
   const pool = new AccumulatorPool();
   const lines: string[] = [];
   for (const [i, q] of queries.entries()) {

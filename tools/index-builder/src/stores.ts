@@ -1,6 +1,6 @@
 /**
- * Display stores and side files (doc 04 §5, §6, §9, §10, §12): cards, doc records, feature
- * chunks, graph blocks, id maps, autocomplete. Each store takes documents one at a time in
+ * Display stores and side files (doc 04 §5, §6, §9, §10, §12): cards, doc records, paper
+ * features, graph blocks, id maps, autocomplete. Each store takes documents one at a time in
  * doc-id order and hands every file to the sink as soon as it is complete.
  */
 import {
@@ -11,13 +11,12 @@ import {
   CardFlag,
   DOC_MAX_AUTHORS,
   type DocRecord,
-  FEATURE_CHUNK_DOCS,
   FeatureFlag,
   type Features,
+  FeatureWriter,
   type GraphNode,
   idBucket,
   idKey,
-  type PriorSignal,
   paperKey,
   paths,
   type SimEdge,
@@ -27,13 +26,10 @@ import {
   suggestPrefix,
   writeCardBlock,
   writeDocBlock,
-  writeFeatureChunk,
   writeGraphBlock,
   writeIdMap,
-  writePrior,
   writeSuggest,
 } from "@rpde/index-format";
-import { priorLevel } from "@rpde/ranking";
 import type { SampleDoc, SimLists } from "./load.js";
 import type { FileSink } from "./sink.js";
 import { U32Vec } from "./vec.js";
@@ -104,9 +100,6 @@ export function toFeatures(d: SampleDoc): Features {
     citesLog: d.citesLog,
     velocity: d.velocity,
     citerankP: d.citerankP,
-    pagerankP: d.pagerankP,
-    citePctlAge: d.citePctlAge,
-    venuePrior: d.venuePrior,
   };
 }
 
@@ -151,45 +144,27 @@ export class DocStoreBuilder {
   }
 }
 
-/** Feature records, one chunk per 32,768 documents (doc 04 §6). */
+/** The two feature files (doc 04 §6). */
 export class FeatureBuilder {
-  private readonly group: Grouper<Features>;
-
-  constructor(v: number, sink: FileSink) {
-    this.group = new Grouper(FEATURE_CHUNK_DOCS, (records, c) =>
-      sink.write({ path: paths.feature(v, c), bytes: writeFeatureChunk(records) }),
-    );
-  }
-
-  add(d: SampleDoc): void {
-    this.group.add(toFeatures(d));
-  }
-
-  finish(): void {
-    this.group.flush();
-  }
-}
-
-/** Citation levels of all documents in one file (doc 04 §6.1, ADR-047). */
-export class PriorBuilder {
-  private readonly levels: Uint8Array;
+  private readonly out: FeatureWriter;
 
   constructor(
     private readonly v: number,
     nDocs: number,
-    private readonly signal: PriorSignal,
     private readonly sink: FileSink,
   ) {
-    this.levels = new Uint8Array(nDocs);
+    this.out = new FeatureWriter(nDocs);
   }
 
   add(d: SampleDoc): void {
-    const f = toFeatures(d);
-    this.levels[d.docId] = priorLevel(this.signal === "cites_log" ? f.citesLog : f.citePctlAge);
+    this.out.set(d.docId, toFeatures(d));
   }
 
-  finish(): void {
-    this.sink.write({ path: paths.prior(this.v), bytes: writePrior(this.levels) });
+  /** Returns the field of each of `nSubfields` subfields, for the manifest. */
+  finish(nSubfields: number): number[] {
+    this.sink.write({ path: paths.featureCore(this.v), bytes: this.out.writeCore() });
+    this.sink.write({ path: paths.featureImpact(this.v), bytes: this.out.writeImpact() });
+    return this.out.subfieldFields(nSubfields);
   }
 }
 

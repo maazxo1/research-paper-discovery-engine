@@ -62,6 +62,7 @@
 | 046 | Papers over 1,024 tokens are embedded at full length | Accepted |
 | 047 | A citation boost after the ranker | Proposed: the first version failed its gate |
 | 048 | The browser opens as many clusters as a search needs, up to 24 | Accepted |
+| 049 | The Worker loads every paper's features at once | Accepted; live CPU to be confirmed |
 
 ---
 
@@ -482,6 +483,14 @@
 - **Consequences:** + better recall for the same download as always opening 16. − About 0.4 MB more per new search than before.
 - **Rejected:** *more clusters for everyone* (32 keep 91.2% but need 1.9 MB); *each vector in two clusters* (SOAR: about 1.1× at 1M vectors, and the vector files would double in size).
 - **Sources:** [SPANN](https://arxiv.org/abs/2111.08566) (query-aware pruning of clusters), [SOAR](https://arxiv.org/html/2404.00774v1).
+
+## ADR-049: The Worker loads every paper's features at once
+- **Status:** Accepted · 2026-12-26. The CPU cost on Cloudflare is confirmed at the 1M deploy.
+- **Context:** Features were stored as 32 chunks of 12-byte records, and a new isolate loaded 2 chunks on its first request and 4 on each later one. Papers in a missing chunk skipped the filters. On the 98,821-paper sample there were only 4 chunks, so this hardly showed. On 1M papers one search's candidates lie in about 19 of 32 chunks: a new isolate would show papers from the wrong years, miss retracted ones and count facets wrongly for its first several searches. A site with few visitors runs mostly on new isolates.
+- **Decision:** Store columns, not records. `feat/core.bin` holds the four columns that filters, facets and the ranker use, 4 bytes per paper (4.2 MB). `feat/impact.bin` holds the two columns that only two sort orders use. A file is loaded whole or not at all. The embed request, which precedes every rank request, starts the load.
+- **Not shipped:** `pagerank_p`, `cite_pctl_age`, `venue_prior`, and for ranking also `velocity` and `citerank_p`. The current ranker does not use the citation ones, and rankers trained from now on see all five as missing. This also replaces the separate citation-level file of ADR-047.
+- **Consequences:** + the first search on a new isolate is as correct as any other. + 6.3 MB instead of 12.5 MB, and 2 files instead of 33. − Receiving 4.2 MB costs an estimated 8–17 ms of CPU once per isolate (2–4 ms per MB, spikes 02 and 08), over the 10 ms limit for that one request. Requests of 13–20 ms on new isolates succeeded before, but this must be measured live; the deploy is rolled back if requests fail.
+- **Rejected:** *more chunks on the first request* (the same bytes and more, without the guarantee); *asking the browser to send the features* (a client could then forge filters and ranking inputs).
 
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).

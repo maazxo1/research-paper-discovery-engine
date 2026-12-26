@@ -46,8 +46,8 @@ path                                   content                                  
 -- Worker hot set: loaded lazily, once per isolate, cached by index_version
 /idx/v{N}/vec/centroids.bin            ~2,050 int8 centroids (1024-d) + ranges   1         ~2.1 MB   W
 /idx/v{N}/model/ltr.bin                GBDT model (flattened)                    1         <1 MB     W
-/idx/v{N}/feat/f{chunk:02}.bin         ranking features, 12 B/doc × 32,768       32        ~12 MB    W
-/idx/v{N}/feat/prior.bin               citation level, 4 bits/doc (§6.1)         1         ~0.5 MB   W
+/idx/v{N}/feat/core.bin                year, flags, subfield, citations (§6)     1         ~4.2 MB   W
+/idx/v{N}/feat/impact.bin              only for two sort orders (§6)             1         ~2.1 MB   W
 -- Worker per-search reads
 /idx/v{N}/lex/h{pack:05}.bin           hashed packs: term directory + heads      ~3,900    ~250 MB   W
 /idx/v{N}/lex/t{file:04}.bin           long-list tails (~128 KB)                 ~1,200    ~150 MB   W
@@ -78,11 +78,11 @@ The server fallback always probes the best 8 clusters and adds probes 9–12 whi
 ### 2.2 Doc-id order
 Doc ids are assigned **cluster-major**: papers are sorted by IVF cluster, then by year descending. Papers that are similar end up in the same card, doc and graph blocks, so a results page touches few blocks, and each cluster file covers one contiguous id range (stored in `centroids.bin`).
 
-### 2.3 Hot-set warm-up (normative)
-Loading the whole hot set (~15 MB at 1M papers) in one request would cost ~20–27 ms CPU (spike 02b). A new isolate therefore loads it in stages, each stage within one request's budget:
-1. First request: `ltr` and `prior` (~0.6 MB at 1M papers; the server fallback also loads `centroids`, ~2.4 MB) plus the feature chunks of the current candidates, at most **2** chunks.
-2. Each later request loads at most **4** more missing chunks that its candidates need.
-Until a chunk is loaded, its documents get **missing** feature values. The GBDT's default-direction handling scores them, and the response carries `degraded:["warming"]`. Measured: a cold request loading 4 chunks plus a full search read pattern costs 9–10 ms CPU.
+### 2.3 Hot set (normative)
+An isolate reads each hot file once, **whole or not at all**, and keeps it (ADR-049). Results must never depend on which papers an isolate happens to know.
+- `GET /v1/search/embed` starts loading `feat/core.bin` in the background, so the rank request that follows usually finds it in memory and the load is not added to the ranking's CPU.
+- `POST /v1/search/rank` needs `feat/core.bin` and `model/ltr.bin`; only the sorts "influential now" and "seminal" need `feat/impact.bin`. The server fallback also loads `centroids`.
+- Concurrent requests share a load. If one fails, the response carries `degraded:["features"]` (no filters, no facets, missing feature values) and the next request tries again.
 
 ## 3. Conventions
 - Byte order: **little-endian**. Types: `u8, u16, u32, u64, i8, f16, f32`. `f16` is IEEE binary16, rounded to nearest-even from f32 (identical to numpy's `float32 → float16` cast; `@rpde/codecs` `f32ToF16`).
@@ -91,7 +91,7 @@ Until a chunk is loaded, its documents get **missing** feature values. The GBDT'
 - **Bit-packed blocks (BP128):** integers in groups of 128, each group prefixed with a `u8` bit width `b`, then `ceil(128·b/8)` bytes. The final partial group is varint-encoded.
 - **Delta coding:** sorted ID lists store `id[0]` and then the gaps `id[i]−id[i−1]`.
 - Strings: UTF-8, length-prefixed with `varint`. Text is NFC-normalised.
-- Compression: a whole payload **MAY** be raw-deflated (`flags.bit0`). Files the Worker reads (feature chunks, centroids, packs, tails, clusters) are stored raw: on Cloudflare, inflating a payload in JavaScript costs more CPU than receiving the extra bytes (Phase 2 exit profile: inflating two 384 KiB feature chunks was ~3 ms of a fresh isolate's first search). Only files the browser alone reads (suggest) deflate the whole payload. Block stores compress per record instead (§5). Writers and readers both use fflate (`@rpde/codecs` `deflateRecord` / `inflateRecord`) so rebuilds are byte-identical on any Node version; readers inflate into a buffer pre-sized from `raw_len`.
+- Compression: a whole payload **MAY** be raw-deflated (`flags.bit0`). Files the Worker reads (features, centroids, packs, tails, clusters) are stored raw: on Cloudflare, inflating a payload in JavaScript costs more CPU than receiving the extra bytes (Phase 2 exit profile: inflating two 384 KiB feature chunks was ~3 ms of a fresh isolate's first search). Only files the browser alone reads (suggest) deflate the whole payload. Block stores compress per record instead (§5). Writers and readers both use fflate (`@rpde/codecs` `deflateRecord` / `inflateRecord`) so rebuilds are byte-identical on any Node version; readers inflate into a buffer pre-sized from `raw_len`.
 - Checksum: xxHash32 (seed 0) of header bytes 0–23 followed by the payload as stored (compressed or not), so a flipped bit anywhere in the file is detected, before any inflate. Readers **MUST** reject a non-zero `reserved` field. Term hashes are xxHash64 (seed 0) of the term's UTF-8 bytes. Both are pure TypeScript in `@rpde/codecs`, checked against the official xxHash sanity vectors.
 
 ### 3.1 Common file header (32 bytes, every `.bin`)
@@ -128,9 +128,9 @@ Readers **MUST** reject unknown `magic` or a `format_version` greater than they 
               "k": 2049, "code_bits": 1024,
               "nprobe_default": 8, "nprobe_max": 12,
               "ann_10_in_100": 0.84, "ann_100_in_100": 0.59 },
-  "features": { "chunk_docs": 32768, "record_bytes": 12 },
+  "features": { "fields": ["…"], "subfields": ["…"], "subfield_fields": [17, 17, 26] },
   "ltr": { "model_version": "ltr-2026-12-26", "n_trees": 120, "features": ["…"] },
-  "prior": { "signal": "cites_log", "beta": 1 },   // optional: citation boost (§6.1)
+  "prior": { "beta": 1 },   // optional: citation boost (§6.1)
   "files": { "count": 16012, "bytes": 2147483648, "sha256_tree": "…" }
 }
 ```
@@ -175,27 +175,18 @@ The full record for the paper page.
 
 Typical block ≈ 400 KB (measured: 479 KB for 512 recent arXiv papers, whose abstracts run long; re-measured on the corpus in step 1.5).
 
-## 6. Feature store (`feat/f{chunk}.bin`, kind 18, Worker hot set)
-Chunk `c = doc_id >> 15` (32,768 docs). Payload = a packed array of **12-byte records**, viewed zero-copy as `Uint8Array`/`DataView`. It holds everything filters and LTR need, so ranking never touches text.
+## 6. Paper features (Worker hot set)
+Two files, one byte per document and column, whole columns one after another, stored raw. `item_count` is the number of documents.
 
-| Offset | Type | Feature |
-|---|---|---|
-| 0 | u8 | `year` − 1900 (0 = unknown) |
-| 1 | u8 | `field` index (dictionary in the manifest) |
-| 2 | u16 | `subfield` index |
-| 4 | u8 | `flags`: bit0 is_oa, bit1 retracted, bit2 has_abstract, bit3 preprint, bit4 survey-like title |
-| 5 | u8 | `cites_log` = round(16·log2(1+cited_by_total)) |
-| 6 | u8 | `velocity` = round(16·log2(1+cites_last_2y)) |
-| 7 | u8 | `citerank_p` (percentile ×255) |
-| 8 | u8 | `pagerank_p` (percentile ×255) |
-| 9 | u8 | `cite_pctl_age` (within year and field, ×255) |
-| 10 | u8 | `venue_prior` (quantised) |
-| 11 | u8 | reserved (0) |
+| File | Columns, in order |
+|---|---|
+| `feat/core.bin` (kind 19) | `year` − 1900 (0 = unknown) · `flags` (bit0 is_oa, bit1 retracted, bit2 has_abstract, bit3 preprint, bit4 survey-like title) · `subfield` index · `cites_log` = round(16·log2(1+cited_by_total)) |
+| `feat/impact.bin` (kind 20) | `velocity` = round(16·log2(1+cites_last_2y)) · `citerank_p` (percentile ×255) |
 
-The IVF cluster of a document is implied by its id range (§2.2, §8), so it is not stored. Filters are predicates over these records, with no per-document object allocation.
+A document's field follows from its subfield: `features.subfield_fields[subfield]` in the manifest. The builder refuses a corpus where one subfield lies in two fields, or with more than 256 subfields (there are 124). The pipeline still computes `pagerank_p`, `cite_pctl_age` and `venue_prior`, but they are not shipped, and no served ranker may use them. Kind 18 (12-byte records in chunks) is retired.
 
-### 6.1 Citation levels (`feat/prior.bin`, kind 19, Worker hot set)
-One 4-bit level per doc (two docs per byte, low nibble first): the feature named by the manifest's `prior.signal`, scaled from 0–255 to 0–15. The Worker loads the file whole, once per isolate. Feature chunks load a few at a time (§2.3), so a boost taken from them would lift some papers and not others on a new isolate, and the same search would give different orders. If the file cannot be read, no paper is boosted and the response carries `degraded:["prior"]`. An index without `prior` in its manifest has no boost.
+### 6.1 Citation boost
+The boost (ADR-047) uses `cites_log` scaled to 16 levels, 0–15. Its strength is the manifest's `prior.beta`; an index without `prior` has no boost.
 
 ## 7. Inverted index
 

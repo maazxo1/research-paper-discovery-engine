@@ -10,11 +10,12 @@ import {
   CardFlag,
   ClusterReader,
   CODE_BYTES,
+  CoreFeatures,
   DocBlockReader,
   decodePostingList,
-  FeatureChunk,
   GraphBlockReader,
   IdMapReader,
+  ImpactFeatures,
   idBucket,
   idKey,
   NO_TAIL,
@@ -264,20 +265,19 @@ describe("stores", () => {
   });
 
   it("feature records match", () => {
-    const f = new FeatureChunk(file(paths.feature(3, 0)), { verify: true });
-    for (const d of input.docs) {
-      expect(f.get(d.docId)).toEqual({
-        year: d.year,
-        field: d.field,
-        subfield: d.subfield,
-        flags: d.flags,
-        citesLog: d.citesLog,
-        velocity: d.velocity,
-        citerankP: d.citerankP,
-        pagerankP: d.pagerankP,
-        citePctlAge: d.citePctlAge,
-        venuePrior: d.venuePrior,
-      });
+    const fieldOf = out.manifest.features.subfield_fields;
+    const f = new CoreFeatures(file(paths.featureCore(3)), fieldOf, { verify: true });
+    const impact = new ImpactFeatures(file(paths.featureImpact(3)), { verify: true });
+    expect([f.count, impact.count]).toEqual([input.docs.length, input.docs.length]);
+    for (const { docId: i, ...d } of input.docs) {
+      expect([f.year(i), f.field(i), f.subfield(i), f.flags(i), f.citesLog(i)]).toEqual([
+        d.year,
+        d.field,
+        d.subfield,
+        d.flags,
+        d.citesLog,
+      ]);
+      expect([impact.velocity(i), impact.citerankP(i)]).toEqual([d.velocity, d.citerankP]);
     }
   });
 

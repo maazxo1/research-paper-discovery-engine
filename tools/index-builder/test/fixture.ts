@@ -78,8 +78,8 @@ export function fixtureCorpus(o: FixtureOptions = {}): SampleInput {
       citedBy: Math.floor(rand() * 5000),
       nRefsExternal: Math.floor(rand() * 80),
       year,
-      field: 1 + (i % 3),
-      subfield: 100 + (i % 7),
+      field: 1 + ((i % 7) % 3), // each subfield lies in one field, as in OpenAlex
+      subfield: i % 7,
       flags:
         (i % 2 ? FeatureFlag.openAccess : 0) |
         (i % 7 === 0 ? FeatureFlag.preprint : 0) |
@@ -141,7 +141,7 @@ export function fixtureCorpus(o: FixtureOptions = {}): SampleInput {
       nprobe_max: 12,
       ann: { at_10_in_100: 0.85, at_100_in_100: 0.6 },
       fields: ["", "Computer Science", "Mathematics", "Physics"],
-      subfields: [],
+      subfields: Array.from({ length: 7 }, (_, s) => `Subfield ${s}`),
       litsearch_gold_missing: 0,
     },
   };

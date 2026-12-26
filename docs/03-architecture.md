@@ -184,7 +184,7 @@ New papers from D1 → appended to the corpus → citation scores, clusters and 
 |---|---|---|
 | Browser HTTP cache | Index files (`Cache-Control: public, max-age=31536000, immutable`, version in the path, set by `_headers`); `/idx/manifest.json` `max-age=60, must-revalidate`; query vectors (`private, max-age=86400`) | Content never changes for a given version; the deploy step refuses to reuse a version number for different files |
 | CDN edge | Static assets | Automatic |
-| Isolate memory (LRU, ≤ 64 MB) | Dictionary root, centroids, LTR model, hot column chunks and postings packs | Warm isolates skip most fetches |
+| Isolate memory (LRU, ≤ 64 MB) | Dictionary root, centroids, LTR model, paper features and postings packs | Warm isolates skip most fetches |
 | Query result cache | None server-side | The page keeps results in memory for a minute (TanStack Query); index files and query vectors come from the browser's HTTP cache |
 
 ### 8.2 Consistency

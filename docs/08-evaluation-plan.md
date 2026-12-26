@@ -81,7 +81,7 @@ Candidates available both on Workers AI and as open weights: `bge-m3`, `qwen3-em
 | Doc-ID ordering | random vs topic-clustered | postings size, block fetches per query |
 | Block size | 256/512/1024 docs | fetch count vs bytes per paper page |
 | Read path (ADR-025) | pack size {32, 64, 96 KB}, head cap {4, 8, 16 KB}, nprobe {6, 8, 10} | Worker reads, bytes and Cloudflare `cpuTime` per search vs nDCG@10 (re-runs the spike 02 harness on the real index) |
-| Hot-set warm-up | chunks loaded per request {2, 4, 8} | cold-isolate `cpuTime`, requests until fully warm, nDCG of `warming` responses |
+| Hot-set load | the whole feature file, prefetched by the embed request (ADR-049) | cold-isolate `cpuTime` of embed and rank, failed requests |
 
 ## 7. Serving and load tests
 - **Local:** `tools/bench` runs the search handler in workerd (`wrangler dev`) over 1,000 replayed queries and records work units and CPU time.

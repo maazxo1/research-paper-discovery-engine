@@ -67,7 +67,6 @@ Result cards are **not** in the response for base-index papers (ADR-025): the br
 | `dense_budget` | the daily `embed_query` neuron bucket is empty; results are lexical only |
 | `lexical`, `delta`, `navigational` | that candidate source failed (logged with the request id) |
 | `delta_lexical` | the match guard skipped new papers' full-text search (the query is too common, ADR-022) |
-| `warming` | some candidates' feature chunks were not loaded yet in this isolate (doc 04 §2.3); their filters are checked as soon as they are |
 | `partial-exclusion` | a negated term's tail could not be read within the tail quota (doc 04 §7.6) |
 | `ltr` | `mode=standard` was asked for but the index has no LTR model yet; the fused order is returned |
 

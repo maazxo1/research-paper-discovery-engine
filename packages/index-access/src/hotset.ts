@@ -1,20 +1,14 @@
 /**
- * The hot set (doc 04 §2.3, normative): centroids and feature chunks, kept in
- * isolate memory once loaded. Loading it all at once costs ~20–27 ms CPU, so it is staged:
- *
- *   1. The first request loads the centroids and at most 2 feature chunks its candidates
- *      need; the rank step also loads the LTR model (`loadModel`), once per isolate.
- *   2. Each later request loads at most 4 more missing chunks that its candidates need.
- *
- * Until a chunk is loaded, its documents have no feature values and the response carries
- * `degraded: ["warming"]`. Concurrent requests share in-flight loads.
+ * The hot set (doc 04 §2.3, normative): files a Worker isolate reads once and keeps in
+ * memory. Each loads on first use, whole or not at all, so an answer never depends on which
+ * papers an isolate happens to know. Concurrent requests share a load; a failed one is
+ * retried by the next request.
  */
 import {
   type Centroids,
-  FEATURE_SHIFT,
-  FeatureChunk,
+  CoreFeatures,
+  ImpactFeatures,
   type LtrModel,
-  PriorLevels,
   paths,
   readCentroids,
   readModel,
@@ -22,23 +16,33 @@ import {
 import type { IndexHandle } from "./open.js";
 import type { AssetSource } from "./source.js";
 
-export const FIRST_REQUEST_CHUNKS = 2;
-export const LATER_REQUEST_CHUNKS = 4;
+/** A value loaded at most once at a time and kept once loaded. */
+class Once<T> {
+  value: T | null = null;
+  private loading: Promise<T> | null = null;
 
-export interface PrepareResult {
-  /** Some needed chunk is still missing: the response must say `degraded: ["warming"]`. */
-  readonly warming: boolean;
-  /** Paths this call loaded (for `server-timing` and tests). */
-  readonly loaded: readonly string[];
+  constructor(private readonly load: () => Promise<T>) {}
+
+  get(): Promise<T> {
+    if (this.value !== null) return Promise.resolve(this.value);
+    this.loading ??= this.load()
+      .then((v) => {
+        this.value = v;
+        return v;
+      })
+      .finally(() => {
+        this.loading = null;
+      });
+    return this.loading;
+  }
 }
 
 export class HotSet {
-  private cents: Centroids | null = null;
-  private stage1: Promise<void> | null = null;
-  private readonly chunks = new Map<number, FeatureChunk>();
-  private readonly inflight = new Map<number, Promise<void>>();
-  private levels: PriorLevels | null = null;
-  private levelsLoad: Promise<PriorLevels> | null = null;
+  private readonly cents = new Once(() => this.readCentroids());
+  private readonly core = new Once(() => this.readCore());
+  private readonly impact = new Once(async () =>
+    this.sized(new ImpactFeatures(await this.required(paths.featureImpact(this.index.v)))),
+  );
   private ltr: LtrModel | null = null;
   private ltrLoad: Promise<LtrModel | null> | null = null;
   /** Set when the deployed model contradicts the manifest: fixed only by a new deploy. */
@@ -50,16 +54,17 @@ export class HotSet {
   ) {}
 
   get ready(): boolean {
-    return this.cents !== null;
+    return this.cents.value !== null;
   }
 
   get centroids(): Centroids {
-    if (this.cents === null) throw new Error("hot set: centroids not loaded");
-    return this.cents;
+    if (this.cents.value === null) throw new Error("hot set: centroids not loaded");
+    return this.cents.value;
   }
 
-  get loadedChunks(): number {
-    return this.chunks.size;
+  /** What filters and ranking know about every paper; null until `loadFeatures` is done. */
+  get features(): CoreFeatures | null {
+    return this.core.value;
   }
 
   /** The learned ranker, once `loadModel` has loaded it. */
@@ -105,87 +110,39 @@ export class HotSet {
     return this.ltrLoad;
   }
 
-  /**
-   * Loads the citation levels once per isolate, all of them; null when the index has none.
-   * A failure rejects and is not remembered, so a later request retries.
-   */
-  loadPrior(): Promise<PriorLevels | null> {
-    if (this.index.manifest.prior === undefined) return Promise.resolve(null);
-    if (this.levels !== null) return Promise.resolve(this.levels);
-    this.levelsLoad ??= this.required(paths.prior(this.index.v))
-      .then((bytes) => {
-        const p = new PriorLevels(bytes);
-        const want = this.index.manifest.corpus.n_docs;
-        if (p.n !== want) throw new Error(`hot set: ${p.n} citation levels for ${want} papers`);
-        this.levels = p;
-        return p;
-      })
-      .finally(() => {
-        this.levelsLoad = null;
-      });
-    return this.levelsLoad;
+  /** Loads the centroids, for a search retrieved here. */
+  async prepare(): Promise<void> {
+    await this.cents.get();
   }
 
-  /** The feature chunk of `doc`, or null while it is not loaded. */
-  chunkOf(doc: number): FeatureChunk | null {
-    return this.chunks.get(doc >>> FEATURE_SHIFT) ?? null;
+  loadFeatures(): Promise<CoreFeatures> {
+    return this.core.get();
   }
 
-  /**
-   * Make sure stage 1 is loaded, then load up to the stage's quota of the chunks that
-   * `docs` need. Call once per request with the request's candidate doc ids.
-   * `centroids: false` skips stage 1 for requests that only need features (the rank step of
-   * a search the browser retrieved, ADR-031).
-   */
-  async prepare(
-    docs: Iterable<number> = [],
-    opts: { readonly centroids?: boolean } = {},
-  ): Promise<PrepareResult> {
-    const loaded: string[] = [];
-    const first = this.chunks.size === 0 && this.inflight.size === 0;
-    if (opts.centroids !== false && !this.ready) {
-      this.stage1 ??= this.loadStage1(loaded).catch((e: unknown) => {
-        this.stage1 = null; // allow a later request to retry
-        throw e;
-      });
-      await this.stage1;
-    }
-    const need = new Set<number>();
-    for (const d of docs) need.add(d >>> FEATURE_SHIFT);
-    const nChunks = this.index.manifest.features.n_chunks;
-    const missing = [...need]
-      .filter((c) => c < nChunks && !this.chunks.has(c))
-      .sort((a, b) => a - b);
-    const quota = first ? FIRST_REQUEST_CHUNKS : LATER_REQUEST_CHUNKS;
-    await Promise.all(missing.slice(0, quota).map((c) => this.loadChunk(c, loaded)));
-    const warming = [...need].some((c) => c < nChunks && !this.chunks.has(c));
-    return { warming, loaded };
+  /** Columns only the "influential now" and "seminal" orders need. */
+  loadImpact(): Promise<ImpactFeatures> {
+    return this.impact.get();
   }
 
-  private async loadStage1(loaded: string[]): Promise<void> {
-    const v = this.index.v;
-    const cents = readCentroids(await this.required(paths.centroids(v)));
-    loaded.push(paths.centroids(v));
+  private async readCentroids(): Promise<Centroids> {
+    const cents = readCentroids(await this.required(paths.centroids(this.index.v)));
     const m = this.index.manifest;
     if (cents.k !== m.vector.k || cents.dim !== m.vector.dim) {
       throw new Error("hot set: vector files do not match the manifest");
     }
-    this.cents = cents;
+    return cents;
   }
 
-  private loadChunk(c: number, loaded: string[]): Promise<void> {
-    let p = this.inflight.get(c);
-    if (p === undefined) {
-      const path = paths.feature(this.index.v, c);
-      p = this.required(path)
-        .then((bytes) => {
-          this.chunks.set(c, new FeatureChunk(bytes));
-          loaded.push(path);
-        })
-        .finally(() => this.inflight.delete(c));
-      this.inflight.set(c, p);
-    }
-    return p;
+  private async readCore(): Promise<CoreFeatures> {
+    const { v, manifest } = this.index;
+    const bytes = await this.required(paths.featureCore(v));
+    return this.sized(new CoreFeatures(bytes, manifest.features.subfield_fields));
+  }
+
+  private sized<T extends { readonly count: number }>(f: T): T {
+    const want = this.index.manifest.corpus.n_docs;
+    if (f.count !== want) throw new Error(`hot set: features of ${f.count} papers, not ${want}`);
+    return f;
   }
 
   private async required(path: string): Promise<Uint8Array> {

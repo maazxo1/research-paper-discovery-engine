@@ -176,6 +176,75 @@ describe("POST /v1/search/rank", () => {
     for (const r of body.results) expect(2015 + (r.doc % 11)).toBeGreaterThanOrEqual(2020);
   });
 
+  it("a new isolate filters, counts and excludes as completely as a warm one", async () => {
+    const q = "language models";
+    const cand = await browserCandidates(q, true);
+    const ask = async () =>
+      (await (
+        await rank(`q=${encodeURIComponent(q)}&year_min=2018&oa=true&size=50`, cand)
+      ).json()) as { results: unknown[]; facets: unknown; degraded: string[] };
+    resetIndexState();
+    const first = await ask();
+    const second = await ask();
+    expect(first.results.length).toBeGreaterThan(0);
+    expect(first.degraded).toEqual(second.degraded);
+    expect(first.results).toEqual(second.results);
+    expect(first.facets).toEqual(second.facets);
+  });
+
+  it("says so when the paper features cannot be read, and recovers", async () => {
+    const q = "language models";
+    const cand = await browserCandidates(q);
+    const broken = {
+      ...env,
+      ASSETS: {
+        fetch: (r: Request | string) => {
+          const url = typeof r === "string" ? r : r.url;
+          return url.endsWith("/feat/core.bin")
+            ? Promise.resolve(new Response("down", { status: 500 }))
+            : env.ASSETS.fetch(r);
+        },
+      },
+    } as unknown as typeof env;
+    const ask = async (bindings: typeof env) => {
+      const res = await call(
+        `/v1/search/rank?q=${encodeURIComponent(q)}`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(cand),
+        },
+        working,
+        bindings,
+      );
+      expect(res.status).toBe(200);
+      return (await res.json()) as { results: unknown[]; degraded: string[] };
+    };
+    resetIndexState();
+    const bad = await ask(broken);
+    expect(bad.degraded).toContain("features");
+    expect(bad.results.length).toBeGreaterThan(0);
+    resetIndexState();
+    expect((await ask(env)).degraded).not.toContain("features");
+  });
+
+  it("the embed request loads the features the rank request needs", async () => {
+    resetIndexState();
+    const paths: string[] = [];
+    const watched = {
+      ...env,
+      ASSETS: {
+        fetch: (r: Request | string) => {
+          paths.push(typeof r === "string" ? r : r.url);
+          return env.ASSETS.fetch(r);
+        },
+      },
+    } as unknown as typeof env;
+    await call("/v1/search/embed?q=transformers", {}, working, watched);
+    expect(paths.filter((p) => p.endsWith("/feat/core.bin"))).toHaveLength(1);
+    resetIndexState();
+  });
+
   it("orders the candidates by the learned model when the browser sends its scores", async () => {
     const q = "language models";
     const cand = await browserCandidates(q);

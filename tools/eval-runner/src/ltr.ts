@@ -10,14 +10,13 @@
  *       ltr/<split>.X.f8.npy (rows × N_FEATURES), ltr/<split>.ids.i4.npy (qid, doc) and
  *       ltr/<split>.dump.json (feature names, as-of year, index version, pool recall).
  *
- * Every feature chunk is loaded up front: training rows are the fully warm case. At serving
- * time a cold chunk gives NaN static features, which LightGBM handles as missing values.
+ * The features come from the file the Worker reads (`HotSet.loadFeatures`), so training and
+ * serving see the same values.
  */
 import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { type AssetSource, HotSet, type IndexHandle, openIndex } from "@rpde/index-access";
-import { FEATURE_SHIFT, FeatureChunk, paths } from "@rpde/index-format";
+import { HotSet, openIndex } from "@rpde/index-access";
 import { plan as makePlan, type Plan } from "@rpde/query-parser";
 import { FEATURES, featureMatrix, N_FEATURES, type StaticLookup, wireLists } from "@rpde/ranking";
 import { AccumulatorPool, BROWSER_BUDGET, querySignals } from "@rpde/search";
@@ -28,19 +27,10 @@ const REPO = resolve(import.meta.dirname, "../../..");
 /** The as-of year of the corpus export (pipeline `config.AS_OF_YEAR`). */
 export const DEFAULT_AS_OF = 2026;
 
-/** Every feature chunk of the index, as a lookup (the fully warm case). */
-export async function loadStatic(handle: IndexHandle, source: AssetSource): Promise<StaticLookup> {
-  const chunks: FeatureChunk[] = [];
-  for (let c = 0; c < handle.manifest.features.n_chunks; c++) {
-    const bytes = await source.get(paths.feature(handle.v, c));
-    if (bytes === null) throw new Error(`missing feature chunk ${c}`);
-    chunks.push(new FeatureChunk(bytes));
-  }
-  const mask = (1 << FEATURE_SHIFT) - 1;
-  return (doc) => {
-    const src = chunks[doc >>> FEATURE_SHIFT];
-    return src === undefined ? null : { src, i: doc & mask };
-  };
+/** Every paper's features, as the Worker looks them up. */
+export async function loadStatic(hot: HotSet): Promise<StaticLookup> {
+  const src = await hot.loadFeatures();
+  return (doc) => ({ src, i: doc });
 }
 
 export interface LtrQueryIn {
@@ -96,8 +86,7 @@ async function dump(dir: string, site: string, split: string, asOf: number): Pro
       `query vectors are ${vectors.cols}-d, the index is ${handle.manifest.vector.dim}-d`,
     );
   }
-  // All chunks, so every training row has its static features.
-  const lookup = await loadStatic(handle, source);
+  const lookup = await loadStatic(hot);
   const nDocs = handle.manifest.corpus.n_docs;
 
   const blocks: Float64Array[] = [];

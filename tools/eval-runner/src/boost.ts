@@ -1,6 +1,6 @@
 /**
  * Candidates for tuning the citation boost and the surname rule (ADR-047): every query's
- * ranked pool with its model scores and both citation signals, so the strengths can be compared
+ * ranked pool with its model scores and citation levels, so the strengths can be compared
  * without running the searches again (`rpde full boost ...`).
  *
  *   tsx src/boost.ts --in out/full --set gen|judge --site out/full/site --ratio 1
@@ -46,7 +46,8 @@ async function main(): Promise<void> {
   await hot.prepare();
   const model = await hot.loadModel();
   if (model === null) throw new Error("the index has no learned ranker");
-  const lookup = await loadStatic(handle, source);
+  const lookup = await loadStatic(hot);
+  const features = await hot.loadFeatures();
   const acc = new AccumulatorPool();
   const out: string[] = [];
   for (const [i, q] of queries.entries()) {
@@ -56,19 +57,12 @@ async function main(): Promise<void> {
       nameRatio: ratio,
     });
     const run = ltrRun(model, plan, r, handle.manifest.corpus.n_docs, lookup, null);
-    const level = (f: "citesLog" | "citePctlAge") =>
-      run.ranked.map((e) => {
-        const s = lookup(e.id);
-        if (s === null) throw new Error(`no features for paper ${e.id}`);
-        return priorLevel(s.src[f](s.i));
-      });
     out.push(
       JSON.stringify({
         qid: q.qid,
         ids: run.ranked.map((e) => e.id),
         model: [...run.model],
-        cites: level("citesLog"),
-        pctl: level("citePctlAge"),
+        cites: run.ranked.map((e) => priorLevel(features.citesLog(e.id))),
         lex: r.lex === null ? [] : [...r.lex.ids.slice(0, 10)],
         dense: r.dense === null ? [] : [...r.dense.ids.slice(0, 10)],
         names: r.lex?.names ?? [],

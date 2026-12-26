@@ -16,12 +16,7 @@ export {
   type HedgeOptions,
   hedgedFetcher,
 } from "./hedged.js";
-export {
-  FIRST_REQUEST_CHUNKS,
-  HotSet,
-  LATER_REQUEST_CHUNKS,
-  type PrepareResult,
-} from "./hotset.js";
+export { HotSet } from "./hotset.js";
 export {
   type IndexHandle,
   IndexUnavailableError,

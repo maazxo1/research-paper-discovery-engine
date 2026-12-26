@@ -3,14 +3,14 @@ import { describe, expect, it } from "vitest";
 import {
   CardBlockReader,
   ClusterReader,
+  CoreFeatures,
   DocBlockReader,
   decodePostingList,
-  FeatureChunk,
   FormatError,
   GraphBlockReader,
   IdMapReader,
+  ImpactFeatures,
   PackReader,
-  PriorLevels,
   type ReadOptions,
   readCentroids,
   readModel,
@@ -29,13 +29,13 @@ const decoders: Record<string, (b: Uint8Array, o: ReadOptions) => unknown> = {
     const r = new DocBlockReader(b, o);
     for (let i = 0; i < r.count; i++) r.doc(i);
   },
-  feature: (b, o) => {
-    const r = new FeatureChunk(b, o);
-    for (let i = 0; i < r.count; i++) r.get(i);
+  featureCore: (b, o) => {
+    const r = new CoreFeatures(b, [], o);
+    for (let i = 0; i < r.count; i++) r.citesLog(i);
   },
-  prior: (b, o) => {
-    const r = new PriorLevels(b, o);
-    for (let i = 0; i < r.n; i++) r.level(i);
+  featureImpact: (b, o) => {
+    const r = new ImpactFeatures(b, o);
+    for (let i = 0; i < r.count; i++) r.citerankP(i);
   },
   pack: (b, o) => {
     const r = new PackReader(b, o);

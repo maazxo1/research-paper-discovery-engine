@@ -184,11 +184,6 @@ describe("features", () => {
     year: () => 2020,
     flags: () => 1 | 4 | 16,
     citesLog: () => 50,
-    velocity: () => 10,
-    citerankP: () => 200,
-    pagerankP: () => 100,
-    citePctlAge: () => 240,
-    venuePrior: () => 128,
   };
   const q = { nTerms: 4, idfMax: 3.5, queryClass: "natural" };
 
@@ -223,7 +218,11 @@ describe("features", () => {
     expect([out[F.is_oa], out[F.has_abstract], out[F.survey_title], out[F.retracted]]).toEqual([
       1, 1, 1, 0,
     ]);
-    // Cold chunk: static features missing, retrieval features still there.
+    // What the Worker does not load is missing, never 0.
+    for (const k of [F.velocity, F.citerank_p, F.pagerank_p, F.cite_pctl_age, F.venue_prior]) {
+      expect(out[k]).toBeNaN();
+    }
+    // No features at all: static features missing, retrieval features still there.
     extractFeatures(
       out,
       N_FEATURES,
