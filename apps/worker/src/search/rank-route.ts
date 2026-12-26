@@ -12,6 +12,8 @@ import type { RetrievedLists } from "@rpde/ranking";
 import { BROWSER_BUDGET, BROWSER_FILTERED_BUDGET, DELTA_ID_BASE } from "@rpde/search";
 import * as z from "zod/mini";
 import { rerankShareLeft } from "../budget.js";
+import { deepEnabled } from "../deep/routes.js";
+import { readJson } from "../http/body.js";
 import { ProblemError } from "../http/problem.js";
 import { type Ctx, log, openIndexOr503, prepareSearch, Timer } from "./common.js";
 import { DELTA_DENSE_TOP } from "./delta-dense.js";
@@ -73,34 +75,13 @@ const Body = z.strictObject({
 export type RankBody = z.infer<typeof Body>;
 
 export async function readRankBody(c: Ctx, v: number, nDocs: number): Promise<RankBody> {
-  const length = Number(c.req.header("content-length") ?? "0");
-  if (length > MAX_BODY_BYTES) {
-    throw new ProblemError("validation-error", `body: at most ${MAX_BODY_BYTES} bytes`);
-  }
-  const text = await c.req.text();
-  if (text.length > MAX_BODY_BYTES) {
-    throw new ProblemError("validation-error", `body: at most ${MAX_BODY_BYTES} bytes`);
-  }
-  let json: unknown;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    throw new ProblemError("validation-error", "body: not JSON");
-  }
-  const r = Body.safeParse(json);
-  if (!r.success) {
-    const i = r.error.issues[0];
-    throw new ProblemError(
-      "validation-error",
-      `body.${i?.path.join(".") || ""}: ${i?.message ?? "invalid"}`,
-    );
-  }
-  if (r.data.v !== v) {
+  const data = await readJson(c.req, Body, MAX_BODY_BYTES);
+  if (data.v !== v) {
     // The browser read another index version (a deploy happened): its ids would name other
     // papers here. It reloads the manifest and retries.
     throw new ProblemError(
       "index-version-mismatch",
-      `candidates are from index v${r.data.v}, serving v${v}`,
+      `candidates are from index v${data.v}, serving v${v}`,
       {
         index_version: v,
       },
@@ -115,16 +96,16 @@ export async function readRankBody(c: Ctx, v: number, nDocs: number): Promise<Ra
       throw new ProblemError("validation-error", `body.${name}: one value per candidate`);
     }
   };
-  aligned("lex_scores", r.data.lex_scores, r.data.lex);
-  aligned("lex_title_hits", r.data.lex_title_hits, r.data.lex);
-  aligned("dense_scores", r.data.dense_scores, r.data.dense);
-  aligned("delta_dense", r.data.delta_dense?.scores, r.data.delta_dense?.ids ?? null);
-  for (const list of [r.data.lex ?? [], r.data.dense ?? [], r.data.pins]) {
+  aligned("lex_scores", data.lex_scores, data.lex);
+  aligned("lex_title_hits", data.lex_title_hits, data.lex);
+  aligned("dense_scores", data.dense_scores, data.dense);
+  aligned("delta_dense", data.delta_dense?.scores, data.delta_dense?.ids ?? null);
+  for (const list of [data.lex ?? [], data.dense ?? [], data.pins]) {
     for (const id of list) {
       if (id >= nDocs) throw new ProblemError("validation-error", `body: doc ${id} out of range`);
     }
   }
-  return r.data;
+  return data;
 }
 
 /**
@@ -194,6 +175,7 @@ export function rankRoute() {
     c.header("x-index-version", String(idx.handle.v));
     c.header("server-timing", timer.header());
     c.header("cache-control", "private, no-store");
-    return c.json(out);
+    // Tells the results page to offer Deep Search (doc 16).
+    return c.json(deepEnabled(c.env) ? { ...out, deep_search: true } : out);
   };
 }

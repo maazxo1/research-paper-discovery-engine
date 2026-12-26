@@ -1,7 +1,7 @@
 /**
  * BudgetDO (doc 03 §3, doc 06 §10): one global SQLite-backed Durable Object holding the daily
  * Workers AI neuron budget per bucket, the single-use rerank-token nonces and fixed-window
- * rate counters. A DO runs one request at a time, so every method is atomic without locks.
+ * rate counters, and the Deep Search runs in progress. A DO runs one request at a time, so every method is atomic without locks.
  * Callers reserve an estimate before calling Workers AI and reconcile with the exact
  * `neurons` the response reports. Expired nonces and counters are purged by an alarm.
  *
@@ -30,6 +30,10 @@ export const BORROW_AFTER_UTC_HOUR = 18;
  * neither lends nor borrows.
  */
 export const LENDS_TO_EMBED_QUERY: Bucket = "rerank";
+
+/** How often one Deep Search run may take each step (doc 16 §4). */
+export const DEEP_STEP_LIMITS = { plan: 2, grade: 12, explain: 1 } as const;
+export type DeepStep = keyof typeof DEEP_STEP_LIMITS;
 
 export interface Reservation {
   readonly ok: boolean;
@@ -76,6 +80,12 @@ export class BudgetDO extends DurableObject<Env> {
     this.sql.exec(`CREATE TABLE IF NOT EXISTS rates (
       subject TEXT NOT NULL, until INTEGER NOT NULL, n INTEGER NOT NULL,
       PRIMARY KEY (subject, until)
+    )`);
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS runs (
+      id TEXT PRIMARY KEY, exp INTEGER NOT NULL, day TEXT NOT NULL,
+      reserved REAL NOT NULL, spent REAL NOT NULL DEFAULT 0,
+      plan INTEGER NOT NULL DEFAULT 0, grade INTEGER NOT NULL DEFAULT 0,
+      explain INTEGER NOT NULL DEFAULT 0
     )`);
   }
 
@@ -217,6 +227,69 @@ export class BudgetDO extends DurableObject<Env> {
     return reservation.ok ? { status: "ok", reservation } : { status: "budget" };
   }
 
+  /**
+   * Admits one step of a Deep Search run (doc 16 §4), in one round trip. A run's first `plan`
+   * creates it: the budget is checked before the visitor's daily count, so a day without
+   * budget does not use up their runs. Every `plan` reserves the neurons of the round it
+   * starts; `grade` and `explain` draw on that. What a run did not spend is returned when it
+   * expires (`purge`).
+   */
+  async admitDeep(
+    a: {
+      readonly run: string;
+      readonly step: DeepStep;
+      /** Set for a run's first plan only: who starts it. */
+      readonly start?: { readonly subject: string; readonly perDay: number };
+      readonly expS: number;
+      /** Neurons to reserve (plan only). */
+      readonly neurons: number;
+    },
+    nowMs: number = Date.now(),
+  ): Promise<
+    | { readonly status: "ok" }
+    | { readonly status: "rate-limited"; readonly resetS: number }
+    | { readonly status: "budget" | "run-limit" | "expired" }
+  > {
+    if (!validReservation("deep", a.neurons) || !Object.hasOwn(DEEP_STEP_LIMITS, a.step)) {
+      throw new RangeError("budget: bad deep step");
+    }
+    if (a.expS * 1000 < nowMs) return { status: "expired" };
+    if (a.start !== undefined) {
+      if (this.used(utcDay(nowMs), "deep") + a.neurons > BUCKETS.deep) return { status: "budget" };
+      const r = await this.rate(a.start.subject, 86_400, a.start.perDay, nowMs);
+      if (!r.ok) return { status: "rate-limited", resetS: r.resetS };
+    }
+    const row = this.sql
+      .exec<{ n: number }>(`SELECT ${a.step} AS n FROM runs WHERE id = ?`, a.run)
+      .toArray()[0];
+    if ((row === undefined) !== (a.start !== undefined)) return { status: "expired" };
+    if (row !== undefined && row.n >= DEEP_STEP_LIMITS[a.step]) return { status: "run-limit" };
+    if (a.step === "plan") {
+      const r = this.reserve("deep", a.neurons, nowMs);
+      if (!r.ok) return { status: "budget" };
+      this.sql.exec(
+        `INSERT INTO runs (id, exp, day, reserved) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (id) DO UPDATE SET reserved = reserved + ?4`,
+        a.run,
+        a.expS,
+        r.day,
+        a.neurons,
+      );
+      await this.purgeAt(a.expS * 1000 + 1000);
+    }
+    this.sql.exec(`UPDATE runs SET ${a.step} = ${a.step} + 1 WHERE id = ?`, a.run);
+    return { status: "ok" };
+  }
+
+  /** Records what a step of a run cost. After the run expired, it is charged to today. */
+  spendDeep(run: string, neurons: number, nowMs: number = Date.now()): void {
+    if (!validReservation("deep", neurons)) throw new RangeError("budget: bad deep cost");
+    const known = this.sql
+      .exec("UPDATE runs SET spent = spent + ? WHERE id = ? RETURNING id", neurons, run)
+      .toArray();
+    if (known.length === 0) this.add(utcDay(nowMs), "deep", neurons);
+  }
+
   /** Make sure an alarm fires by `atMs` to purge expired nonces and counters. */
   private async purgeAt(atMs: number): Promise<void> {
     const current = await this.ctx.storage.getAlarm();
@@ -233,9 +306,16 @@ export class BudgetDO extends DurableObject<Env> {
     const nowS = Math.floor(nowMs / 1000);
     this.sql.exec("DELETE FROM nonces WHERE exp < ?", nowS);
     this.sql.exec("DELETE FROM rates WHERE until <= ?", nowS);
+    const ended = this.sql
+      .exec<{ day: string; reserved: number; spent: number }>(
+        "DELETE FROM runs WHERE exp < ? RETURNING day, reserved, spent",
+        nowS,
+      )
+      .toArray();
+    for (const r of ended) this.add(r.day, "deep", r.spent - r.reserved);
     const next = this.sql
       .exec<{ t: number | null }>(
-        "SELECT min(t) AS t FROM (SELECT min(exp) AS t FROM nonces UNION ALL SELECT min(until) AS t FROM rates)",
+        "SELECT min(t) AS t FROM (SELECT min(exp) AS t FROM nonces UNION ALL SELECT min(until) AS t FROM rates UNION ALL SELECT min(exp) AS t FROM runs)",
       )
       .one().t;
     if (next !== null) await this.ctx.storage.setAlarm(next * 1000 + 1000);

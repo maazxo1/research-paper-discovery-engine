@@ -16,7 +16,8 @@ import * as z from "zod/mini";
 import { reportedNeurons, withTimeout } from "../ai/call.js";
 import { logModelFailure, MODELS } from "../ai/models.js";
 import { budget } from "../budget.js";
-import { ProblemError } from "../http/problem.js";
+import { readJson } from "../http/body.js";
+import { ProblemError, rateLimited } from "../http/problem.js";
 import type { Ctx } from "./common.js";
 import { hmacKey, MAX_TOKEN_CHARS, verifyToken } from "./rerank-token.js";
 
@@ -71,28 +72,6 @@ export function parseRerank(out: unknown, n: number): Float64Array | null {
   return scores.every(Number.isFinite) ? scores : null;
 }
 
-async function readBody(c: Ctx): Promise<z.infer<typeof Body>> {
-  const text = await c.req.text();
-  if (text.length > MAX_BODY_BYTES) {
-    throw new ProblemError("validation-error", `body: at most ${MAX_BODY_BYTES} bytes`);
-  }
-  let json: unknown;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    throw new ProblemError("validation-error", "body: not JSON");
-  }
-  const r = Body.safeParse(json);
-  if (!r.success) {
-    const i = r.error.issues[0];
-    throw new ProblemError(
-      "validation-error",
-      `body.${i?.path.join(".") || ""}: ${i?.message ?? "invalid"}`,
-    );
-  }
-  return r.data;
-}
-
 export function rerankRoute() {
   return async (c: Ctx): Promise<Response> => {
     const requestId = c.get("requestId");
@@ -101,7 +80,7 @@ export function rerankRoute() {
     if (secret === undefined || secret === "") {
       throw new ProblemError("upstream-unavailable", "reranking is not configured");
     }
-    const body = await readBody(c);
+    const body = await readJson(c.req, Body, MAX_BODY_BYTES);
     const v = await verifyToken(await hmacKey(secret), body.rerank_token);
     if (!v.ok) {
       if (v.reason === "expired") throw new ProblemError("rerank-token-used", "token expired");
@@ -125,8 +104,7 @@ export function rerankRoute() {
       perMinute: RERANKS_PER_MINUTE,
     });
     if (admit.status === "rate-limited") {
-      c.header("retry-after", String(Math.max(1, admit.resetS - Math.floor(Date.now() / 1000))));
-      throw new ProblemError("rate-limited", `at most ${RERANKS_PER_MINUTE} reranks a minute`);
+      throw rateLimited(`at most ${RERANKS_PER_MINUTE} reranks a minute`, admit.resetS);
     }
     if (admit.status === "reused")
       throw new ProblemError("rerank-token-used", "token already used");

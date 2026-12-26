@@ -10,8 +10,11 @@
  * Format: `v1.<base64url(JSON payload)>.<base64url(HMAC)>`.
  */
 
+import { hmacKey, open, seal } from "../http/signed-token.js";
+
+export { hmacKey, MAX_TOKEN_CHARS, newNonce } from "../http/signed-token.js";
+
 export const TOKEN_TTL_S = 120;
-export const MAX_TOKEN_CHARS = 4096;
 
 export interface RerankClaims {
   /** The query string as the Worker parsed it (`q`). */
@@ -32,51 +35,8 @@ export type VerifyResult =
   | { readonly ok: true; readonly claims: RerankClaims }
   | { readonly ok: false; readonly reason: "malformed" | "signature" | "expired" };
 
-const enc = new TextEncoder();
-const dec = new TextDecoder();
-
-function b64url(bytes: Uint8Array): string {
-  let s = "";
-  for (const b of bytes) s += String.fromCharCode(b);
-  return btoa(s).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
-}
-
-function unb64url(s: string): Uint8Array | null {
-  if (!/^[\w-]*$/.test(s)) return null;
-  try {
-    const bin = atob(s.replaceAll("-", "+").replaceAll("_", "/"));
-    return Uint8Array.from(bin, (c) => c.charCodeAt(0));
-  } catch {
-    return null;
-  }
-}
-
-const keys = new Map<string, Promise<CryptoKey>>();
-
-/** The HMAC key, imported once per isolate per secret value. */
-export function hmacKey(secret: string): Promise<CryptoKey> {
-  let k = keys.get(secret);
-  if (k === undefined) {
-    k = crypto.subtle.importKey(
-      "raw",
-      enc.encode(secret),
-      { name: "HMAC", hash: "SHA-256" },
-      false,
-      ["sign", "verify"],
-    );
-    keys.set(secret, k);
-  }
-  return k;
-}
-
-export function newNonce(): string {
-  return b64url(crypto.getRandomValues(new Uint8Array(12)));
-}
-
-export async function signToken(key: CryptoKey, claims: RerankClaims): Promise<string> {
-  const body = b64url(enc.encode(JSON.stringify(claims)));
-  const mac = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(`v1.${body}`)));
-  return `v1.${body}.${b64url(mac)}`;
+export function signToken(key: CryptoKey, claims: RerankClaims): Promise<string> {
+  return seal(key, "v1", claims);
 }
 
 const isInts = (x: unknown): x is number[] =>
@@ -84,26 +44,14 @@ const isInts = (x: unknown): x is number[] =>
 const isNums = (x: unknown): x is number[] =>
   Array.isArray(x) && x.every((v) => typeof v === "number" && Number.isFinite(v));
 
-/** Checks the signature (constant time, WebCrypto) before looking at the claims. */
 export async function verifyToken(
   key: CryptoKey,
   token: string,
   nowS: number = Math.floor(Date.now() / 1000),
 ): Promise<VerifyResult> {
-  if (token.length > MAX_TOKEN_CHARS) return { ok: false, reason: "malformed" };
-  const parts = token.split(".");
-  if (parts.length !== 3 || parts[0] !== "v1") return { ok: false, reason: "malformed" };
-  const body = unb64url(parts[1] as string);
-  const mac = unb64url(parts[2] as string);
-  if (body === null || mac === null) return { ok: false, reason: "malformed" };
-  const valid = await crypto.subtle.verify("HMAC", key, mac, enc.encode(`v1.${parts[1]}`));
-  if (!valid) return { ok: false, reason: "signature" };
-  let c: Partial<RerankClaims>;
-  try {
-    c = JSON.parse(dec.decode(body)) as Partial<RerankClaims>;
-  } catch {
-    return { ok: false, reason: "malformed" };
-  }
+  const r = await open(key, "v1", token);
+  if (!r.ok) return r;
+  const c = (r.payload ?? {}) as Partial<RerankClaims>;
   if (
     typeof c.q !== "string" ||
     !isInts(c.ids) ||

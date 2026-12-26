@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { deepRoutes } from "./deep/routes.js";
 import { workersAiEmbedder } from "./embed.js";
 import { ProblemError, problemResponse } from "./http/problem.js";
 import { tryGetIndex } from "./index-state.js";
@@ -69,6 +70,7 @@ export function createApp(deps: SearchDeps = PROD_DEPS): Hono<AppEnv> {
   app.get("/v1/search/embed", embedRoute(deps));
   app.post("/v1/search/rank", rankRoute());
   app.post("/v1/search/rerank", rerankRoute());
+  deepRoutes(app);
 
   app.notFound((c) =>
     problemResponse("not-found", { instance: c.req.path, requestId: c.get("requestId") }),
@@ -82,6 +84,7 @@ export function createApp(deps: SearchDeps = PROD_DEPS): Hono<AppEnv> {
         instance: c.req.path,
         requestId,
         extra: err.extra,
+        headers: err.headers,
       });
     }
     // Unexpected: log with context, never leak internals to the client.

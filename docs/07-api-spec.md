@@ -14,12 +14,12 @@ Two surfaces:
 | Headers (response) | `X-Request-Id`, `X-Index-Version`, `Server-Timing` (`parse;dur=…, lex;dur=…, dense;dur=…, delta;dur=…, ltr;dur=…, ce;dur=…`) |
 | Caching | `GET /v1/search` `Cache-Control: private, max-age=60`; `/v1/search/embed` `private, max-age=86400` (3600 when it lists new papers, `no-store` when there is no vector); `/v1/search/rank` `private, no-store`. `/idx/manifest.json` `public, max-age=60, must-revalidate`. Feeds `public, max-age=21600`. Static index `public, max-age=31536000, immutable`. |
 | Auth | Session cookie `rpde_session` (HttpOnly, Secure, SameSite=Lax). Mutating requests need the `Origin` header to match. |
-| Idempotency | `PUT` and `DELETE` are idempotent. `POST /deep` accepts an `Idempotency-Key`. |
+| Idempotency | `PUT` and `DELETE` are idempotent. Deep Search calls are counted per run token, so repeating one uses up a step. |
 
 ### Error example
 ```json
 { "type": "https://rpde.dev/problems/budget-exhausted", "title": "Daily AI budget exhausted",
-  "status": 429, "detail": "Deep Search budget resets at 00:00 UTC.", "instance": "/v1/deep",
+  "status": 429, "detail": "Deep Search budget resets at 00:00 UTC.", "instance": "/v1/deep/plan",
   "request_id": "01JF…", "retry_after_s": 14400 }
 ```
 Problem types: `validation-error` (400), `unauthenticated` (401), `forbidden` (403), `not-found` (404), `index-version-mismatch` (409, carries `index_version`: the live version), `rate-limited` (429), `budget-exhausted` (429), `upstream-unavailable` (503), `internal` (500).
@@ -107,14 +107,14 @@ Body `{ "rerank_token": string, "items": [{ "doc", "title", "snippet" }] }`, wit
 ```
 `is_new: true` marks delta papers (not yet in the base index). Facets are computed over the top-200 pool and labelled "in top results" in the UI.
 
-## 3. Deep Search (planned, Phase 5)
+## 3. Deep Search (built, switched off)
 | Endpoint | Description |
 |---|---|
 | `POST /v1/deep/plan` | `{ question (10–500 chars), run_token?, titles? }` → `{ queries, run_token }`. Without a token it starts a run and reserves its budget; with one it writes the second round's searches from the best titles. 429 when the budget or the visitor's daily runs are used up. |
-| `POST /v1/deep/grade` | `{ run_token, papers: [{ id, title, abstract }] }` (≤ 10) → `{ scores: [{ id, score 0–3 }] }` |
-| `POST /v1/deep/explain` | `{ run_token, papers }` (≤ 10) → `{ reasons: [{ id, why }] }` |
+| `POST /v1/deep/grade` | `{ run_token, papers: [{ title, abstract }] }` (≤ 10) → `{ scores: [0–3, …], degraded }`, in input order; `scores` is null when the model failed |
+| `POST /v1/deep/explain` | `{ run_token, papers }` (≤ 10) → `{ reasons: [text or null, …], degraded }`, in input order |
 
-The run token limits the calls of a run ([16](16-deep-search.md) §4).
+The run token limits the calls of a run ([16](16-deep-search.md) §4); past them, or after 10 minutes, the answer is 409 `deep-run-ended`. All three answer 404 unless `DEEP_ENABLED` is `1`. While it is, `/v1/search/rank` answers `deep_search: true` and the results page offers the link.
 
 ## 4. Paper data (static: browser reads the index directly)
 | Need | Static path(s) |
@@ -165,6 +165,6 @@ The weekly merge does not go through the API: it reads and purges the delta with
 |---|---|---|
 | `/v1/search/rerank` | 30 a minute per IP, and once per `rerank_token` | Enforced in BudgetDO |
 | Workers AI calls | The day's budget of each bucket ([06](06-search-ranking.md) §10) | Enforced in BudgetDO |
-| `/v1/deep/*` | 3 runs a day per IP, and fixed calls per run ([16](16-deep-search.md) §4) | Planned with Deep Search |
+| `/v1/deep/*` | 3 runs a day per IP, and fixed calls per run ([16](16-deep-search.md) §4) | Built with Deep Search |
 | One search (`/embed` + `/rank`, or `GET /v1/search`) | 30 a minute per IP | Planned |
 | `/v1/papers/*` | 30 a minute per IP | Planned |

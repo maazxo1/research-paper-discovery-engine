@@ -131,6 +131,8 @@ export interface SearchResponse {
   readonly rerank_token?: string;
   /** The docs that token reranks: the first page's index papers, in order. */
   readonly rerank_docs?: readonly number[];
+  /** Deep Search is switched on for this site (doc 16). */
+  readonly deep_search?: boolean;
   readonly facets: {
     readonly year: readonly (readonly [number, number])[];
     readonly field: readonly (readonly [number, number])[];

@@ -4,7 +4,7 @@ A research-grade academic search and discovery engine for ~1M Computer Science p
 - hybrid retrieval (BM25F + dense ANN)
 - a learned ranking cascade (RRF → GBDT LTR → cross-encoder)
 - citation-graph intelligence
-- Deep Search for complex questions (planned, [16](16-deep-search.md))
+- Deep Search for complex questions (built, switched off until it passes its quality gate, [16](16-deep-search.md))
 
 The index is a **custom storage engine**: immutable binary segments served from the CDN as static assets, plus a small mutable delta and weekly compaction.
 
@@ -38,7 +38,7 @@ flowchart LR
   W --> SA
   W --> D1[(D1: new papers)]
   W --> AI[Workers AI - 10k neurons/day]
-  W --> DO[Durable Objects: Budget, DeepSearch, Events]
+  W --> DO[Durable Object: Budget]
   GA[GitHub Actions weekly compaction] -->|build + deploy index vN+1| SA
   KG[Local GPU embeddings] --> HF[(Private GitHub releases)] --> GA
 ```

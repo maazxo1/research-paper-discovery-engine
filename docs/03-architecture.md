@@ -83,7 +83,7 @@ flowchart TB
 
 | Container | Tech | Responsibility |
 |---|---|---|
-| **SPA** | React 19, Vite, TanStack Router/Query, Tailwind | UI. Runs search **retrieval** itself (ADR-031) and calls the Worker only for the query embedding, ranking, reranking and (planned) Deep Search and user data. |
+| **SPA** | React 19, Vite, TanStack Router/Query, Tailwind | UI. Runs search **retrieval** itself (ADR-031) and calls the Worker only for the query embedding, ranking, reranking, Deep Search's model calls and (planned) user data. |
 | **index-reader** | TS packages `@rpde/index-format`, `@rpde/index-access`, `@rpde/search` (shared with the Worker) | Decodes the index files in the browser and runs the lexical and dense engines over them |
 | **rpde-worker** | Hono, Zod | `/v1/*` API, cron handler, Durable Object classes |
 | **BudgetDO** | SQLite DO, single global instance | Atomic daily budgets (neurons per feature, per-user quotas, IP rate limits) |
@@ -168,7 +168,7 @@ Browser: `idmap/{hash}.bin` (only for external IDs) → `docs/b{id>>9}.bin` → 
 ### 7.3 Graph view, reading path, citation path
 Run in the browser over CSR blocks (BFS, topological ordering by PageRank). The frontier is capped at 2,000 nodes. No Worker cost.
 
-### 7.4 Deep Search / Ask (Phase 5)
+### 7.4 Deep Search (built, switched off) / Ask (planned)
 The browser runs it, as it runs standard search: a plan from the Worker, one search per sub-query, citation expansion, then grading in batches. The Worker holds the prompts, a signed run token and the budget, and calls Workers AI. No run state is kept on the server. Design, limits and costs: [16](16-deep-search.md) (ADR-043).
 
 ### 7.5 Daily freshness (cron, inside the Worker)
@@ -205,7 +205,7 @@ New papers from D1 → appended to the corpus → citation scores, clusters and 
 | D1 error/timeout (300 ms) | Base index only | `degraded:["delta"]` |
 | Asset fetch failure (single file) | Skip that cluster/pack, log it | `partial:true` |
 | CPU guard (work-unit counter over budget) | Stop candidate expansion early | `degraded:["depth"]` |
-| Deep budget exhausted | 429 with `retry-after` to 00:00 UTC (planned with Deep Search) | — |
+| Deep budget exhausted | 429 with `retry-after` to 00:00 UTC (Deep Search) | — |
 | Daily request cap reached (Cloudflare 1027 error) | SPA shows "search paused, paper browsing still works" (static paths keep working) | — |
 
 ### 8.4 Security
@@ -221,7 +221,7 @@ Structured JSON logs with `request_id`, `index_version`, per-stage timing, `work
 |---|---|---|---|
 | Papers | ~1M | ~1.1–1.2M (file-count bound) | Merge structures into fewer files (doc blocks embed CSR/sim), 1024-doc blocks → ~2M. Beyond that, see [14](14-appendix-scale-up-variant.md). |
 | Searches/day | — | ~45k (request cap; two Worker requests per search, ADR-031), ~3k reranked (neurons) | Rerank every first page until the bucket is empty, then keep the ranker's order ([06](06-search-ranking.md) §7) |
-| Deep runs/day (planned) | — | 26–47 shared ([16](16-deep-search.md) §5) | — |
+| Deep runs/day | — | 26–47 shared ([16](16-deep-search.md) §5) | — |
 | New papers/day | ~1.5k | ~5k (D1 write budget) | Twice-weekly compaction |
 
 ## 10. Technology stack

@@ -73,7 +73,7 @@ Auth, CSRF and account privacy apply once accounts exist. **The security headers
 | Input | Zod with length/range bounds. The query parser is the only path to FTS5. |
 | Output | React escaping. Snippet highlighting is built from offsets, never by injecting HTML from data. |
 | Headers | CSP (`default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'`), `X-Content-Type-Options`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` minimal |
-| Abuse | BudgetDO rate limits (reranking today; search and Deep Search planned), request body ≤ 48 KB |
+| Abuse | BudgetDO rate limits (reranking and Deep Search today; search planned), request body ≤ 48 KB |
 | LLM safety | Retrieved text is wrapped as delimited data. Fixed JSON output schemas are validated. No tool execution. Answers only cite retrieved keys (enforced). |
 | Secrets | Wrangler secrets + GitHub environment secrets. Rotation runbook ([09](09-deployment-ops.md) §7). |
 | Supply chain | Lockfiles, Dependabot, CodeQL, `pnpm audit` in CI (high severity fails), minimal dependencies in `packages/*` |

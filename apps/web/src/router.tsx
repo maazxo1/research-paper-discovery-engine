@@ -7,6 +7,7 @@ import {
   type RouterHistory,
 } from "@tanstack/react-router";
 import { Shell } from "./components/Shell.js";
+import { MAX_QUESTION } from "./lib/deep-api.js";
 import { validateSearchState } from "./lib/search-api.js";
 import { DataSources } from "./routes/DataSources.js";
 import { Home } from "./routes/Home.js";
@@ -61,7 +62,16 @@ const search = createRoute({
   component: SearchRoute,
 });
 
-const routeTree = root.addChildren([home, search, paper, read, graph, dataSources, status]);
+// Deep Search (doc 16): its own chunk, for the few searches that need it.
+const deep = createRoute({
+  getParentRoute: () => root,
+  path: "/deep",
+  validateSearch: (raw: Record<string, unknown>): { q?: string } =>
+    typeof raw.q === "string" && raw.q.trim() !== "" ? { q: raw.q.slice(0, MAX_QUESTION) } : {},
+  component: lazyRouteComponent(() => import("./routes/Deep.js"), "DeepRoute"),
+});
+
+const routeTree = root.addChildren([home, search, deep, paper, read, graph, dataSources, status]);
 
 export function makeRouter(history?: RouterHistory) {
   return createRouter({

@@ -13,6 +13,7 @@ export type ProblemType =
   | "index-unavailable"
   | "index-version-mismatch"
   | "rerank-token-used"
+  | "deep-run-ended"
   | "internal";
 
 const STATUS: Record<ProblemType, number> = {
@@ -26,6 +27,7 @@ const STATUS: Record<ProblemType, number> = {
   "index-unavailable": 503,
   "index-version-mismatch": 409,
   "rerank-token-used": 409,
+  "deep-run-ended": 409,
   internal: 500,
 };
 
@@ -40,6 +42,7 @@ const TITLE: Record<ProblemType, string> = {
   "index-unavailable": "Search index unavailable",
   "index-version-mismatch": "Index version changed",
   "rerank-token-used": "Rerank token expired or already used",
+  "deep-run-ended": "Deep Search run ended",
   internal: "Internal error",
 };
 
@@ -49,10 +52,17 @@ export class ProblemError extends Error {
     readonly type: ProblemType,
     readonly detail?: string,
     readonly extra: Record<string, unknown> = {},
+    readonly headers: Readonly<Record<string, string>> = {},
   ) {
     super(detail ?? TITLE[type]);
     this.name = "ProblemError";
   }
+}
+
+/** A 429 that says when to try again: `resetS` is the end of the window, Unix seconds. */
+export function rateLimited(detail: string, resetS: number): ProblemError {
+  const wait = Math.max(1, resetS - Math.floor(Date.now() / 1000));
+  return new ProblemError("rate-limited", detail, {}, { "retry-after": String(wait) });
 }
 
 export function problemResponse(
@@ -62,6 +72,7 @@ export function problemResponse(
     instance: string;
     requestId: string;
     extra?: Record<string, unknown>;
+    headers?: Readonly<Record<string, string>>;
   },
 ): Response {
   const body = {
@@ -75,6 +86,10 @@ export function problemResponse(
   };
   return new Response(JSON.stringify(body), {
     status: STATUS[type],
-    headers: { "content-type": "application/problem+json", "x-request-id": opts.requestId },
+    headers: {
+      ...opts.headers,
+      "content-type": "application/problem+json",
+      "x-request-id": opts.requestId,
+    },
   });
 }

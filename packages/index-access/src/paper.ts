@@ -276,6 +276,36 @@ export class PaperReader {
   }
 
   /**
+   * Abstracts for many docs, best effort. A doc block is ~370 KB, so at most `maxBlocks` are
+   * read, those holding the most of `docs` first; docs in the other blocks, or in a block that
+   * could not be read, are missing from the result (Deep Search, doc 16 §3).
+   */
+  async abstractsOf(docs: readonly number[], maxBlocks: number): Promise<Map<number, string>> {
+    const byBlock = new Map<number, number[]>();
+    for (const d of new Set(docs)) {
+      const b = d >>> BLOCK_SHIFT;
+      const ids = byBlock.get(b);
+      if (ids === undefined) byBlock.set(b, [d]);
+      else ids.push(d);
+    }
+    const blocks = [...byBlock.values()].sort(
+      (a, b) => b.length - a.length || (a[0] as number) - (b[0] as number),
+    );
+    const out = new Map<number, string>();
+    await Promise.all(
+      blocks.slice(0, maxBlocks).map(async (ids) => {
+        try {
+          const r = await this.docBlock(ids[0] as number);
+          for (const d of ids) out.set(d, r.doc(d & ((1 << BLOCK_SHIFT) - 1)).abstract);
+        } catch {
+          // The caller has the card's snippet for these.
+        }
+      }),
+    );
+    return out;
+  }
+
+  /**
    * The ego graph of the paper `key` names (see ego.ts), or null when the key does not
    * resolve. Reads: its graph block, the nodes' card blocks, up to `caps.linkBlocks` graph
    * blocks for edges between neighbours.

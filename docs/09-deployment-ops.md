@@ -22,10 +22,10 @@ Workers Paid, R2 (needs a payment method on file), Vectorize beyond the free tie
 **Secrets** (`wrangler secret put`, never committed; `.dev.vars` is git-ignored):
 | Name | Purpose | Without it |
 |---|---|---|
-| `RERANK_KEY` | Signs rerank tokens | Search works, without reranking |
+| `RERANK_KEY` | Signs rerank and Deep Search tokens | Search works, without reranking or Deep Search |
 | `ADMIN_TOKEN` (≥ 32 characters) | Opens `/v1/admin/status` | That endpoint answers 404 |
 
-**Switches** (Worker variables, unset by default): `INGEST_PAUSED=1` and `EMBED_PAUSED=1` stop either half of the daily job.
+**Switches** (Worker variables, unset by default): `INGEST_PAUSED=1` and `EMBED_PAUSED=1` stop either half of the daily job. `DEEP_ENABLED=1` switches Deep Search on ([16](16-deep-search.md)).
 
 ## 3. Environments
 | Env | Index | Data | Purpose |
@@ -80,7 +80,7 @@ Scheduled workflows run only from `main`. The browser tests (`pnpm --filter @rpd
 | D1 write limit hit | Pause the harvest (`INGEST_PAUSED=1`) and compact early. |
 | Embedding parity broken (Workers AI changed the model) | Set `EMBED_PAUSED=1`, re-run the parity check, and if the model changed, follow the next row. |
 | **Workers AI retires a model** (the daily check reports searches without vector search or reranking; the logs say `model retired`) | *Reranker:* results keep the ranker's order. Choose a model with a real call, not from the price list, run `rpde … eval rerank` and update `apps/worker/src/ai/models.ts`. *Embedder:* searches run on keywords, and no other model can stand in, because its vectors do not match the index. Choose one that Workers AI serves and has open weights; compare it as in ADR-030; run the parity check; re-embed the corpus on a GPU (about 5 hours for 1M papers); rebuild the index; retrain and test the ranker; deploy Worker and index together. |
-| Security incident (leaked secret) | Rotate it with `wrangler secret put`. A new `RERANK_KEY` only voids tokens younger than two minutes. |
+| Security incident (leaked secret) | Rotate it with `wrangler secret put`. A new `RERANK_KEY` only voids rerank tokens and Deep Search runs in progress (at most ten minutes old). |
 
 ## 8. Cost statement
 **$0/month.** Every component runs on a free tier with hard limits that fail closed. No payment method is attached. Usage headroom is tracked in [03](03-architecture.md) §3, and each limit has a documented degradation path.

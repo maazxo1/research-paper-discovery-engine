@@ -450,3 +450,28 @@ describe("similarReasons", () => {
     expect(similarReasons(0b00_10_00)).toEqual(["shared-references"]);
   });
 });
+
+describe("PaperReader.abstractsOf", () => {
+  it("reads the fullest blocks first, within the limit, and skips what it cannot read", async () => {
+    const got: string[] = [];
+    const memory = memorySource(files);
+    const reader = (fail = false) =>
+      new PaperReader(index, {
+        get: async (p) => {
+          got.push(p);
+          if (fail && p.includes("/docs/")) throw new Error("offline");
+          return memory.get(p);
+        },
+      });
+    // Block 0 holds three of the docs, block 1 one of them.
+    const docs = [550, 3, 7, 7, 9];
+    expect([...(await reader().abstractsOf(docs, 1)).keys()].sort((a, b) => a - b)).toEqual([
+      3, 7, 9,
+    ]);
+    expect(got).toHaveLength(1);
+    const all = await reader().abstractsOf(docs, 5);
+    expect(all.size).toBe(4);
+    expect(all.get(550)).toBe(corpus.docs[550]?.abstract);
+    expect((await reader(true).abstractsOf(docs, 5)).size).toBe(0);
+  });
+});
