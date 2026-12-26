@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { deepRoutes } from "./deep/routes.js";
 import { workersAiEmbedder } from "./embed.js";
 import { ProblemError, problemResponse } from "./http/problem.js";
+import { API_SECURITY_HEADERS, protect } from "./http/protect.js";
 import { tryGetIndex } from "./index-state.js";
 import { scheduled } from "./ingest/scheduled.js";
 import { getPaper } from "./routes/papers.js";
@@ -38,7 +39,11 @@ export function createApp(deps: SearchDeps = PROD_DEPS): Hono<AppEnv> {
     }
     await next();
     c.res.headers.set("x-request-id", requestId);
+    for (const [name, value] of Object.entries(API_SECURITY_HEADERS)) {
+      c.res.headers.set(name, value);
+    }
   });
+  app.use("/v1/*", protect());
 
   app.get("/v1/health", async (c) => {
     const t0 = Date.now();

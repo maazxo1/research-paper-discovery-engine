@@ -127,7 +127,7 @@ The run token limits the calls of a run ([16](16-deep-search.md) §4); past them
 | Autocomplete | `/idx/vN/suggest/{prefix}.bin` (the files are built; the app does not use them yet) |
 
 ### `GET /v1/papers/{key}` (Worker, optional)
-The same data as JSON for **third-party API consumers** (the SPA does not use it). Rate-limited to 30/min per IP. `?include=refs,cites,similar`. Delta papers are served from D1.
+The same data as JSON for **third-party API consumers** (the SPA does not use it). Rate-limited (§7). `?include=refs,cites,similar`. Delta papers are served from D1.
 
 ### `GET /v1/papers/{key}/cite?format=bibtex|ris|csl`
 Citation export, generated in the browser for static papers. The Worker endpoint exists for scripts.
@@ -163,8 +163,10 @@ The weekly merge does not go through the API: it reads and purges the delta with
 ## 7. Rate limits
 | Class | Limit | Status |
 |---|---|---|
-| `/v1/search/rerank` | 30 a minute per IP, and once per `rerank_token` | Enforced in BudgetDO |
+| All of `/v1/*` | 300 units a minute per visitor. A request costs 1 unit; `GET /v1/search` and `/v1/papers/*` cost 5 (60 a minute) | Rate-limit binding, per Cloudflare location, approximate |
+| Query embeddings | 2,000 new ones a day per visitor; then `degraded: ["dense_budget"]` | Enforced in BudgetDO |
+| `/v1/search/rerank` | 30 a minute and 1,000 a day per visitor, and once per `rerank_token`; past the daily share, `degraded: ["rerank_budget"]` | Enforced in BudgetDO |
 | Workers AI calls | The day's budget of each bucket ([06](06-search-ranking.md) §10) | Enforced in BudgetDO |
-| `/v1/deep/*` | 3 runs a day per IP, and fixed calls per run ([16](16-deep-search.md) §4) | Built with Deep Search |
-| One search (`/embed` + `/rank`, or `GET /v1/search`) | 30 a minute per IP | Planned |
-| `/v1/papers/*` | 30 a minute per IP | Planned |
+| `/v1/deep/*` | 3 runs a day per visitor, and fixed calls per run ([16](16-deep-search.md) §4) | Built with Deep Search |
+
+A visitor is an IPv4 address or an IPv6 /64 network. A 429 carries `Retry-After`. `/v1/search/*` and `/v1/deep/*` answer 403 to requests a browser marks as coming from another site (`Sec-Fetch-Site: cross-site`). Reasons and limits of this design: ADR-045.

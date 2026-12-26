@@ -208,6 +208,8 @@ export const DEGRADED_NOTES: Readonly<Record<string, string>> = {
   dense_pending: "Showing keyword matches while meaning-based matching finishes…",
   dense_budget:
     "Meaning-based matching has reached today's free limit, so these results match your words only.",
+  dense_rate:
+    "Too many searches in a short time, so these results match your words only. Wait a minute for meaning-based matching.",
   lexical: "Keyword matching failed, so these results are matched by meaning only.",
   delta: "Papers added this week could not be searched.",
   delta_lexical: "Your query is very common, so papers added this week were not keyword-searched.",

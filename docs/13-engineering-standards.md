@@ -64,7 +64,7 @@ These standards are **normative** for all code in the repository. CI enforces ty
 - Use `WITHOUT ROWID` for pure key tables. `CHECK` constraints for enums and lengths.
 
 ## 8. Security standards (OWASP ASVS Level 1 baseline)
-Auth, CSRF and account privacy apply once accounts exist. **The security headers are not set yet.**
+Auth, CSRF and account privacy apply once accounts exist.
 
 | Area | Standard |
 |---|---|
@@ -72,8 +72,8 @@ Auth, CSRF and account privacy apply once accounts exist. **The security headers
 | CSRF | SameSite cookie + `Origin` check on all mutating routes |
 | Input | Zod with length/range bounds. The query parser is the only path to FTS5. |
 | Output | React escaping. Snippet highlighting is built from offsets, never by injecting HTML from data. |
-| Headers | CSP (`default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'none'`), `X-Content-Type-Options`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` minimal |
-| Abuse | BudgetDO rate limits (reranking and Deep Search today; search planned), request body ≤ 48 KB |
+| Headers | CSP starting from `default-src 'none'`, with scripts only from the site or by hash, and never `unsafe-inline`. Also `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`, COOP, CORP and HSTS (ADR-045). Static files: `apps/web/public/_headers`; API: `src/http/protect.ts`. A browser test fails on any CSP violation. |
+| Abuse | Requests per visitor and minute (rate-limit binding), daily AI share per visitor (BudgetDO), request body ≤ 48 KB |
 | LLM safety | Retrieved text is wrapped as delimited data. Fixed JSON output schemas are validated. No tool execution. Answers only cite retrieved keys (enforced). |
 | Secrets | Wrangler secrets + GitHub environment secrets. Rotation runbook ([09](09-deployment-ops.md) §7). |
 | Supply chain | Lockfiles, Dependabot, CodeQL, `pnpm audit` in CI (high severity fails), minimal dependencies in `packages/*` |

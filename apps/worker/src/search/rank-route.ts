@@ -30,6 +30,7 @@ export const CLIENT_DEGRADED = [
   "lexical",
   "dense",
   "dense_budget",
+  "dense_rate",
   "dense_pending",
   "partial-exclusion",
   "navigational",

@@ -232,6 +232,17 @@ describe("browserSearchApi", () => {
     expect(w.ranks[0]?.body.degraded).toEqual(["dense_budget"]);
   });
 
+  it("tells a rate limit apart from a used-up day", async () => {
+    const w = fakeWorker({ embed: async () => new Response("{}", { status: 429 }) });
+    const api = browserSearchApi({
+      getClient: createIndexClient(memorySource(files)),
+      fetch: w.fetch,
+      fallback: noFallback,
+    });
+    await api(qs("language models"));
+    expect(w.ranks[0]?.body.degraded).toEqual(["dense_rate"]);
+  });
+
   it("reloads the manifest and retries once when the index version changed (409)", async () => {
     let n = 0;
     const w = fakeWorker({ rankStatus: () => (n++ === 0 ? 409 : 200) });

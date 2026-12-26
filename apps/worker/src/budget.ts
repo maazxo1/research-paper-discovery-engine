@@ -188,6 +188,11 @@ export class BudgetDO extends DurableObject<Env> {
     }
     const nowS = Math.floor(nowMs / 1000);
     const until = (Math.floor(nowS / windowS) + 1) * windowS;
+    // Over the limit: answer without a write, so a flood cannot use up the free daily writes.
+    const seen = this.sql
+      .exec<{ n: number }>("SELECT n FROM rates WHERE subject = ? AND until = ?", subject, until)
+      .toArray()[0]?.n;
+    if (seen !== undefined && seen >= limit) return { ok: false, count: seen + 1, resetS: until };
     const row = this.sql
       .exec<{ n: number }>(
         `INSERT INTO rates (subject, until, n) VALUES (?1, ?2, 1)
@@ -202,9 +207,29 @@ export class BudgetDO extends DurableObject<Env> {
   }
 
   /**
-   * Everything a rerank call needs, in one round trip: the per-subject rate limit, the
-   * token's single use, then the neurons. Checked in that order, so a rate-limited or
-   * replayed request spends nothing.
+   * Neurons for one query embedding, after the visitor's daily share (ADR-045). Null when
+   * either is used up: the search then answers by keywords.
+   */
+  async admitEmbed(
+    a: {
+      readonly neurons: number;
+      readonly visitor?: { readonly subject: string; readonly perDay: number };
+    },
+    nowMs: number = Date.now(),
+  ): Promise<Reservation | null> {
+    if (a.visitor !== undefined) {
+      const r = await this.rate(a.visitor.subject, 86_400, a.visitor.perDay, nowMs);
+      if (!r.ok) return null;
+    }
+    const reservation = this.reserve("embed_query", a.neurons, nowMs);
+    return reservation.ok ? reservation : null;
+  }
+
+  /**
+   * Everything a rerank call needs, in one round trip: the visitor's limit per minute, the
+   * token's single use, the visitor's daily share, then the neurons. Checked in that order, so
+   * a rate-limited or replayed request spends nothing. A used-up share answers like a used-up
+   * budget: the results stay, in the ranker's order.
    */
   async admitRerank(
     a: {
@@ -213,6 +238,7 @@ export class BudgetDO extends DurableObject<Env> {
       readonly expS: number;
       readonly neurons: number;
       readonly perMinute: number;
+      readonly perDay: number;
     },
     nowMs: number = Date.now(),
   ): Promise<
@@ -223,6 +249,8 @@ export class BudgetDO extends DurableObject<Env> {
     const r = await this.rate(a.subject, 60, a.perMinute, nowMs);
     if (!r.ok) return { status: "rate-limited", resetS: r.resetS };
     if (!(await this.claim(a.nonce, a.expS, nowMs))) return { status: "reused" };
+    const day = await this.rate(`${a.subject}:day`, 86_400, a.perDay, nowMs);
+    if (!day.ok) return { status: "budget" };
     const reservation = this.reserve("rerank", a.neurons, nowMs);
     return reservation.ok ? { status: "ok", reservation } : { status: "budget" };
   }

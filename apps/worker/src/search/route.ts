@@ -15,6 +15,7 @@ import { AccumulatorPool, retrieve, SERVER_BUDGET } from "@rpde/search";
 import { rerankShareLeft } from "../budget.js";
 import type { Embedder } from "../embed.js";
 import { EMBED_MODEL, embedderMatches } from "../embedder.js";
+import { visitor } from "../http/protect.js";
 import { type Ctx, log, openIndexOr503, prepareSearch, Timer } from "./common.js";
 import { type ScoredIds, searchDeltaDense } from "./delta-dense.js";
 import { acceptFor } from "./filters.js";
@@ -61,7 +62,7 @@ export function searchRoute(deps: SearchDeps) {
       }
       const emb = await timer.mark(
         "embed",
-        deps.embedder(c.env).embed(plan.denseText, c.executionCtx),
+        deps.embedder(c.env).embed(plan.denseText, c.executionCtx, visitor(c.req)),
       );
       if (!emb.ok) {
         degraded.add(emb.reason === "budget" ? "dense_budget" : "dense");

@@ -91,7 +91,7 @@ export function browserSearchApi(deps: BrowserSearchDeps): SearchApi {
       return null;
     }
     if (!res.ok) {
-      degraded.add(res.status === 429 ? "dense_budget" : "dense");
+      degraded.add(res.status === 429 ? "dense_rate" : "dense");
       return null;
     }
     const body = (await res.json()) as EmbedResponse;

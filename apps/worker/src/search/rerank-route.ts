@@ -18,6 +18,7 @@ import { logModelFailure, MODELS } from "../ai/models.js";
 import { budget } from "../budget.js";
 import { readJson } from "../http/body.js";
 import { ProblemError, rateLimited } from "../http/problem.js";
+import { visitor } from "../http/protect.js";
 import type { Ctx } from "./common.js";
 import { hmacKey, MAX_TOKEN_CHARS, verifyToken } from "./rerank-token.js";
 
@@ -29,6 +30,8 @@ export const MAX_SNIPPET = 320;
 export const MAX_BODY_BYTES = 24 * 1024;
 /** Per client (IP) and minute; a normal session reranks at most once per search. */
 export const RERANKS_PER_MINUTE = 30;
+/** About a third of what a day's budget pays for: one visitor cannot use it all (ADR-045). */
+export const RERANKS_PER_DAY = 1000;
 /** bge-reranker-base costs 283 neurons per million tokens (spike 04). */
 const NEURONS_PER_TOKEN = 283 / 1e6;
 /** Reserve with headroom: ~4 characters per token is an estimate. */
@@ -97,11 +100,12 @@ export function rerankRoute() {
 
     const stub = budget(c.env);
     const admit = await stub.admitRerank({
-      subject: `rerank:${c.req.header("cf-connecting-ip") ?? "unknown"}`,
+      subject: `rerank:${visitor(c.req) ?? "unknown"}`,
       nonce: claims.n,
       expS: claims.exp,
       neurons: reserve,
       perMinute: RERANKS_PER_MINUTE,
+      perDay: RERANKS_PER_DAY,
     });
     if (admit.status === "rate-limited") {
       throw rateLimited(`at most ${RERANKS_PER_MINUTE} reranks a minute`, admit.resetS);

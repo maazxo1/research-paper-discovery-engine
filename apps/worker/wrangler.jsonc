@@ -28,6 +28,11 @@
   // SQLite-backed Durable Objects are the only kind Workers Free allows (doc 09).
   "durable_objects": { "bindings": [{ "name": "BUDGET", "class_name": "BudgetDO" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BudgetDO"] }],
+  // Requests to /v1/* per visitor (src/http/protect.ts, ADR-045). The id only has to be unique
+  // within the account.
+  "ratelimits": [
+    { "name": "RATE_LIMIT", "namespace_id": "4501", "simple": { "limit": 300, "period": 60 } }
+  ],
   // Daily new papers (ADR-040): one small step per run; idle runs cost one D1 row.
   "triggers": { "crons": ["*/2 * * * *"] },
   // `pnpm dev` overrides this with "development".

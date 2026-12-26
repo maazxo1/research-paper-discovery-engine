@@ -14,6 +14,7 @@ import { plan as makePlan } from "@rpde/query-parser";
 import { wireScore } from "@rpde/ranking";
 import { EMBED_DIM, EMBED_MODEL, embedderMatches, QUERY_INSTRUCTION } from "../embedder.js";
 import { ProblemError } from "../http/problem.js";
+import { visitor } from "../http/protect.js";
 import { tryGetIndex } from "../index-state.js";
 import { type Ctx, log, Timer } from "./common.js";
 import { type ScoredIds, searchDeltaDense } from "./delta-dense.js";
@@ -57,7 +58,10 @@ export function embedRoute(deps: SearchDeps) {
       body = out(null, ["dense"]);
       c.header("x-embed-source", "none");
     } else {
-      const emb = await timer.mark("embed", deps.embedder(c.env).embed(text, c.executionCtx));
+      const emb = await timer.mark(
+        "embed",
+        deps.embedder(c.env).embed(text, c.executionCtx, visitor(c.req)),
+      );
       if (emb.ok) {
         const delta = await timer
           .mark("delta", searchDeltaDense(c.env.DB, emb.vector))

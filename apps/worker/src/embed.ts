@@ -9,7 +9,7 @@
 import { decodeF16Array, encodeF16Array } from "@rpde/codecs";
 import { reportedNeurons, withTimeout } from "./ai/call.js";
 import { logModelFailure } from "./ai/models.js";
-import { type Bucket, budget } from "./budget.js";
+import { budget, type Reservation } from "./budget.js";
 import { EMBED_DIM, EMBED_MODEL, QUERY_INSTRUCTION, queryReserve } from "./embedder.js";
 
 export { EMBED_DIM, EMBED_MODEL, QUERY_INSTRUCTION } from "./embedder.js";
@@ -18,7 +18,6 @@ const CACHE_TTL_S = 2 * 86_400;
 const LRU_SIZE = 512;
 /** Prune expired D1 rows on roughly one cache write in this many. */
 const PRUNE_EVERY = 50;
-const BUCKET: Bucket = "embed_query";
 
 export type EmbedResult =
   | {
@@ -29,8 +28,16 @@ export type EmbedResult =
     }
   | { readonly ok: false; readonly reason: "budget" | "timeout" | "error" };
 
+/** New query embeddings one visitor may cause a day; repeated queries come from the caches. */
+export const EMBEDS_PER_DAY = 2000;
+
 export interface Embedder {
-  embed(text: string, ctx: Pick<ExecutionContext, "waitUntil">): Promise<EmbedResult>;
+  /** `visitor` (`http/protect.ts`) is counted against the daily share; without one, nobody is. */
+  embed(
+    text: string,
+    ctx: Pick<ExecutionContext, "waitUntil">,
+    visitor?: string,
+  ): Promise<EmbedResult>;
 }
 
 /** What the embedding is computed on, and cached under: NFC, single spaces, trimmed. */
@@ -84,7 +91,7 @@ function toVector(out: unknown): Float32Array | null {
 
 export function workersAiEmbedder(env: Env): Embedder {
   return {
-    async embed(raw, ctx) {
+    async embed(raw, ctx, visitor) {
       const text = normalizeQueryText(raw);
       const key = await cacheKey(text);
       const hit = memory.get(key);
@@ -112,8 +119,22 @@ export function workersAiEmbedder(env: Env): Embedder {
 
       const stub = budget(env);
       const reserve = queryReserve(text);
-      const r = await stub.reserve(BUCKET, reserve);
-      if (!r.ok) return { ok: false, reason: "budget" };
+      let r: Reservation | null;
+      try {
+        r = await stub.admitEmbed({
+          neurons: reserve,
+          ...(visitor === undefined
+            ? {}
+            : { visitor: { subject: `embed:${visitor}`, perDay: EMBEDS_PER_DAY } }),
+        });
+      } catch (e) {
+        // Without the budget there is no permission to spend: answer by keywords.
+        console.error(
+          JSON.stringify({ level: "error", msg: "embed budget failed", error: String(e) }),
+        );
+        return { ok: false, reason: "error" };
+      }
+      if (r === null) return { ok: false, reason: "budget" };
 
       let out: unknown;
       try {

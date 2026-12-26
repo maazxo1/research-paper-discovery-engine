@@ -86,7 +86,7 @@ flowchart TB
 | **SPA** | React 19, Vite, TanStack Router/Query, Tailwind | UI. Runs search **retrieval** itself (ADR-031) and calls the Worker only for the query embedding, ranking, reranking, Deep Search's model calls and (planned) user data. |
 | **index-reader** | TS packages `@rpde/index-format`, `@rpde/index-access`, `@rpde/search` (shared with the Worker) | Decodes the index files in the browser and runs the lexical and dense engines over them |
 | **rpde-worker** | Hono, Zod | `/v1/*` API, cron handler, Durable Object classes |
-| **BudgetDO** | SQLite DO, single global instance | Atomic daily budgets (neurons per feature, per-user quotas, IP rate limits) |
+| **BudgetDO** | SQLite DO, single global instance | Atomic daily budgets (neurons per feature, daily shares per visitor, rerank and Deep Search limits) |
 | **D1 `rpde-db`** | SQLite | Mutable data only: delta papers, harvest state, retractions, query-embedding cache. Tables for users and libraries exist but are not used yet |
 | **Static assets** | Workers Static Assets | The **immutable index**, versioned by deploy |
 | **Offline pipeline** | Python (uv) + TS index builder (Node 22) | Data prep, embeddings, graph metrics, LTR, index build, eval |
@@ -209,9 +209,9 @@ New papers from D1 → appended to the corpus → citation scores, clusters and 
 | Daily request cap reached (Cloudflare 1027 error) | SPA shows "search paused, paper browsing still works" (static paths keep working) | — |
 
 ### 8.4 Security
-**Built:** Zod validation with size limits on every request body, the FTS5 query compiled from the AST (never raw input), signed single-use rerank tokens, a per-IP limit on reranking, daily AI budgets, a constant-time check of the operator token, and no secrets in the browser.
+**Built:** Zod validation with size limits on every request body, the FTS5 query compiled from the AST (never raw input), signed single-use rerank tokens, limits per visitor on every API request and on daily AI use, a strict Content-Security-Policy and the other security headers (ADR-045), daily AI budgets, a constant-time check of the operator token, and no secrets in the browser.
 
-**Planned:** per-IP limits on the search endpoints, a Content-Security-Policy and the other security headers, and, with accounts, GitHub OAuth (state + PKCE), HttpOnly session cookies and an origin check. Details are in [13](13-engineering-standards.md) §8.
+**Planned:** with accounts, GitHub OAuth (state + PKCE), HttpOnly session cookies and an origin check. Details are in [13](13-engineering-standards.md) §8.
 
 ### 8.5 Observability
 Structured JSON logs with `request_id`, `index_version`, per-stage timing, `work_units` and degraded flags. The `Server-Timing` header shows stage timing in the browser. A daily **canary** GitHub Action runs 20 fixed searches against production the way a visitor's browser does (failures open an issue). `/v1/health` and `/v1/admin/status` report budgets, delta size and index version.

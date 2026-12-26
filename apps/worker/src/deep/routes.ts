@@ -13,8 +13,8 @@ import { reportedNeurons, withTimeout } from "../ai/call.js";
 import { DEEP_MODELS, isRetired, logModelFailure } from "../ai/models.js";
 import { budget, type DeepStep } from "../budget.js";
 import { readJson } from "../http/body.js";
-import { clientSubject } from "../http/client.js";
 import { ProblemError, rateLimited } from "../http/problem.js";
+import { visitor } from "../http/protect.js";
 import { hmacKey, MAX_TOKEN_CHARS } from "../http/signed-token.js";
 import type { Ctx } from "../search/common.js";
 import {
@@ -96,7 +96,7 @@ async function admit(
     ...(first
       ? {
           start: {
-            subject: `deep:${clientSubject(c.req.header("cf-connecting-ip"))}`,
+            subject: `deep:${visitor(c.req) ?? "unknown"}`,
             perDay: RUNS_PER_DAY,
           },
         }

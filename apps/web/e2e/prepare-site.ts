@@ -15,7 +15,7 @@ function prepareSite(): void {
     throw new Error("build the web app first: pnpm --filter @rpde/web build");
   }
   rmSync(site, { recursive: true, force: true });
-  for (const p of ["index.html", "app", "favicon.svg"])
+  for (const p of ["index.html", "app", "favicon.svg", "_headers"])
     cpSync(join(built, p), join(site, p), { recursive: true });
   const require = createRequire(join(here, "../../worker/package.json"));
   execFileSync(

@@ -206,6 +206,7 @@ async function simulateDay(budget: BudgetDO): Promise<Outcome> {
         expS: Math.floor(e.at / 1000) + 120,
         neurons: estimate,
         perMinute: 30,
+        perDay: 1000,
       },
       e.at,
     );
