@@ -6,6 +6,8 @@ interface RpdeSecrets {
   /** "1" stops the daily harvest / the embedding of new papers (doc 09). */
   INGEST_PAUSED?: string;
   EMBED_PAUSED?: string;
+  /** Bearer token of `GET /v1/admin/status`, 32+ characters. Unset: the endpoint is off. */
+  ADMIN_TOKEN?: string;
 }
 
 declare global {

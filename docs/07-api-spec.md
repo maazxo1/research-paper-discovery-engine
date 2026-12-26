@@ -151,13 +151,12 @@ Citation export, generated in the browser for static papers. The Worker endpoint
 ## 6. Operations
 | Endpoint | Auth | Description |
 |---|---|---|
-| `GET /v1/health` | public | `{ status, index_version, delta_count, delta_oldest, budgets }` |
-| `GET /v1/admin/status` | admin role | Budgets by bucket, ingest watermarks, cron progress, CPU p50/p99 (sampled) |
-| `GET /v1/admin/export/delta` | admin or CI token | Streams delta rows (NDJSON) for compaction |
-| `GET /v1/admin/export/events?since=` | admin or CI token | Aggregated events for the ULTR pipeline |
-| `POST /v1/admin/compaction/complete` | CI token | `{ index_version, max_delta_id }` → purge the delta and write `compaction_log` |
+| `GET /v1/health` | public | `{ status, environment, index_version, index_docs, delta_count, delta_collected_to }`. Two D1 rows. `delta_collected_to`: every arXiv paper submitted before it has been collected (null before the first run). |
+| `GET /v1/admin/status` | status token | `{ now, index, budgets, new_papers, harvest, last_merge }`: AI budgets by bucket, the daily harvest's position and failures, papers waiting for the weekly merge. A handful of D1 rows. |
 
-The CI token is an HMAC-signed bearer token (secret `CI_TOKEN_SECRET`), with a narrow scope and a 1-hour expiry, minted inside the workflow.
+The status token is the Worker secret `ADMIN_TOKEN` (at least 32 characters), sent as `Authorization: Bearer …` and compared as digests in constant time, before any storage is read. While the secret is unset the endpoint answers 404. The `/status` page of the web app asks for the token and keeps it in `sessionStorage` only.
+
+The weekly merge does not go through the API: it reads and purges the delta with `wrangler d1 execute` (ADR-042).
 
 ## 7. Rate limits (enforced in BudgetDO)
 | Class | Anonymous (per IP) | Signed-in (per user) |

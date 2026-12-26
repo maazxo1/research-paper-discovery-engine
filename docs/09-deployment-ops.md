@@ -69,7 +69,7 @@ Workers Paid, R2 (needs a payment method on file), Vectorize beyond the free tie
 | `ci.yml` | PR, push to `main` | Biome check · `tsc -b` · unit tests (Vitest) · Worker integration tests (`vitest-pool-workers`, AI mocked) · Python: ruff, mypy, pytest · index-format golden tests · **fast eval gate** (when ranking packages change) · Playwright E2E against `wrangler dev` with the sample index · bundle-size check |
 | `deploy.yml` | push to `main` (code only) | Build SPA → fetch the **current production index** artifact (from the last compaction release) → `wrangler deploy` → smoke test |
 | `weekly.yml` | weekly cron + manual | [05](05-data-pipeline.md) §8.2: merge new papers → index → build → quality gate → deploy → smoke test → store output in a release → purge D1 → queue journal papers |
-| `canary.yml` | daily | 20 canary queries against production. Opens an issue on failure. |
+| `canary.yml` | daily | 20 fixed searches against production through the web app's own search module (`apps/web/scripts/canary.ts`). Opens one issue on failure, adds repeats to it, closes it on recovery. Must run code that matches the deployed version, so deploy from `main`. |
 | `codeql.yml` / Dependabot | weekly | Security scanning, dependency updates |
 
 **Index artifact handling:** the index (~2 GB) and the pipeline output it is built from are too big for git. Each weekly run keeps the pipeline output in a release of a private GitHub repository (`index-vN`, the last three), from which the index can be rebuilt. Wrangler only uploads changed files, so code-only deploys don't re-upload the index.
@@ -88,7 +88,7 @@ Workers Paid, R2 (needs a payment method on file), Vectorize beyond the free tie
 | Logs | Workers Logs (structured JSON, 20% head sampling for success, 100% for errors). Verify the free-plan retention/volume in Phase 0. |
 | Per-request timing | `Server-Timing` header + `stage_ms` log fields |
 | CPU | `cpuTime` from invocation logs, plus the deterministic `work_units` field |
-| Budgets | `/v1/admin/status` (BudgetDO snapshot) |
+| Budgets, daily harvest | `/status` page over `/v1/admin/status` (secret `ADMIN_TOKEN`) |
 | Quality drift | Daily canary workflow → issue on regression |
 | Client errors | `window.onerror` → `/v1/events` (type `client_error`, sampled) |
 

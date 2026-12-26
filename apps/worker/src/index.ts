@@ -4,6 +4,7 @@ import { ProblemError, problemResponse } from "./http/problem.js";
 import { tryGetIndex } from "./index-state.js";
 import { scheduled } from "./ingest/scheduled.js";
 import { getPaper } from "./routes/papers.js";
+import { getStatus } from "./routes/status.js";
 import { embedRoute } from "./search/embed-route.js";
 import { rankRoute } from "./search/rank-route.js";
 import { rerankRoute } from "./search/rerank-route.js";
@@ -41,10 +42,11 @@ export function createApp(deps: SearchDeps = PROD_DEPS): Hono<AppEnv> {
   app.get("/v1/health", async (c) => {
     const t0 = Date.now();
     const [row, idx] = await Promise.all([
-      // One row (ADR-022): count(*) over delta_papers would read every row on every probe.
-      c.env.DB.prepare("SELECT v AS n FROM delta_stats WHERE k = 'n_papers'").first<{
-        n: number;
-      }>(),
+      // Two rows (ADR-022): count(*) over delta_papers would read every row on every probe.
+      c.env.DB.prepare(
+        `SELECT v AS n, (SELECT watermark FROM ingest_state WHERE source = 'arxiv') AS collected_to
+         FROM delta_stats WHERE k = 'n_papers'`,
+      ).first<{ n: number; collected_to: string | null }>(),
       tryGetIndex(c.env),
     ]);
     c.header("server-timing", `d1;dur=${Date.now() - t0}`);
@@ -55,9 +57,12 @@ export function createApp(deps: SearchDeps = PROD_DEPS): Hono<AppEnv> {
       index_version: idx?.handle.v ?? null,
       index_docs: idx?.handle.manifest.corpus.n_docs ?? null,
       delta_count: row?.n ?? 0,
+      // Every arXiv paper submitted before this has been collected (the daily check watches it).
+      delta_collected_to: row?.collected_to ?? null,
     });
   });
 
+  app.get("/v1/admin/status", getStatus);
   app.get("/v1/papers/*", getPaper);
   app.get("/v1/search", searchRoute(deps));
   // The web app's search: retrieval runs in the browser (ADR-031).

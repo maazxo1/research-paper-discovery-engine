@@ -8,6 +8,7 @@ import {
 } from "@tanstack/react-router";
 import { Shell } from "./components/Shell.js";
 import { validateSearchState } from "./lib/search-api.js";
+import { DataSources } from "./routes/DataSources.js";
 import { Home } from "./routes/Home.js";
 import { PaperRoute } from "./routes/Paper.js";
 import { ReadRoute } from "./routes/Read.js";
@@ -40,6 +41,19 @@ const graph = createRoute({
   component: lazyRouteComponent(() => import("./routes/Graph.js"), "GraphRoute"),
 });
 
+const dataSources = createRoute({
+  getParentRoute: () => root,
+  path: "/about/data",
+  component: DataSources,
+});
+
+// For the operator only, so it is not in every visitor's download.
+const status = createRoute({
+  getParentRoute: () => root,
+  path: "/status",
+  component: lazyRouteComponent(() => import("./routes/Status.js"), "StatusRoute"),
+});
+
 const search = createRoute({
   getParentRoute: () => root,
   path: "/search",
@@ -47,7 +61,7 @@ const search = createRoute({
   component: SearchRoute,
 });
 
-const routeTree = root.addChildren([home, search, paper, read, graph]);
+const routeTree = root.addChildren([home, search, paper, read, graph, dataSources, status]);
 
 export function makeRouter(history?: RouterHistory) {
   return createRouter({

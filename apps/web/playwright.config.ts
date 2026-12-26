@@ -6,6 +6,8 @@ import { defineConfig, devices } from "@playwright/test";
  * `pnpm --filter @rpde/web e2e` builds the app first; the server command prepares the site.
  */
 const PORT = 8799;
+/** Must match e2e/status.spec.ts. */
+const STATUS_TOKEN = "e2e-status-token-0123456789abcdef";
 
 export default defineConfig({
   testDir: "e2e",
@@ -23,7 +25,7 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: `npx tsx ../web/e2e/prepare-site.ts && npx wrangler d1 migrations apply rpde-db --local && npx wrangler dev --assets ../web/e2e/.site --port ${PORT} --ip 127.0.0.1`,
+    command: `npx tsx ../web/e2e/prepare-site.ts && npx wrangler d1 migrations apply rpde-db --local && npx wrangler dev --assets ../web/e2e/.site --port ${PORT} --ip 127.0.0.1 --var ADMIN_TOKEN:${STATUS_TOKEN}`,
     cwd: "../worker",
     url: `http://localhost:${PORT}/v1/health`,
     reuseExistingServer: false,

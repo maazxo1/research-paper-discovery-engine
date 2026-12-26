@@ -234,7 +234,7 @@ New papers from D1 → appended to the corpus → citation scores, clusters and 
 GitHub OAuth (state + PKCE), HttpOnly/Secure/SameSite=Lax session cookie, sessions in D1, CSRF protection via SameSite + origin check, strict CSP, Turnstile on Deep/Ask, per-IP and per-user rate limits in BudgetDO, Zod validation with bounds, the FTS5 query compiled from the AST (never raw input), and no secrets in the browser except the user's own BYOK key. Details are in [13](13-engineering-standards.md) §8.
 
 ### 8.5 Observability
-Structured JSON logs with `request_id`, `index_version`, per-stage timing, `work_units` and degraded flags. The `Server-Timing` header shows stage timing in the browser. A daily **canary** GitHub Action runs 20 fixed queries against production and records nDCG + latency (failures open an issue). `/v1/health` and `/v1/admin/status` report budgets, delta size and index version.
+Structured JSON logs with `request_id`, `index_version`, per-stage timing, `work_units` and degraded flags. The `Server-Timing` header shows stage timing in the browser. A daily **canary** GitHub Action runs 20 fixed searches against production the way a visitor's browser does (failures open an issue). `/v1/health` and `/v1/admin/status` report budgets, delta size and index version.
 
 ## 9. Capacity and scaling
 | Dimension | v1 | Ceiling on Free | Scale-up path |

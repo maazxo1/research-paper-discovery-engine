@@ -71,7 +71,7 @@ export function nextSweep(watermark: number, now: number): Sweep | null {
   return { from: iso(from), to: iso(Math.min(from + LAG_DAYS * DAY_MS, now)), start: 0, fails: 0 };
 }
 
-function parseSweep(s: string | null | undefined): Sweep | null {
+export function parseSweep(s: string | null | undefined): Sweep | null {
   if (!s) return null;
   try {
     const v = JSON.parse(s) as Partial<Sweep>;

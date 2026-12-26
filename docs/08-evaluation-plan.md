@@ -94,6 +94,6 @@ CTR@k, MRR of first click, abandonment, save-to-library rate, Deep completion ra
 |---|---|---|
 | Fast eval (150 queries, local index sample) | every PR touching `packages/ranking`, `tokenizer`, `index-format`, `query-parser` | nDCG@10 drops > 1.0 pt or work units rise > 15% |
 | Full eval (all sets) | weekly compaction | nDCG@10 drops > 1.5 pts vs production, or ANN 10@100 < 0.80 |
-| Canary (20 queries, production) | daily GitHub Action | success@1 on navigational < 95% or p95 > SLO |
+| Canary (20 queries, production) | daily GitHub Action | more than one known paper missing from its expected positions, a failed search, vector search off, median > 6 s, or no new papers collected for 36 h |
 
 Results are stored as JSON in the repo under `eval/results/{date}/` and summarised in the README.

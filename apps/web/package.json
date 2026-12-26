@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "e2e": "pnpm build && playwright test",
-    "probe:split": "tsx scripts/probe-split.ts"
+    "probe:split": "tsx scripts/probe-split.ts",
+    "canary": "tsx scripts/canary.ts"
   },
   "dependencies": {
     "@fontsource-variable/fraunces": "^5.3.2",

@@ -165,7 +165,7 @@ Code: `pipeline/src/rpde_pipeline/weekly/`. The pipeline output of the live inde
   1. arXiv abstracts (CC0) are displayed and indexed.
   2. For non-arXiv papers, the abstract is **indexed** (used to build the search index) and **displayed with a link to the source**. The **HF dataset holding reconstructed abstracts is private**, and the public dataset contains IDs, metadata and vectors only.
   3. A config flag `PUBLIC_ABSTRACTS=arxiv_only` can remove non-arXiv abstracts from the doc store if required.
-- **Attribution page** (`/about/data`): OpenAlex (CC0, citation), arXiv, Crossref/Retraction Watch (citation requested), Semantic Scholar (if used), and LitSearch/S2ORC (ODC-By 1.0: attribution required; the site footer carries it on every page).
+- **Attribution page** (`/about/data`, linked from every footer): OpenAlex (CC0, citation), arXiv (acknowledgement), Crossref/Retraction Watch, and LitSearch/S2ORC (ODC-By 1.0: attribution required; the site footer carries it on every page).
 - **Lineage:** every built index records its snapshot name and the git SHA in `manifest.json`.
 - **PII:** none in the corpus beyond public author names. User data lives only in D1 (§13 of [04](04-storage-and-index-format.md)).
 
