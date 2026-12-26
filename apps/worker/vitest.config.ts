@@ -29,6 +29,7 @@ export default defineConfig(async () => {
             TEST_MIGRATIONS: migrations,
             // Signs rerank tokens in tests (production: `wrangler secret put RERANK_KEY`).
             RERANK_KEY: "test-rerank-key",
+            DELTA_SEARCH_ENABLED: "1",
             TEST_FIXTURE: JSON.parse(readFileSync(EXPECT, "utf8")),
           },
           // The real assets server, pointed at the fixture index instead of ./public.

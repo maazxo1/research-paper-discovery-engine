@@ -16,6 +16,7 @@ import { deepEnabled } from "../deep/routes.js";
 import { readJson } from "../http/body.js";
 import { ProblemError } from "../http/problem.js";
 import { type Ctx, log, openIndexOr503, prepareSearch, Timer } from "./common.js";
+import { newPapersDb } from "./delta.js";
 import { DELTA_DENSE_TOP } from "./delta-dense.js";
 import { rerankConfig } from "./rerank-token.js";
 import { MAX_PINS } from "./route.js";
@@ -147,7 +148,7 @@ export function rankRoute() {
 
     const out = await rankAndShape({
       idx,
-      db: c.env.DB,
+      db: newPapersDb(c.env),
       params,
       plan,
       filter,

@@ -25,7 +25,7 @@ Workers Paid, R2 (needs a payment method on file), Vectorize beyond the free tie
 | `RERANK_KEY` | Signs rerank and Deep Search tokens | Search works, without reranking or Deep Search |
 | `ADMIN_TOKEN` (≥ 32 characters) | Opens `/v1/admin/status` | That endpoint answers 404 |
 
-**Switches** (Worker variables, unset by default): `INGEST_PAUSED=1` and `EMBED_PAUSED=1` stop either half of the daily job. `DEEP_ENABLED=1` switches Deep Search on ([16](16-deep-search.md)).
+**Switches** (Worker variables, unset by default): `INGEST_PAUSED=1` and `EMBED_PAUSED=1` stop either half of the daily job. `DELTA_SEARCH_ENABLED=1` includes the collected papers in searches (ADR-050). `DEEP_ENABLED=1` switches Deep Search on ([16](16-deep-search.md)).
 
 ## 3. Environments
 | Env | Index | Data | Purpose |

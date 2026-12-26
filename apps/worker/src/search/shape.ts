@@ -31,7 +31,7 @@ import {
   sortPool,
 } from "@rpde/search";
 import type { IndexState } from "../index-state.js";
-import { type DeltaCard, type DeltaResult, deltaCards, searchDelta } from "./delta.js";
+import { type DeltaCard, type DeltaResult, deltaCards, filterDelta, searchDelta } from "./delta.js";
 import { mergeByScore, type ScoredIds } from "./delta-dense.js";
 import { type DocFilter, passes } from "./filters.js";
 import type { SearchParams } from "./params.js";
@@ -62,7 +62,8 @@ const SAME_FEATURES = (m: LtrModel): boolean =>
 
 export interface ShapeInput {
   readonly idx: IndexState;
-  readonly db: D1Database;
+  /** Holds the new papers; null leaves them out (`newPapersDb`). */
+  readonly db: D1Database | null;
   readonly params: SearchParams;
   readonly plan: Plan;
   readonly filter: DocFilter;
@@ -87,17 +88,21 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
   const { idx, params: p, plan, filter, candidates: c, degraded } = s;
   const { handle, hot } = idx;
 
-  const deltaP: Promise<DeltaResult | null> = s
-    .time("delta", searchDelta(s.db, plan, c.df, handle.manifest.corpus.n_docs, filter))
-    .then((d) => {
-      if (d.skipped === "guard") degraded.add("delta_lexical");
-      return d;
-    })
-    .catch((e: unknown) => {
-      s.log("delta failed", e);
-      degraded.add("delta");
-      return null;
-    });
+  const { db } = s;
+  const deltaP: Promise<DeltaResult | null> =
+    db === null
+      ? Promise.resolve(null)
+      : s
+          .time("delta", searchDelta(db, plan, c.df, handle.manifest.corpus.n_docs, filter))
+          .then((d) => {
+            if (d.skipped === "guard") degraded.add("delta_lexical");
+            return d;
+          })
+          .catch((e: unknown) => {
+            s.log("delta failed", e);
+            degraded.add("delta");
+            return null;
+          });
 
   // New papers by meaning. Their scores compare with the base candidates' only when the
   // browser sent those scores (older pages do not).
@@ -105,10 +110,10 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
   const near =
     c.dense !== null && c.deltaDense !== null && denseScores !== undefined ? c.deltaDense : null;
   const nearP: Promise<DeltaResult | null> =
-    near === null
+    near === null || db === null
       ? Promise.resolve(null)
-      : s.time("delta_cards", deltaCards(s.db, near.ids, filter)).catch((e: unknown) => {
-          s.log("delta cards failed", e);
+      : s.time("delta_near", filterDelta(db, near.ids, filter)).catch((e: unknown) => {
+          s.log("delta filter failed", e);
           degraded.add("delta");
           return null;
         });
@@ -129,14 +134,13 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
         return null;
       })
     : Promise.resolve(null);
-  const [delta, nearCards, core, impact, model] = await Promise.all([
+  const [delta, nearOk, core, impact, model] = await Promise.all([
     deltaP,
     nearP,
     coreP,
     impactP,
     modelP,
   ]);
-  const cards = new Map<number, DeltaCard>([...(delta?.cards ?? []), ...(nearCards?.cards ?? [])]);
 
   const keep = (id: number): boolean => {
     return id >= DELTA_ID_BASE || core === null || passes(filter, core, id);
@@ -149,8 +153,9 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
   const confirmed = new Set<number>();
   if (c.dense !== null) {
     let ids: readonly number[] = c.dense;
-    if (near !== null && nearCards !== null && denseScores !== undefined) {
-      const ok = near.ids.map((id) => nearCards.cards.has(id));
+    if (near !== null && nearOk !== null && denseScores !== undefined) {
+      const passed = new Set(nearOk.ids);
+      const ok = near.ids.map((id) => passed.has(id));
       ids = mergeByScore(
         { ids: [...c.dense], scores: Array.from(denseScores) },
         {
@@ -232,12 +237,28 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
   };
 
   const start = (p.page - 1) * p.size;
+  const newOnPage = (): number[] =>
+    pool.slice(start, start + p.size).flatMap((e) => (e.id >= DELTA_ID_BASE ? [e.id] : []));
+  const noCards = {
+    cards: new Map<number, DeltaCard>() as ReadonlyMap<number, DeltaCard>,
+    rowsRead: 0,
+  };
+  const shown =
+    db === null
+      ? noCards
+      : await s.time("delta_cards", deltaCards(db, newOnPage())).catch((e: unknown) => {
+          // A result without its card cannot be shown: answer from the base index alone.
+          s.log("delta cards failed", e);
+          degraded.add("delta");
+          pool = pool.filter((x) => x.id < DELTA_ID_BASE);
+          return noCards;
+        });
   const results = pool.slice(start, start + p.size).map((e) => {
     const isNew = e.id >= DELTA_ID_BASE;
     return {
       doc: e.id,
       is_new: isNew,
-      card: isNew ? (cards.get(e.id) ?? null) : null,
+      card: isNew ? (shown.cards.get(e.id) ?? null) : null,
       ...(p.explain
         ? {
             explain: {
@@ -309,7 +330,7 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
       ? {
           stats: {
             ...s.stats,
-            delta_rows_read: (delta?.rowsRead ?? 0) + (nearCards?.rowsRead ?? 0),
+            delta_rows_read: (delta?.rowsRead ?? 0) + (nearOk?.rowsRead ?? 0) + shown.rowsRead,
             ltr_model: ltr?.model.meta.modelVersion ?? null,
             rerank,
           },

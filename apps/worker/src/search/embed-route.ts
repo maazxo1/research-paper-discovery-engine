@@ -17,6 +17,7 @@ import { ProblemError } from "../http/problem.js";
 import { visitor } from "../http/protect.js";
 import { tryGetIndex } from "../index-state.js";
 import { type Ctx, log, Timer } from "./common.js";
+import { newPapersDb } from "./delta.js";
 import { type ScoredIds, searchDeltaDense } from "./delta-dense.js";
 import type { SearchDeps } from "./route.js";
 
@@ -68,12 +69,17 @@ export function embedRoute(deps: SearchDeps) {
         deps.embedder(c.env).embed(text, c.executionCtx, visitor(c.req)),
       );
       if (emb.ok) {
-        const delta = await timer
-          .mark("delta", searchDeltaDense(c.env.DB, emb.vector))
-          .catch((e: unknown): ScoredIds => {
-            log("warn", "delta vectors failed", c.get("requestId"), e);
-            return { ids: [], scores: [] };
-          });
+        const db = newPapersDb(c.env);
+        const none: ScoredIds = { ids: [], scores: [] };
+        const delta =
+          db === null
+            ? none
+            : await timer
+                .mark("delta", searchDeltaDense(db, emb.vector))
+                .catch((e: unknown): ScoredIds => {
+                  log("warn", "delta vectors failed", c.get("requestId"), e);
+                  return none;
+                });
         body = {
           ...out(encodeVectorB64(emb.vector)),
           ...(delta.ids.length === 0

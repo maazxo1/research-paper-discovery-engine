@@ -9,6 +9,7 @@
  *   retrieve  lexical packs ∥ query embedding → dense clusters ∥ navigational id lookups
  *   rank      delta segment, filters, RRF, sort, page, facets (shape.ts)
  */
+
 import { PaperReader } from "@rpde/index-access";
 import { wireLists } from "@rpde/ranking";
 import { AccumulatorPool, retrieve, SERVER_BUDGET } from "@rpde/search";
@@ -17,6 +18,7 @@ import type { Embedder } from "../embed.js";
 import { EMBED_MODEL, embedderMatches } from "../embedder.js";
 import { visitor } from "../http/protect.js";
 import { type Ctx, log, openIndexOr503, prepareSearch, Timer } from "./common.js";
+import { newPapersDb } from "./delta.js";
 import { type ScoredIds, searchDeltaDense } from "./delta-dense.js";
 import { acceptFor } from "./filters.js";
 import { rerankConfig } from "./rerank-token.js";
@@ -82,8 +84,9 @@ export function searchRoute(deps: SearchDeps) {
       return [];
     });
 
+    const newPapers = newPapersDb(c.env);
     const deltaDense = vector
-      .then((v) => (v === null ? null : searchDeltaDense(c.env.DB, v)))
+      .then((v) => (v === null || newPapers === null ? null : searchDeltaDense(newPapers, v)))
       .catch((e: unknown): ScoredIds | null => {
         warn("delta vectors failed", e);
         return null;
@@ -114,7 +117,7 @@ export function searchRoute(deps: SearchDeps) {
 
     const body = await rankAndShape({
       idx,
-      db: c.env.DB,
+      db: newPapersDb(c.env),
       params,
       plan,
       filter,

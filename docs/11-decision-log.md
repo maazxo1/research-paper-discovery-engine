@@ -514,5 +514,25 @@
 - **Consequences:** + the first search on a new isolate is as correct as any other. + 6.3 MB instead of 12.5 MB, and 2 files instead of 33. − Receiving 4.2 MB costs an estimated 8–17 ms of CPU once per isolate (2–4 ms per MB, spikes 02 and 08), over the 10 ms limit for that one request. Requests of 13–20 ms on new isolates succeeded before, but this must be measured live; the deploy is rolled back if requests fail.
 - **Rejected:** *more chunks on the first request* (the same bytes and more, without the guarantee); *asking the browser to send the features* (a client could then forge filters and ranking inputs).
 
+## ADR-050: Searches read only the ids of new papers, and new papers have their own switch
+- **Status:** Accepted · 2026-12-26 (amends ADR-040). Tested locally; the CPU on Cloudflare is not confirmed yet.
+- **Context:** The first deploy of the 1M index (22:10 on 26 December) failed the CPU gate and was rolled back at 22:42 to the 98,821-paper version. p99 must be at most 9 ms for each endpoint:
+
+| Live measurement | embed p50 / p99 | rank p50 / p99 | rerank p99 |
+|---|---|---|---|
+| 400 searches with ranking details | 3 / **12** ms | 7 / **24** ms | 4 ms |
+| 200 searches as visitors send them | 2 / **15** ms | 6 / **17** ms | not run |
+
+  No Worker request failed or was stopped by Cloudflare. In the second run 3 searches failed or fell back to the server: two reads of index files took over 8 s, and one request failed on the network. The daily job had started right after the deploy, so 99 to 124 new papers were in D1. Every local test had run without any.
+- **Cause, rank:** each search fetched up to 50 new papers with their full abstracts (about 70 KB), parsed them and built cards, and showed a few at most.
+- **Cause, embed (likely):** code that runs for the first time in an isolate. On the dev PC the first call of the query parser costs 5 ms, the score table for new papers 2.8 ms and decoding their codes 1.5 ms; later calls cost under 0.5 ms each. Decoding a week's 6,000 papers would take 4–8 ms at every load, so this part would have grown daily.
+- **Decision:**
+  1. Ranking reads only id, field and subfield of new papers. Title, authors and the first 301 characters of the abstract are read afterwards, for the new papers on the page shown. If that read fails, the page is answered without new papers (`degraded: delta`).
+  2. `DELTA_SEARCH_ENABLED=1` includes new papers in searches. It is unset by default; collecting them does not depend on it.
+  3. The 1M index is measured first without new papers, and then with them. Each has to pass the same gate, which is unchanged.
+- **Open:** if embed still fails with new papers, their codes move to the browser, which scores the base index already (ADR-031).
+- **Consequences:** + the size of an abstract no longer matters to ranking. + a problem with new papers can be switched off without giving up the 1M index. − one more small D1 read when the page shows new papers. − after the rollback the 2-minute schedule still fires, but the old version has no handler for it: each run logs an error and collects nothing.
+- **Lesson:** a load test must include every data source that will be filled in production.
+
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).

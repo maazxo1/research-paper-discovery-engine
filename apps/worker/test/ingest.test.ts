@@ -384,6 +384,62 @@ describe("new papers in vector search", () => {
     expect((await found("quorbatic")).length).toBe(2);
   });
 
+  it("reads the text of new papers only for the page shown, and does without on failure", async () => {
+    await watermarkAt(NOW - DAY);
+    await runUntilIdle(fake(serve(papers(12))));
+    const embedder: Embedder = { embed: async () => ({ ok: false, reason: "budget" }) };
+    const cardIds: number[][] = [];
+    const search = async (over: Partial<Env>, failCards = false) => {
+      const DB = new Proxy(env.DB, {
+        get(db, k) {
+          if (k !== "prepare") return Reflect.get(db, k);
+          return (sql: string) => {
+            // The ranking queries must not fetch text: that is what cost the CPU (ADR-050).
+            if (!sql.includes("substr(abstract")) {
+              expect(sql).not.toMatch(/abstract|authors_json/);
+              return db.prepare(sql);
+            }
+            if (failCards) throw new Error("cards down");
+            const st = db.prepare(sql);
+            return {
+              bind: (ids: string) => {
+                cardIds.push(JSON.parse(ids) as number[]);
+                return st.bind(ids);
+              },
+            };
+          };
+        },
+      });
+      const ctx = createExecutionContext();
+      const res = await createApp({ embedder: () => embedder }).fetch(
+        new Request("https://rpde.test/v1/search?q=quorbatic&size=5"),
+        { ...env, DB, ...over },
+        ctx,
+      );
+      await waitOnExecutionContext(ctx);
+      expect(res.status).toBe(200);
+      return (await res.json()) as {
+        degraded: string[];
+        results: { doc: number; is_new: boolean; card: unknown }[];
+      };
+    };
+
+    const page = await search({});
+    const shown = page.results.filter((r) => r.is_new).map((r) => r.doc);
+    expect(shown).toHaveLength(5);
+    expect(cardIds).toEqual([shown]);
+    expect(page.results.every((r) => r.card !== null || !r.is_new)).toBe(true);
+
+    const failed = await search({}, true);
+    expect(failed.degraded).toContain("delta");
+    expect(failed.results.some((r) => r.is_new)).toBe(false);
+
+    // Switched off, new papers are left out and that is not a fault.
+    const off = await search({ DELTA_SEARCH_ENABLED: "0" });
+    expect(off.degraded).not.toContain("delta");
+    expect(off.results.some((r) => r.is_new)).toBe(false);
+  });
+
   it("refuses candidate ids outside the delta range", async () => {
     const ctx = createExecutionContext();
     const res = await createApp().fetch(
