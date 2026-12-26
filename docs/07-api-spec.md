@@ -1,7 +1,7 @@
 # 07 — API Specification (v1)
 
 Two surfaces:
-1. **Worker API** (`/v1/*`): dynamic, counts toward the 100k requests/day. Defined with Zod in `packages/contracts`. The **OpenAPI 3.1** document is generated at build time (`/v1/openapi.json`).
+1. **Worker API** (`/v1/*`): dynamic, counts toward the 100k requests/day. Inputs are validated with Zod next to each route (`apps/worker/src`). An OpenAPI document is planned (Phase 6).
 2. **Static index** (`/idx/*`): immutable binary files read directly by the browser through `@rpde/index-format`. These cost nothing. The format is specified in [04](04-storage-and-index-format.md).
 
 ## 1. Conventions
@@ -123,8 +123,8 @@ The run token limits the calls of a run ([16](16-deep-search.md) §4).
 | Result card (title, first authors, venue, year, cites, snippet) | `/idx/vN/card/c{id>>9}.bin` |
 | Paper record | `/idx/vN/docs/b{id>>9}.bin` |
 | References, citations, similar | `/idx/vN/graph/g{id>>9}.bin` |
-| Author / topic / venue | `/idx/vN/ent/…` |
-| Autocomplete | `/idx/vN/suggest/{prefix}.bin` |
+| Author / topic / venue | `/idx/vN/ent/…` (planned) |
+| Autocomplete | `/idx/vN/suggest/{prefix}.bin` (the files are built; the app does not use them yet) |
 
 ### `GET /v1/papers/{key}` (Worker, optional)
 The same data as JSON for **third-party API consumers** (the SPA does not use it). Rate-limited to 30/min per IP. `?include=refs,cites,similar`. Delta papers are served from D1.
@@ -132,7 +132,9 @@ The same data as JSON for **third-party API consumers** (the SPA does not use it
 ### `GET /v1/papers/{key}/cite?format=bibtex|ris|csl`
 Citation export, generated in the browser for static papers. The Worker endpoint exists for scripts.
 
-## 5. Auth and user data
+## 5. Auth and user data (planned, Phase 5)
+None of these endpoints exists yet. The D1 tables do.
+
 | Endpoint | Description |
 |---|---|
 | `GET /v1/auth/github` | Starts OAuth (state + PKCE stored in a short-lived signed cookie) |
@@ -147,7 +149,6 @@ Citation export, generated in the browser for static papers. The Worker endpoint
 | `GET /v1/feed` | Personalised recommendations from the library vectors ([06](06-search-ranking.md) §11) |
 | `GET/POST/DELETE /v1/saved-searches` | Manage saved searches. Each has a private `feed_url`. |
 | `GET /v1/feeds/{feed_token}.xml` | Atom feed of new matching papers (no cookie, token-authenticated) |
-| `POST /v1/events` | Batched client events `[{type: impression\|click\|save, qh, key, pos, ts}]` (≤ 50, sent with `sendBeacon`). Aggregated in EventDO. |
 
 ## 6. Operations
 | Endpoint | Auth | Description |
@@ -159,12 +160,11 @@ The status token is the Worker secret `ADMIN_TOKEN` (at least 32 characters), se
 
 The weekly merge does not go through the API: it reads and purges the delta with `wrangler d1 execute` (ADR-042).
 
-## 7. Rate limits (enforced in BudgetDO)
-| Class | Anonymous (per IP) | Signed-in (per user) |
+## 7. Rate limits
+| Class | Limit | Status |
 |---|---|---|
-| `/v1/search`, and one search = one `/v1/search/embed` + one `/v1/search/rank` | 30/min, 1,000/day | 90/min, 3,000/day |
-| `/v1/search/rerank` | 1 per `rerank_token` (tokens are only issued with searches) | same |
-| `/v1/papers/*` (API) | 30/min | 60/min |
-| `/v1/deep` | not allowed | 3 runs/day (unlimited with BYOK, still 20/day) |
-| `/v1/events` | 60/min | 120/min |
-| `/v1/feeds/*` | 10/min per token | — |
+| `/v1/search/rerank` | 30 a minute per IP, and once per `rerank_token` | Enforced in BudgetDO |
+| Workers AI calls | The day's budget of each bucket ([06](06-search-ranking.md) §10) | Enforced in BudgetDO |
+| `/v1/deep/*` | 3 runs a day per IP, and fixed calls per run ([16](16-deep-search.md) §4) | Planned with Deep Search |
+| One search (`/embed` + `/rank`, or `GET /v1/search`) | 30 a minute per IP | Planned |
+| `/v1/papers/*` | 30 a minute per IP | Planned |

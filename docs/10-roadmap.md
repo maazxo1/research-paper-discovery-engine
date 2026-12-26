@@ -28,7 +28,7 @@
 | **2. Lexical + dense search** | 2 weeks | Score-at-a-time lexical, IVF build + query, embedder bake-off (ADR-009), RRF, `/v1/search` quick mode, search UI, eval harness + LitSearch mapping | Ablation rows A–C filled. ANN recall ≥ 0.93. **Amended by ADR-031** (spike 08 showed in-Worker retrieval cannot fit 10 ms): retrieval runs in the browser; on Cloudflare, `/v1/search/embed` and `/v1/search/rank` each have `cpuTime` p99 ≤ 9 ms with zero failures over 400 searches; LitSearch C0 unchanged; first search ≤ 1.5 s and repeat ≤ 400 ms (median, 4G, real browser); ≤ 50 ms of script per frame at 4× CPU. **Passed 2026-12-23** ([Worker](results/cloudflare-exit-check.md), [browser](results/split-search-live.md)). |
 | **3. Full corpus + graph + LTR** | 2–3 weeks | Bootstrap ~1M corpus, local-GPU embeddings, graph metrics, CSR + similar, graph view, citation expansion (Deep only), CitCtx dataset, LTR training + TS evaluator + parity, adaptive cross-encoder, BudgetDO | Production deploy of the first full index (format v2). Rows D–H filled. Budget simulation green. |
 | **4. Freshness + ops** | 1–2 weeks | Daily delta cron (resumable), delta retrieval, compaction workflow end to end, canary, admin status, runbooks rehearsed (rollback drill) | One full weekly cycle completed automatically. |
-| **5. Advanced features** | 2–3 weeks | Retractions, Deep Search (DO + streaming + Turnstile + BYOK), GitHub login + libraries + feeds, Ask with citation verification | Rows I–K filled. Deep p95 ≤ 60 s. |
+| **5. Advanced features** | 2–3 weeks | Retractions, Deep Search ([16](16-deep-search.md): run by the browser), GitHub login + libraries + feeds, Ask with citation verification | Rows I–K filled. Deep p95 ≤ 60 s. |
 | **6. Hardening + report** | 1–2 weeks | Load test, accessibility audit, security review, storage-engine experiments ([08](08-evaluation-plan.md) §6), final report + demo script | All NFRs measured. Report complete. |
 
 ## 3. Course-report deliverables checklist
@@ -49,9 +49,10 @@
 | Search path exceeds 10 ms CPU | M | H | Phase-0 spike. Work-unit governor. Escape hatches: lower nprobe, client-assisted lexical, split Worker. |
 | Static-asset limits (total size, file count) stricter than expected | M | H | Phase-0 spike. Merge structures into fewer files. Shrink to ~700k papers. |
 | Local GPU ↔ Workers AI embedding mismatch | M | M | Parity gate. Fall back to drip-embedding via cron. |
-| Neuron costs higher than estimated | M | M | Adaptive rerank, cheaper models, BYOK for Deep/Ask |
+| Neuron costs higher than estimated | M | M | Daily budget per feature; each feature stops on its own when its budget is spent |
 | OpenAlex snapshot scan too slow or heavy on free compute | L | M | Measured (spike 06): light-column scan ~15 min; full records via the API in 1 day with a free key (ADR-024). arXiv-only fallback corpus. |
-| Licensing of reconstructed abstracts | L | M | Policy in [05](05-data-pipeline.md) §9. `PUBLIC_ABSTRACTS=arxiv_only` flag. |
-| LLM-judge bias in eval | M | H | Two judges + human κ audit. Judges used only for system comparison. |
+| Licensing of reconstructed abstracts | L | M | Policy in [05](05-data-pipeline.md) §9. The data repository is private. |
+| LLM-judge bias in eval | M | H | Judge checked against public expert grades (CSFCube, TREC-COVID). Used only for system comparison. |
+| A Workers AI model is retired | M | H | The daily site check opens an issue. Search keeps working on keywords. Runbook for changing the embedder ([09](09-deployment-ops.md) §7). |
 | Scope creep | H | H | MVP cut line. Phases gated by exit criteria. |
 | Free-tier terms change | L | H | No payment method, so it fails closed. Design documented for migration ([14](14-appendix-scale-up-variant.md)). |

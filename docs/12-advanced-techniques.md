@@ -28,7 +28,7 @@
 | T18 | Semantic query cache | Low–Med | Low | 3 |
 | T19 | Managed Cloudflare AI Search as a baseline | Med (eval) | Low | 3 |
 
-**Recommended scope:** do all of Tier 1, choose 3–4 from Tier 2 (suggest T8, T9, T12, T13), and treat Tier 3 as stretch goals.
+**This table is the original assessment.** §0.1 says what was built, what is planned and what was dropped.
 
 ## 0.1 Zero-cost adaptation (normative, overrides the per-item "Design" notes below)
 The research below was written before the $0 decision (ADR-014). Each technique is implemented as follows in the current architecture ([03](03-architecture.md)):
@@ -38,21 +38,21 @@ The research below was written before the $0 decision (ADR-014). Each technique 
 | T1 Full-text passages | GROBID runs **offline** (Docker on GitHub Actions or a laptop) for a **~10–20k OA paper subset**. Passages go into an extra static segment (`/idx/vN/pas/…`, same formats as the doc store, lexical and IVF index) **only if the file budget allows**. Otherwise defer. | Phase 5+, optional |
 | T2 Ask mode | An answer from the graded abstracts, each sentence checked against what it cites ([16](16-deep-search.md) §7). | Phase 5 |
 | T3 Citation intent | Offline (S2 contexts or a classifier on the local GPU). Intent counts stored as columns and contexts in graph blocks (format v2). | Optional |
-| T4 Retractions | Daily CSV in the cron → D1 `retractions` overlay → `flags.retracted` at compaction | Phase 5 (first item) |
+| T4 Retractions | The Retraction Watch list is applied at every index build ([05](05-data-pipeline.md)); search hides retracted papers and their pages say so | **Built** |
 | T5 Global IDF | **Built in.** A single static index has global statistics by construction. `fts5vocab` is unnecessary. | Done by design |
-| T6 UMBRELA judging | Open-weight LLMs on the **local GPU** (0 neurons) | Phase 2–3 |
-| T7 Lakehouse | EventDO aggregates → weekly export → DuckDB/Parquet offline (ADR-018). No Pipelines or R2 SQL. | Phase 4 |
-| T8 ULTR + interleaving | From EventDO aggregates (impressions and clicks per position), propensities from 2% swap randomisation | Post-launch |
+| T6 UMBRELA judging | Qwen3-8B on the **local GPU** (0 neurons), checked against public expert grades (ADR-035) | **Built** |
+| T7 Lakehouse | The corpus itself is Parquet queried with DuckDB. Usage analytics are dropped: the site records no clicks | Partly |
+| T8 ULTR + interleaving | Dropped: needs far more traffic than a course project gets | — |
 | T9 Knowledge graph | Offline extraction (fine-tuned SciERC/SciER model on the local GPU). Entities as static `ent/` blocks + an entity column. | Optional |
 | T10 SciNCL fine-tune | Local GPU (SciBERT-size, fits 8 GB). Only affects `similar` (ADR-013). | Optional |
-| T11 Listwise LLM rerank | Deep mode only, within the budget or BYOK | Phase 5 |
+| T11 Listwise LLM rerank | Deep Search only: papers are graded one by one instead ([16](16-deep-search.md)) | Phase 5 |
 | T12 Emerging trends | Offline monthly clustering of the stored vectors → static topic blocks | Optional |
-| T13 Experts + reading paths | Author vectors offline → static. Reading paths computed in the browser over CSR. | Phase 5 |
+| T13 Experts + reading paths | Author vectors offline → static. Reading paths computed in the browser over CSR (**built**). Experts not started. | Phase 5 |
 | T14 Dimension reduction | **Measured and rejected for bge-m3:** PCA to 128-d kept 67% of the variance and lost recall; the index uses 1024-bit sign codes scored against the float query instead ([04](04-storage-and-index-format.md) §8.1, ADR-027). Revisit: Qwen3-Embedding (ADR-030) is Matryoshka-trained (output dimensions 32–1024), so a shorter probe vector may now hold up | Done (measured) |
 | T15 QPP adaptive rerank | **Tested and dropped** ([06](06-search-ranking.md) §7, ADR-039): the rule skipped no query and its signals did not predict the gain. | Phase 3 |
 | T16 Spelling | Vocabulary + df collected by the index builder (format v2 has no dictionary file). The SymSpell index is built at compaction as a static file read by the browser. | Optional |
-| T17 Contradiction / novelty | Deep-mode extension, BYOK recommended | Stretch |
-| T18 Semantic query cache | Dropped (no free KV write budget) | — |
+| T17 Contradiction / novelty | Deep Search extension | Stretch |
+| T18 Semantic query cache | Dropped (exact repeats are cached; near-repeats risk wrong results) | — |
 | T19 AI Search baseline | Only if it is available on Free within limits on a small subset. Otherwise skip. | Optional |
 
 ---

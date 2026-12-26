@@ -29,33 +29,30 @@
 
 | Resource | Free limit | Our allocation |
 |---|---|---|
-| Worker requests | 100,000/day | ≤ 60k searches + ≤ 10k other (auth, library, deep) + headroom |
+| Worker requests | 100,000/day | ≤ 45k searches (two requests each, three with reranking) + headroom |
 | Worker CPU | 10 ms/invocation (I/O wait excluded) | Search path target ≤ 8 ms p99 ([06](06-search-ranking.md) §9) |
 | Subrequests | **50 per invocation, and asset reads count** (spike 02) | ≤ 30 asset reads + ≤ 3 AI + 1 D1 + 1 DO per search (ADR-025, proposed) |
 | Static assets | 20,000 files/version, 25 MiB/file, requests free and unlimited | ~19k files, ~1.9 GB index + SPA ([04](04-storage-and-index-format.md) §2) |
-| D1 | 5 GB total, **5M rows read/day**, **100k rows written/day** | Writes: delta ≤ 20k/day (3 rows/paper measured), users/libraries ≤ 5k/day. Reads: ≤ 60 rows/search average via packed vectors, a match guard and edge caching (ADR-022). |
-| Durable Objects (SQLite) | 5 GB, 5M reads / 100k writes per day | Budget counters, Deep Search state, event aggregation |
-| KV | small daily write quota | Feature flags only (≤ 10 writes/day) |
+| D1 | 5 GB total, **5M rows read/day**, **100k rows written/day** | Writes: delta ≤ 20k/day (3 rows/paper measured), users/libraries ≤ 5k/day (planned). Reads: ≤ 60 rows/search average via packed vectors, a match guard and edge caching (ADR-022). |
+| Durable Objects (SQLite) | 5 GB, 5M reads / 100k writes per day | AI budgets, rate limits, single-use tokens |
 | Workers AI | 10,000 Neurons/day | Embeddings ~1,300 · rerank ~2,800 · Deep/Ask ~5,500 · reserve ~400 ([06](06-search-ranking.md) §10, measured in spike 04) |
 | GitHub Actions | free on public repos | Weekly compaction, CI, daily canary |
 | Developer PC | RTX 4060 (8 GB), 16 GB RAM | One-time bulk embedding, LLM judging, model training (ADR-023) |
 | GitHub releases (private repo) | free hosting | Durable corpus Parquet + vectors (see licensing note in [05](05-data-pipeline.md) §9) |
 
-Not used: Vectorize (5M stored dims ≈ 4.9k papers), R2 (may need a payment method on file), Containers, Pipelines, Email (not free or not needed).
+Not used: KV (nothing needs it), Vectorize (5M stored dims ≈ 4.9k papers), R2 (may need a payment method on file), Containers, Pipelines, Email (not free or not needed).
 
 ## 4. System context (C4 level 1)
 
 ```mermaid
 flowchart LR
   U[Researcher - Browser] -->|HTTPS| E[RPDE on Cloudflare Edge]
-  E -->|daily delta| OA[(OpenAlex API)]
-  E -->|daily OAI-PMH| AX[(arXiv export)]
-  E -->|daily CSV| RW[(Crossref Retraction Watch)]
-  E -->|OAuth| GHO[GitHub OAuth]
+  E -->|daily new papers| AX[(arXiv API)]
   GA[GitHub Actions - weekly compaction] -->|wrangler deploy| E
   GA <--> HF[(Private GitHub releases)]
   KG[Local GPU - embeddings, judging] --> HF
-  GA -->|snapshot scan| OAS[(OpenAlex S3 snapshot)]
+  GA -->|recent journal papers| OA[(OpenAlex API)]
+  GA -->|retraction list| RW[(Crossref Retraction Watch)]
 ```
 
 ## 5. Containers (C4 level 2)
@@ -71,29 +68,26 @@ flowchart TB
     AS[(Static Assets: SPA + /idx/manifest.json + index segments)]
     W[rpde-worker: Hono API]
     BDO[BudgetDO]
-    EDO[EventDO]
-    D1[(D1 rpde-db: delta_papers + FTS5, users, libraries)]
+    D1[(D1 rpde-db: delta_papers + FTS5, caches)]
     AI[Workers AI]
-    KV[(KV FLAGS)]
-    CR[Cron Trigger daily]
+    CR[Cron Trigger every 2 min]
   end
 
   SPA --> RL
-  RL -->|search retrieval, cards, paper, graph, suggest| AS
-  SPA -->|/v1/search/embed, /v1/search/rank, /v1/deep, /v1/me| W
+  RL -->|search retrieval, cards, paper, graph| AS
+  SPA -->|/v1/search/embed, /v1/search/rank, /v1/search/rerank| W
   W -->|ASSETS binding| AS
-  W --> D1 & AI & KV & BDO & EDO
+  W --> D1 & AI & BDO
   CR --> W
 ```
 
 | Container | Tech | Responsibility |
 |---|---|---|
-| **SPA** | React 19, Vite, TanStack Router/Query, Tailwind | UI. Runs search **retrieval** itself (ADR-031) and calls the Worker only for the query embedding, ranking, auth, user data and Deep Search. |
+| **SPA** | React 19, Vite, TanStack Router/Query, Tailwind | UI. Runs search **retrieval** itself (ADR-031) and calls the Worker only for the query embedding, ranking, reranking and (planned) Deep Search and user data. |
 | **index-reader** | TS packages `@rpde/index-format`, `@rpde/index-access`, `@rpde/search` (shared with the Worker) | Decodes the index files in the browser and runs the lexical and dense engines over them |
-| **rpde-worker** | Hono, Zod, `@hono/zod-openapi` | `/v1/*` API, cron handler, Durable Object classes |
+| **rpde-worker** | Hono, Zod | `/v1/*` API, cron handler, Durable Object classes |
 | **BudgetDO** | SQLite DO, single global instance | Atomic daily budgets (neurons per feature, per-user quotas, IP rate limits) |
-| **EventDO** | SQLite DO, sharded ×4 | Aggregates search/click events (counts, impressions per position). Pulled weekly by CI for learning-to-rank from clicks. |
-| **D1 `rpde-db`** | SQLite | Mutable data only: delta papers, users, sessions, libraries, saved searches, deep-run results |
+| **D1 `rpde-db`** | SQLite | Mutable data only: delta papers, harvest state, retractions, query-embedding cache. Tables for users and libraries exist but are not used yet |
 | **Static assets** | Workers Static Assets | The **immutable index**, versioned by deploy |
 | **Offline pipeline** | Python (uv) + TS index builder (Node 22) | Data prep, embeddings, graph metrics, LTR, index build, eval |
 
@@ -109,7 +103,9 @@ The full specification is in [04](04-storage-and-index-format.md). In summary:
 | Card store (blocks of 512) | Title, first authors, venue, year, snippet | Browser (result cards), Worker (separate rerank call) |
 | Doc store (blocks of 512) | Full record: abstract, authors, IDs, links | Browser (paper page) |
 | CSR graph (out/in) + similar | Citations, references, neighbours | Browser (graph, paper page, Deep Search citation expansion) |
-| ID map, suggest, authors, topics | Lookups and autocomplete | Browser |
+| ID map | Paper key → doc ID | Browser, Worker |
+| Suggest | Autocomplete (files are built; the app does not use them yet) | — |
+| Authors, topics, venues | Entity pages (format defined, files not built yet) | — |
 
 **Read-path rule (ADR-025, measured in spikes 02 and 08):** asset reads count toward the 50-subrequest cap, `Range` is ignored, and receiving data costs ~3.5–4 ms CPU per MB on Cloudflare. Retrieval over ~1.2 MB plus scoring came to ~15–20 ms of Worker CPU (spike 08), over the 10 ms Workers Free limit. So **retrieval runs in the browser** (ADR-031), where static reads are free and there is no CPU limit; the Worker only embeds the query and ranks the candidate ids. Everything used only for display is also read by the browser.
 
@@ -189,7 +185,7 @@ New papers from D1 → appended to the corpus → citation scores, clusters and 
 | Browser HTTP cache | Index files (`Cache-Control: public, max-age=31536000, immutable`, version in the path, set by `_headers`); `/idx/manifest.json` `max-age=60, must-revalidate`; query vectors (`private, max-age=86400`) | Content never changes for a given version; the deploy step refuses to reuse a version number for different files |
 | CDN edge | Static assets | Automatic |
 | Isolate memory (LRU, ≤ 64 MB) | Dictionary root, centroids, LTR model, hot column chunks and postings packs | Warm isolates skip most fetches |
-| Query result cache | None server-side (KV write quota is too small) | The browser caches the last 50 result pages in IndexedDB |
+| Query result cache | None server-side | The page keeps results in memory for a minute (TanStack Query); index files and query vectors come from the browser's HTTP cache |
 
 ### 8.2 Consistency
 - Index: immutable per version, and code and index are deployed atomically.
@@ -209,11 +205,13 @@ New papers from D1 → appended to the corpus → citation scores, clusters and 
 | D1 error/timeout (300 ms) | Base index only | `degraded:["delta"]` |
 | Asset fetch failure (single file) | Skip that cluster/pack, log it | `partial:true` |
 | CPU guard (work-unit counter over budget) | Stop candidate expansion early | `degraded:["depth"]` |
-| Deep budget exhausted | 429 with `retry-after` to 00:00 UTC, or use BYOK | — |
+| Deep budget exhausted | 429 with `retry-after` to 00:00 UTC (planned with Deep Search) | — |
 | Daily request cap reached (Cloudflare 1027 error) | SPA shows "search paused, paper browsing still works" (static paths keep working) | — |
 
 ### 8.4 Security
-GitHub OAuth (state + PKCE), HttpOnly/Secure/SameSite=Lax session cookie, sessions in D1, CSRF protection via SameSite + origin check, strict CSP, Turnstile on Deep/Ask, per-IP and per-user rate limits in BudgetDO, Zod validation with bounds, the FTS5 query compiled from the AST (never raw input), and no secrets in the browser except the user's own BYOK key. Details are in [13](13-engineering-standards.md) §8.
+**Built:** Zod validation with size limits on every request body, the FTS5 query compiled from the AST (never raw input), signed single-use rerank tokens, a per-IP limit on reranking, daily AI budgets, a constant-time check of the operator token, and no secrets in the browser.
+
+**Planned:** per-IP limits on the search endpoints, a Content-Security-Policy and the other security headers, and, with accounts, GitHub OAuth (state + PKCE), HttpOnly session cookies and an origin check. Details are in [13](13-engineering-standards.md) §8.
 
 ### 8.5 Observability
 Structured JSON logs with `request_id`, `index_version`, per-stage timing, `work_units` and degraded flags. The `Server-Timing` header shows stage timing in the browser. A daily **canary** GitHub Action runs 20 fixed searches against production the way a visitor's browser does (failures open an issue). `/v1/health` and `/v1/admin/status` report budgets, delta size and index version.
@@ -223,18 +221,18 @@ Structured JSON logs with `request_id`, `index_version`, per-stage timing, `work
 |---|---|---|---|
 | Papers | ~1M | ~1.1–1.2M (file-count bound) | Merge structures into fewer files (doc blocks embed CSR/sim), 1024-doc blocks → ~2M. Beyond that, see [14](14-appendix-scale-up-variant.md). |
 | Searches/day | — | ~45k (request cap; two Worker requests per search, ADR-031), ~3k reranked (neurons) | Rerank every first page until the bucket is empty, then keep the ranker's order ([06](06-search-ranking.md) §7) |
-| Deep runs/day | — | 26–47 shared ([16](16-deep-search.md) §5) | BYOK unlimited |
+| Deep runs/day (planned) | — | 26–47 shared ([16](16-deep-search.md) §5) | — |
 | New papers/day | ~1.5k | ~5k (D1 write budget) | Twice-weekly compaction |
 
 ## 10. Technology stack
 | Layer | Choice | Why |
 |---|---|---|
-| Language (edge, web, index builder) | TypeScript 5.x, `strict` | One language for the format writers and readers. No tokenizer skew. |
-| Edge framework | Hono + Zod + `@hono/zod-openapi` | Small, fast, OpenAPI generated from schemas |
-| Frontend | React 19 + Vite + TanStack Router/Query + Tailwind + sigma.js | Mature, static-hostable |
-| Data/ML (offline) | Python 3.12, uv, DuckDB, Polars, NumPy/SciPy, faiss-cpu (k-means), LightGBM, sentence-transformers | Best ecosystem for batch data + ML |
+| Language (edge, web, index builder) | TypeScript 7, `strict` | One language for the format writers and readers. No tokenizer skew. |
+| Edge framework | Hono + Zod | Small and fast; `zod/mini` keeps the bundle small |
+| Frontend | React 19 + Vite + TanStack Router/Query + Tailwind + d3-force | Mature, static-hostable |
+| Data/ML (offline) | Python 3.12, uv, DuckDB, PyArrow, NumPy/SciPy, faiss-cpu (k-means), LightGBM, sentence-transformers | Best ecosystem for batch data + ML |
 | Monorepo | pnpm workspaces + Turborepo | Cached builds, task graph |
-| Quality | Biome (lint+format), tsc, Vitest + `@cloudflare/vitest-pool-workers`, fast-check, Playwright; ruff, mypy, pytest | See [13](13-engineering-standards.md) |
+| Quality | Biome (lint+format), tsc, Vitest + `@cloudflare/vitest-plugin`, fast-check, Playwright; ruff, mypy, pytest | See [13](13-engineering-standards.md) |
 | CI/CD | GitHub Actions | Free on public repos |
 
 ## 11. Repository layout
@@ -249,13 +247,13 @@ rpde/
 │  ├─ tokenizer/              # normaliser, tokenizer, stopwords, stemmer, bigrams
 │  ├─ query-parser/           # fielded syntax → AST → plan (+ FTS5 compiler for the delta)
 │  ├─ ranking/                # RRF, features, GBDT evaluator, diversification, blend
-│  ├─ budget/                 # budget types + client for BudgetDO
-│  └─ contracts/              # Zod schemas shared by API and SPA (source of OpenAPI)
+│  ├─ search/                 # lexical + dense engines, fusion, citation expansion
+│  └─ index-access/           # opening an index, paper reader, read budgets
 ├─ tools/
 │  ├─ index-builder/          # Node CLI: parquet → /idx/vN
+│  ├─ eval-runner/            # evaluation with the production engines, probes, cache warming
 │  └─ bench/                  # CPU/work-unit benchmarks in workerd
 ├─ pipeline/                  # Python: ingest, dedup, embed, graph, ltr, eval (uv project)
-├─ infra/                     # scripts: create D1/KV, seed, secrets checklist
 ├─ docs/                      # this documentation
-└─ .github/workflows/         # ci.yml, weekly.yml, canary.yml, codeql.yml
+└─ .github/workflows/         # ci.yml, weekly.yml, canary.yml
 ```

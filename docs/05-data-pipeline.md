@@ -1,6 +1,6 @@
 # 05 — Data Pipeline: Sourcing, Processing, Index Build, Freshness
 
-All batch work runs on **free compute**: the developer's PC (RTX 4060 GPU) and GitHub Actions (public repo). Durable intermediate data lives in **Hugging Face Datasets**, versioned by git revision. The only Cloudflare-side ingestion is the small daily delta.
+All batch work runs on **free compute**: the developer's PC (RTX 4060 GPU) and GitHub Actions (public repo). The state between weekly runs lives in the releases of a **private GitHub repository** (ADR-042). The only Cloudflare-side ingestion is the small daily delta.
 
 ```mermaid
 flowchart TB
@@ -84,14 +84,14 @@ WHERE primary_topic.field.id = 'https://openalex.org/fields/17'      -- Computer
 - **Matching:** title 3-shingle Jaccard ≥ 0.90 ∧ |Δyear| ≤ 2 ∧ (same first author ∨ ≥ 50% surname overlap).
 - **Clustering:** union-find over matched pairs. Canonical = the published version (venue + DOI), else the most cited. Merge reference sets, and redirect citations to the canonical paper.
 - **Aliases:** all member IDs go into the ID map (§4 of [04](04-storage-and-index-format.md)), so any identifier resolves.
-- **Quality:** a hand-labelled 300-pair set. Report precision and recall ([08](08-evaluation-plan.md)).
+- **Quality:** checked by gates (no duplicate DOI or arXiv id, every benchmark paper still present), not by hand-labelled pairs.
 
 ## 5. Embeddings
 | Step | Detail |
 |---|---|
 | Model | **Qwen3-Embedding-0.6B** (ADR-030), the bake-off winner among models that exist **both** on Workers AI **and** as open weights ([08](08-evaluation-plan.md) §5, [results](results/embedder-bakeoff.md)). Defined once in `pipeline/src/rpde_pipeline/embed.py` (`EMBEDDER`); every cached matrix carries a `*.meta.json` tag (model, prompt, max length) and is reused only for an exact match, because two models' vectors have the same shape |
 | Input | `"{title}. {abstract}"`, `max_seq_length` **1024** (not 512: Workers AI reads past 512, and a 512 cut drops worst-case parity to 0.98; spike 05). Query side: the model's query instruction, if any. |
-| Bulk run | Once, on the developer PC's RTX 4060 (`uv run rpde embed`, sentence-transformers, fp16, CLS pooling, L2-normalised, **batch size 16** to stay inside 8 GB VRAM), checkpointing every 50k rows so it can resume. **Measured: 84 papers/s, ~3.3 h for 1M** (spike 05). |
+| Bulk run | Once, on the developer PC's RTX 4060 (`uv run rpde embed`, sentence-transformers, fp16, last-token pooling, L2-normalised, **batch size 16** to stay inside 8 GB VRAM), saving every 4,096 papers so it can resume. **Measured on the full corpus: 60–140 papers/s falling to ~35 as abstracts get longer.** |
 | **Parity check (gate)** | 1,000 random papers embedded on both the local GPU and Workers AI. Require **mean cosine ≥ 0.99 and min ≥ 0.97**. If it fails: fix tokenisation/pooling/normalisation, else fall back to drip-embedding on Workers AI (≈ 560k neurons for 1M papers: ~56 days of the entire free quota, so months alongside search; run by cron). |
 | Storage | `vectors.f16.npy` (one row per corpus row) in the private data repository's releases |
 | Daily | New papers embedded via Workers AI in the cron (~1.5k/day ≈ 850 neurons at 0.56/paper, measured in spike 04) |
@@ -163,8 +163,8 @@ Code: `pipeline/src/rpde_pipeline/weekly/`. The pipeline output of the live inde
 ## 9. Licensing and data governance
 - **Abstract redistribution:** OpenAlex deliberately does not ship plaintext abstracts. Our policy:
   1. arXiv abstracts (CC0) are displayed and indexed.
-  2. For non-arXiv papers, the abstract is **indexed** (used to build the search index) and **displayed with a link to the source**. The **HF dataset holding reconstructed abstracts is private**, and the public dataset contains IDs, metadata and vectors only.
-  3. A config flag `PUBLIC_ABSTRACTS=arxiv_only` can remove non-arXiv abstracts from the doc store if required.
+  2. For non-arXiv papers, the abstract is **indexed** (used to build the search index) and **displayed with a link to the source**. The **data repository, which holds reconstructed abstracts, is private**.
+  3. If a publisher objects, its abstracts can be left out of the doc store at the next weekly build.
 - **Attribution page** (`/about/data`, linked from every footer): OpenAlex (CC0, citation), arXiv (acknowledgement), Crossref/Retraction Watch, and LitSearch/S2ORC (ODC-By 1.0: attribution required; the site footer carries it on every page).
 - **Lineage:** every built index records its snapshot name and the git SHA in `manifest.json`.
 - **PII:** none in the corpus beyond public author names. User data lives only in D1 (§13 of [04](04-storage-and-index-format.md)).

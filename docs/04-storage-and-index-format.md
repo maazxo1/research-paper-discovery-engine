@@ -35,7 +35,7 @@ erDiagram
 | EXTERNAL_ID | ID map (§10) | `delta_papers.doi`, `arxiv_id`, `openalex_id` |
 | AUTHOR, VENUE, TOPIC | Entity blocks (§11) | — |
 | USER, LIBRARY, SAVED_SEARCH | — | D1 (§13) |
-| Budgets, events, deep runs | — | Durable Objects (§14), D1 |
+| Budgets, rate limits | — | Durable Object (§14) |
 
 ## 2. Segment layout and file budget (format v2, ≈ 1M papers)
 Format v2 (ADR-025) is designed around what [spike 02](spikes/spike-02-static-assets.md) measured on Workers Free: every `ASSETS.fetch` counts toward the **50-subrequest** cap, `Range` is ignored (each read costs the whole file), and receiving data costs **~1.5–2 ms CPU per MB**. Each file therefore has one reader: the **Worker** (W) reads only what candidate generation and ranking need, and the **browser** (B) reads everything used for display, which is free, unlimited and kept by the HTTP cache. Format v1 was never built.
@@ -323,6 +323,8 @@ Key = `xxhash64("doi:" + lower(doi))` (a `https://doi.org/` or `doi:` prefix is 
 - Author external IDs (OpenAlex A-ids) → entity IDs through the same ID-map mechanism (`"oa:A" + n`).
 
 ## 12. Suggest (`suggest/{prefix}.bin`, kind 12)
+**Not used yet:** the builder writes these files (papers only), but the web app has no autocomplete.
+
 Partitioned by the first 2 normalised characters (≈ 260 files, merging rare prefixes). Entries are sorted by weight descending, ties by label: `(label string, kind u8 [paper|author|topic|venue], ref u32, weight u16)`. Up to 2,000 per file; the payload is raw-deflated. The browser filters by the full typed prefix.
 
 ## 13. D1 schema (`rpde-db`, mutable data only)
@@ -372,7 +374,7 @@ CREATE TABLE delta_stats (k TEXT PRIMARY KEY, v INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE query_embed_cache (key TEXT PRIMARY KEY, vec BLOB NOT NULL, created INTEGER NOT NULL) WITHOUT ROWID;
 CREATE INDEX ix_query_embed_created ON query_embed_cache(created);
 
--- ===== users =====
+-- ===== users (planned: these tables exist but nothing uses them yet) =====
 CREATE TABLE users (
   id TEXT PRIMARY KEY,                        -- uuid v7
   github_id INTEGER UNIQUE NOT NULL, login TEXT NOT NULL, display_name TEXT,
@@ -402,6 +404,7 @@ CREATE TABLE saved_searches (
   query TEXT NOT NULL, filters_json TEXT, feed_token TEXT UNIQUE NOT NULL,   -- for private RSS URL
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+-- unused: Deep Search keeps its state in the page (ADR-043)
 CREATE TABLE deep_runs (
   id TEXT PRIMARY KEY, user_id TEXT, mode TEXT NOT NULL CHECK (mode IN ('deep','ask')),
   question TEXT NOT NULL, status TEXT NOT NULL, result_json TEXT,
@@ -413,8 +416,7 @@ CREATE TABLE deep_runs (
 ## 14. Durable Object storage
 | DO | Tables (SQLite) | Key |
 |---|---|---|
-| `BudgetDO` (singleton `"global"`) | `budget(day, bucket, used, cap)`, `quota(day, subject, feature, used)`, `rate(subject, window_start, count)` | Atomic reserve/reconcile. Rows older than 7 days are purged by an alarm. |
-| `EventDO` (4 shards by hash of `query_hash`) | `impr(day, qh, doc_key, pos, n)`, `click(day, qh, doc_key, pos, n)`, `queries(day, qh, text_sample, n)` | Aggregates only, no raw per-user logs. Pulled weekly by CI via an admin endpoint. |
+| `BudgetDO` (singleton `"global"`) | `spend(day, bucket, used)`, `nonces(n, exp)`, `rates(subject, until, n)` | Atomic reserve/reconcile. Expired nonces and windows are purged by an alarm, old days on the first charge of a new day. |
 
 ## 15. Size and write-budget math (summary)
 | Item | Estimate | Budget |

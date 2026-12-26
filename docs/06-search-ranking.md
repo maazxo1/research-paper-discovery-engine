@@ -83,24 +83,24 @@ Delta BM25 scores are on a different scale from base impacts, so **only ranks** 
 DOI/arXiv/OpenAlex → ID map. A hit is pinned at rank 1, and normal ranking follows.
 
 ### 3.5 Fusion: weighted RRF
-`score(d) = Σ_r w_r / (k + rank_r(d))`, with k = 60 and per-class weights from `ranker-config.json` (bundled with the Worker, versioned). Ranks per list are kept as LTR features. Output: top 150.
+`score(d) = Σ_r w_r / (k + rank_r(d))`, with k = 60 and per-class weights set by the query planner (§2.2). Ranks per list are kept as LTR features. Output: top 150.
 
 ### 3.6 Citation-seeded expansion (deep only)
-Seeds = top 10 after RRF. Their graph blocks (OUT + IN) are read and papers reached from ≥ 2 seeds are added (≤ 40), with feature `graph_hits`. Graph blocks are ~100 KB each, so this runs only in Deep Search, in the browser, not on the standard path (ADR-025). In standard search, `graph_hits` is missing and the GBDT handles it natively.
+Seeds = the first 20 fused results. Their graph blocks (OUT + IN) are read and papers reached from ≥ 2 seeds are added (≤ 40). Graph blocks are ~100 KB each, so this runs only in Deep Search, in the browser, not on the standard path (ADR-025).
 
-## 4. Features (from the feature store and postings, ~30)
+## 4. Features (25)
 | Group | Features |
 |---|---|
-| Lexical | `lex_rank`, `lex_score_norm`, `lex_present`, `title_coverage`, `title_phrase`, `query_idf_max`, `acronym_match` |
+| Lexical | `lex_rank`, `lex_score_norm`, `lex_present`, `title_coverage`, `title_all` |
 | Dense | `dense_rank`, `dense_cos`, `dense_present` |
-| Delta | `delta_rank`, `is_delta` |
 | Fusion | `rrf`, `n_lists` |
-| Graph/impact | `cites_log`, `velocity`, `citerank_p`, `pagerank_p`, `cite_pctl_age`, `graph_hits` |
-| Time | `age_years`, `is_recent_12m`, `year_hint_match` |
-| Venue/type/flags | `venue_prior`, `is_oa`, `is_preprint`, `survey_title × intent_survey`, `retracted` |
-| Quality | `has_abstract` |
+| Query | `query_terms`, `query_idf_max`, `query_class` |
+| Graph/impact | `cites_log`, `velocity`, `citerank_p`, `pagerank_p`, `cite_pctl_age` |
+| Venue, time, type | `venue_prior`, `age_years`, `is_oa`, `is_preprint`, `survey_title`, `has_abstract`, `retracted` |
 
-`title_coverage` and `title_phrase` come from the **title bits** stored next to each posting ([04](04-storage-and-index-format.md) §7.4), so they need no text. Static features come from the 12-byte feature records ([04](04-storage-and-index-format.md) §6). Documents whose feature chunk is not loaded yet (cold isolate, §2.3 of 04) get missing values, and the GBDT handles them natively.
+The shipped model was trained **without the graph group**: on held-out judged queries that beat every version that used citation counts (ADR-035).
+
+`title_coverage` and `title_all` come from the **title bits** stored next to each posting ([04](04-storage-and-index-format.md) §7.4), so they need no text. Static features come from the 12-byte feature records ([04](04-storage-and-index-format.md) §6). Documents whose feature chunk is not loaded yet (cold isolate, §2.3 of 04) get missing values, and the GBDT handles them natively.
 
 A **single feature spec** (`packages/ranking/features.json`) drives both the offline training extractor (Python reads the same JSON) and the Worker. A parity test checks identical vectors on 200 fixtures.
 
@@ -108,12 +108,11 @@ A **single feature spec** (`packages/ranking/features.json`) drives both the off
 ### 5.1 Labels
 | Source | Construction | Notes |
 |---|---|---|
-| Citation-context queries | Citing sentence → cited paper (label 3), co-cited in the same paragraph (label 1) | Bulk, split by *citing* paper |
-| UMBRELA-style LLM judgements | Pooled top-30 from several systems, graded 0–3 by an open LLM on the **local GPU** (4-bit 7–8B model) | Human audit of 300 pairs (Cohen's κ) |
-| Click model (post-launch) | EventDO aggregates → position-bias-corrected labels (IPS, propensities from swap interventions) | Weekly |
+| Citation-context queries | Citing sentence → cited paper (label 3), co-cited in the same paragraph (label 1) | Tried and rejected: the ranker learned popularity (ADR-034) |
+| **LLM judgements (used)** | Results of 964 generated queries, graded 0–3 by Qwen3-8B on the **local GPU** (UMBRELA prompt) | Checked against public expert grades, κ 0.53 on computer science ([08](08-evaluation-plan.md) §2) |
 
 ### 5.2 Model
-LightGBM `lambdarank`, **120 trees, max depth 6, 31 leaves**. These sizes are chosen for the CPU budget. Monotone constraints: `+` on `cite_pctl_age`, `title_coverage`, `lex_present`. Group-k-fold by query, early stopping on nDCG@10.
+LightGBM `lambdarank`, **at most 120 trees**; the shipped model uses up to 15 leaves and depth 5, because the judged set is small. These sizes also fit the CPU budget. Monotone constraints: `+` on `cite_pctl_age`, `title_coverage`, `lex_present` where present. Early stopping on dev nDCG@10; the variant is chosen on dev, averaged over popularity levels.
 
 ### 5.3 In-Worker inference
 The model is flattened into typed arrays (`Int16Array feature`, `Float32Array threshold`, `Int32Array left/right`, `Float32Array leaf`), stored in `model/ltr.bin` and loaded once per isolate. Cost: 150 docs × 120 trees × ~6 levels ≈ 108k node visits, about 0.5 ms. A parity test against Python LightGBM requires |Δ| < 1e-6.
@@ -183,7 +182,7 @@ The rank step issues a rerank token only while at least one rerank's worth (1 ne
 
 ## 11. Recommendations, feeds, alerts
 - **Similar papers:** from the graph-block SIM section (static, served to the browser).
-- **Library feed** (Worker): user vector = recency-weighted mean of the library papers' int8 vectors, read from cluster files via the `cluster` column. It probes the IVF, filters to the last 12 months, excludes papers already in the library, then applies LTR. No neurons needed.
+- **Library feed** (planned with libraries): user vector = recency-weighted mean of the library papers' int8 vectors, read from cluster files via the `cluster` column. It probes the IVF, filters to the last 12 months, excludes papers already in the library, then applies LTR. No neurons needed.
 - **Alerts as RSS/Atom:** `/v1/feeds/{feed_token}.xml` runs the saved search restricted to the **delta + last version's new docs**, and is cacheable for 6 h.
 
 ## 12. Explainability
