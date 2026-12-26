@@ -1,6 +1,6 @@
 # The 1M index: build and checks
 
-Index v5, 1,044,636 papers, built on 2026-12-26 with the ranker `ltr-475442c76468`, retrained on the 1M index (ADR-047), and up to 24 clusters per search in the browser (ADR-048). **Deployed on 2026-12-26 at 22:10 and rolled back at 22:42: the CPU gate failed (ADR-050).** The daily-check searches find 18 of 20 papers, also on the live site; the target is 19, and the project owner accepted 18 for this deploy.
+Index v5, 1,044,636 papers, built on 2026-12-26 with the ranker `ltr-475442c76468`, retrained on the 1M index (ADR-047), and up to 24 clusters per search in the browser (ADR-048). **Deployed on 2026-12-26 at 22:10 and rolled back at 22:42: the CPU gate failed (ADR-050).** Three improved versions were tried later that night. The last one passed once and failed when measured again, so it was rolled back too (ADR-052). The daily-check searches find 18 of 20 papers, also on the live site; the target is 19, and the project owner accepted 18 for this deploy.
 
 | Check | First build | This build | Needed |
 |---|---|---|---|

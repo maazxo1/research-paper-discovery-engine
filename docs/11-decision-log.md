@@ -547,6 +547,19 @@
 - **Context:** On the live 1M index the first requests of a new isolate took 13–21 ms of CPU, because they received the 4.2 MB feature file and the ranker from the static assets. ADR-049 estimated this and accepted it for one request per isolate. In practice it reached two or three requests, and with few visitors new isolates are common enough to decide the p99.
 - **Decision:** `assemble-site.mjs` also writes `.deploy-index/`: the manifest, `feat/core.bin` and `model/ltr.bin`, with a module that imports them. `deploy.mjs` puts that module in the place of `src/bundled-index.ts`, which is empty in tests and local development. The Worker opens the index in global scope, within the start-up limit of 1 second. Files that are not packed are read from the static assets as before, so both ways run the same code.
 - **Consequences:** + a new isolate answers its first search from memory. + index and code cannot be mismatched, since one upload holds both. − the Worker grows from 0.4 to 4.6 MB (1.1 MB compressed; the limit is 64 MB) and every deploy uploads it. − deploying without `deploy.mjs` loses the packing, though search still works.
+- **Live results of ADR-050 to 052** (26–27 December, CPU in ms, limit p99 ≤ 9; [data](results/index-1m-live-cpu.json)):
+
+| Version | Searches | embed p50 / p99 / max (n) | rank p50 / p99 / max (n) | rerank p50 / p99 / max (n) | Failed |
+|---|---|---|---|---|---|
+| first deploy, ranking details on | 400 | 3 / 12 / 20 (339) | 7 / 24 / 39 (317) | 2 / 4 / 8 (251) | 0 |
+| first deploy | 200 | 2 / 15 / 38 (142) | 6 / 17 / 61 (115) | not run | 3 |
+| new papers off (ADR-050) | 400 | 1 / 5 / 6 (251) | 4 / 12 / 37 (225) | 1 / 4 / 4 (145) | 0 |
+| + warm-up (ADR-051) | 400 | 1 / 5 / 21 (337) | 3 / 11 / 21 (169) | 1 / 3 / 5 (174) | 0 |
+| + packed files (ADR-052) | 400 | 1 / 3 / 4 (303) | 3 / 6 / 17 (82) | 1 / 3 / 4 (139) | 0 |
+| same version, more samples | 400 | 1 / 6 / 11 (387) | 4 / 11 / 15 (102) | not run | 0 |
+
+  Cloudflare reports only some of the requests (n). The packed version passed its first run, but with 82 rank samples the p99 is the second-highest value, so the same version was measured again. The second run failed. **Together the two runs do not show that rank stays under 9 ms, so the version was rolled back.** Embed and rerank pass. No request was stopped by Cloudflare in any run.
+- **Next:** lower the ordinary cost of a rank request (median 3–4 ms on Cloudflare, about 1 ms of it accounted for by the ranking code timed on the dev PC).
 - **Rejected:** *fewer features per paper* (the four columns are all used by filters, facets or the ranker); *a cron that keeps isolates warm* (Cloudflare chooses where isolates run).
 
 ### Superseded records (summary)
