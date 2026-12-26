@@ -68,5 +68,5 @@ python_version = "3.12"
 testpaths = ["tests"]
 
 [[tool.mypy.overrides]]
-module = ["pyarrow", "pyarrow.*", "faiss", "faiss.*", "scipy", "scipy.*", "sentence_transformers", "sentence_transformers.*"]
+module = ["torch", "torch.*", "pyarrow", "pyarrow.*", "faiss", "faiss.*", "scipy", "scipy.*", "sentence_transformers", "sentence_transformers.*"]
 ignore_missing_imports = true
