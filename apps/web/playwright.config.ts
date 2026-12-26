@@ -12,6 +12,8 @@ const STATUS_TOKEN = "e2e-status-token-0123456789abcdef";
 export default defineConfig({
   testDir: "e2e",
   fullyParallel: true,
+  // One local Worker serves every test; more browsers at once only starve it as it starts.
+  workers: 3,
   reporter: [["list"]],
   use: { baseURL: `http://localhost:${PORT}`, trace: "retain-on-failure" },
   projects: [

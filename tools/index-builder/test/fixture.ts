@@ -73,7 +73,7 @@ export function fixtureCorpus(o: FixtureOptions = {}): SampleInput {
       venue: VENUES[i % VENUES.length] as string,
       doi: i % 3 === 0 ? `10.1234/Fixture.${i}` : "",
       arxivId: copy === 0 ? p.id : "",
-      oaUrl: i % 4 === 0 ? `https://example.org/${i}.pdf` : "",
+      oaUrl: i % 2 ? `https://example.org/${i}.pdf` : "", // every open-access paper has one, as in the corpus
       pubDate: i % 5 === 0 ? "" : `${year}-0${1 + (i % 9)}-1${i % 10}`,
       citedBy: Math.floor(rand() * 5000),
       nRefsExternal: Math.floor(rand() * 80),
