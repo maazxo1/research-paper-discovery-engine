@@ -534,5 +534,13 @@
 - **Consequences:** + the size of an abstract no longer matters to ranking. + a problem with new papers can be switched off without giving up the 1M index. − one more small D1 read when the page shows new papers. − after the rollback the 2-minute schedule still fires, but the old version has no handler for it: each run logs an error and collects nothing.
 - **Lesson:** a load test must include every data source that will be filled in production.
 
+## ADR-051: The Worker warms its ranking code while it starts
+- **Status:** Accepted · 2026-12-26. The effect on Cloudflare is recorded in ADR-050's follow-up measurement.
+- **Context:** With new papers out of the searches (ADR-050), embed met the CPU gate in a live sample, but some rank requests still took 11–12 ms. Timed on the dev PC with the real model and 1M feature file, the first ranking of a fresh process costs 12–17 ms and every later one 1–2 ms. Three parts make up nearly all of the first one: scoring 200 papers with 79 trees (6.6 ms), parsing the query (4.2 ms) and checking the request body (3.4 ms). It is the price of running JavaScript that is not compiled yet. A site with few visitors runs mostly on new isolates.
+- **Decision:** `search/warm-up.ts` runs the real functions 8 times on made-up data in global scope. [Cloudflare allows 1 second](https://developers.cloudflare.com/workers/platform/limits/#worker-startup-time) for that, separately from the 10 ms of a request. If it throws, the Worker starts anyway and logs it.
+- **Evidence:** first ranking 12–17 ms → 1.2–1.5 ms on the dev PC, for about 30 ms of start-up.
+- **Consequences:** + results are unchanged, because no ranking code changed. − a change to the ranking path must keep the warm-up's data valid; a test fails otherwise. − it relies on V8 keeping compiled code, which is an optimisation and not a guarantee, so the live gate still decides.
+- **Rejected:** *ranking fewer candidates* (changes results, and would need a new quality test); *a hand-written body check instead of zod* (saves 3 of 16 ms and is easier to get wrong).
+
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).

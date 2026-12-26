@@ -8,9 +8,10 @@ import { scheduled } from "./ingest/scheduled.js";
 import { getPaper } from "./routes/papers.js";
 import { getStatus } from "./routes/status.js";
 import { embedRoute } from "./search/embed-route.js";
-import { rankRoute } from "./search/rank-route.js";
+import { parseRankBody, rankRoute, signalsOf } from "./search/rank-route.js";
 import { rerankRoute } from "./search/rerank-route.js";
 import { type SearchDeps, searchRoute } from "./search/route.js";
+import { warmUp } from "./search/warm-up.js";
 
 export { BudgetDO } from "./budget.js";
 
@@ -108,4 +109,12 @@ export function createApp(deps: SearchDeps = PROD_DEPS): Hono<AppEnv> {
 }
 
 export const app = createApp();
+
+try {
+  warmUp({ parse: parseRankBody, signalsOf });
+} catch (e) {
+  // Only an optimisation: without it the first search of an isolate costs more CPU.
+  console.warn(JSON.stringify({ level: "warn", msg: "warm-up failed", error: String(e) }));
+}
+
 export default { fetch: app.fetch, scheduled } satisfies ExportedHandler<Env>;
