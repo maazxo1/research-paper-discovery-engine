@@ -15,7 +15,6 @@ import {
   paths,
   readCentroids,
 } from "@rpde/index-format";
-import { CITATION_PRIOR } from "@rpde/ranking";
 import { TOKENIZER_VERSION } from "@rpde/tokenizer";
 import { DEFAULT_LEXICAL, type LexicalParams, type LexicalStats } from "./lexical.js";
 import { LexicalBuilder, type LexicalBuildOptions } from "./lexical-build.js";
@@ -59,6 +58,8 @@ export interface BuildOptions {
   readonly skipAnnGate?: boolean;
   /** The learned ranker; without it the manifest has no `ltr` and serving uses RRF order. */
   readonly ltr?: LtrInput;
+  /** Strength of the citation boost (ADR-047); none unless given. */
+  readonly boost?: number;
   /** Working-set knobs; they never change the output. */
   readonly working?: LexicalBuildOptions;
 }
@@ -222,7 +223,7 @@ export class IndexBuilder {
       },
       blocks: { block_docs: BLOCK_DOCS, n_blocks: Math.ceil(nDocs / BLOCK_DOCS) },
       ...(model === null ? {} : { ltr: model.manifest }),
-      prior: { ...CITATION_PRIOR },
+      ...(opts.boost === undefined ? {} : { prior: { beta: opts.boost } }),
       // The manifest itself is counted, but not hashed (it holds the hash).
       files: { count: out.count + 1, bytes: out.bytes, sha256_tree: out.sha256Tree },
     });

@@ -3,11 +3,13 @@
  *
  *   pnpm --filter @rpde/index-builder build-index -- \
  *     [--in ../../out/sample] [--out ../../out/sample/site] [--index-version 1] \
- *     [--built-at 2026-12-23T00:00:00Z] [--snapshot litsearch+openalex-sample] [--ltr-model dir] [--no-ltr]
+ *     [--built-at 2026-12-23T00:00:00Z] [--snapshot litsearch+openalex-sample] [--ltr-model dir] [--no-ltr] \
+ *     [--boost 1]
  *
  * The learned ranker is `{in}/ltr/model/model.json` (from `rpde <profile> ltr train`) and must
  * pass the parity gate; the build fails without one. `--ltr-model <dir>` ships another
  * exported model (an ablation candidate under `{in}/ltr/candidates/`); `--no-ltr` builds without.
+ * `--boost` adds the citation boost of ADR-047, which no gate has passed so far.
  *
  * Documents stream through `IndexBuilder`; files are built in `{out}/.build-v{N}` and moved to
  * `{out}/idx/v{N}` with `{out}/idx/manifest.json` only when every gate passes. Exits non-zero,
@@ -64,6 +66,7 @@ async function main(): Promise<void> {
       snapshot: { type: "string", default: "litsearch+openalex-sample" },
       "ltr-model": { type: "string" },
       "no-ltr": { type: "boolean", default: false },
+      boost: { type: "string" },
     },
   });
   const inDir = resolve(values.in);
@@ -106,6 +109,7 @@ async function main(): Promise<void> {
         snapshot: values.snapshot,
         evalQueries,
         ...(ltr === undefined ? {} : { ltr }),
+        ...(values.boost === undefined ? {} : { boost: Number(values.boost) }),
       },
       new DiskSink(staging),
       spill,

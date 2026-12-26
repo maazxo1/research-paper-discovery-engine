@@ -39,6 +39,7 @@ const { files, manifest } = buildIndex(corpus, {
   skipAnnGate: true,
   // A real LightGBM model over the production features (packages/ranking test fixture).
   ltr: fixtureLtr(),
+  boost: 1,
 });
 for (const f of [
   ...files,

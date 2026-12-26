@@ -12,9 +12,6 @@
  */
 import { zScores } from "./blend.js";
 
-/** Not in any deployed index yet: the value waits for the gate of ADR-047. */
-export const CITATION_PRIOR = { beta: 1 } as const;
-
 /** Levels are 4 bits: 0 (uncited) to 15. */
 export const PRIOR_LEVELS = 16;
 
