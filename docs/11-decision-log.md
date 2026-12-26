@@ -475,6 +475,7 @@
 
 - **What went wrong:** the choice rule looked at well-known papers and topic quality, but not at little-cited papers, although the gate does. On the tuning searches the chosen setting already lost 3.4 points there. The same ranker with no boost lost nothing on any of the three measures (well-known 76.5% → 80.4%, little-cited 79.3% → 80.0%, graded 0.787 → 0.793), but it has not been confirmed on searches it was not chosen on.
 - **Not shipped.** Neither the boost nor a retrained ranker goes live without a pass on new searches: the confirming set has now been used twice.
+- **Last test, fixed before its searches were written:** the ranker "graded + known 0.5" without a boost (β = 0), on known-paper searches from 1,000 new papers (600 drawn by citations, 200 from each of the two least-cited levels), with the same four checks, run once (`ltr/confirm.py`). The graded test searches are reused. If it fails, ranking work stops and the current ranker is kept.
 - **Sources:** [Craswell et al., SIGIR 2005](https://microsoft.com/en-us/research/?p=148032), [Elasticsearch rank_feature](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-rank-feature-query), [Semantic Scholar's ranker](https://github.com/allenai/s2search), [Vespa phased ranking](https://docs.vespa.ai/en/phased-ranking.html).
 
 ## ADR-048: The browser opens as many clusters as a search needs, up to 24

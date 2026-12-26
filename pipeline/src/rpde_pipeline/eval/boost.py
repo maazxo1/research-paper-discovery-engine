@@ -238,6 +238,10 @@ def known_split(out: Path, split: str) -> Queries:
     return _queries([r for r in rows if of[int(r["qid"])] == split], None)
 
 
+def known_all(out: Path) -> Queries:
+    return _queries(list(read_log(out / "gen" / "queries.jsonl")), None)
+
+
 def grades_by_query(out: Path) -> dict[int, dict[int, int]]:
     grades: dict[int, dict[int, int]] = {}
     for r in read_log(judgements_path(out, JUDGE)):
@@ -299,16 +303,23 @@ def tune(out: Path, ratios: Sequence[str] = RATIOS) -> dict[str, Any]:
 
 
 def verdict(
-    out: Path, st: Setting, known_new: dict[int, Candidates], graded_new: dict[int, Candidates]
+    out: Path,
+    st: Setting,
+    known_new: dict[int, Candidates],
+    graded_new: dict[int, Candidates],
+    known_set: tuple[Queries, dict[int, Candidates]] | None = None,
 ) -> dict[str, Any]:
-    """The ship gate on the held-out sets, against today's order (no boost, ratio 1)."""
-    kq, gq = known_split(out, known.CONFIRM), graded_split(out, "test")
+    """The ship gate on the held-out sets, against today's order (no boost, ratio 1).
+    `known_set`: other known-paper searches than the first confirming split, with today's
+    candidates for them."""
     now = Setting(0.0)
-
-    k0, g0 = (
-        q.score(load(dump_path(out, name, now.ratio)), now)
-        for q, name in ((kq, "gen"), (gq, "judge"))
+    gq = graded_split(out, "test")
+    kq, known_now = known_set or (
+        known_split(out, known.CONFIRM),
+        load(dump_path(out, "gen", now.ratio)),
     )
+    k0 = kq.score(known_now, now)
+    g0 = gq.score(load(dump_path(out, "judge", now.ratio)), now)
     k1, g1 = kq.score(known_new, st), gq.score(graded_new, st)
     cited, klow = kq.bucket == known.CITED, np.isin(kq.bucket, LOW_LEVELS)
     glow = np.isin(gq.bucket, LOW_LEVELS)
@@ -335,17 +346,19 @@ def verdict(
         "little-cited graded": gain("graded_low") >= -TEST_LOSS,
     }
     levels = [
-        {"level": b, **pair(k0[kq.bucket == b], k1[kq.bucket == b])} for b in range(known.CITED)
+        {"level": b, **pair(k0[kq.bucket == b], k1[kq.bucket == b])}
+        for b in range(known.CITED)
+        if (kq.bucket == b).any()
     ]
     return {"passed": all(checks.values()), "checks": checks, **r, "known_levels": levels}
 
 
 def gate(out: Path, st: Setting) -> dict[str, Any]:
     """The gate for the current ranker with a boost."""
-    new = (load(dump_path(out, name, st.ratio)) for name in ("gen", "judge"))
+    known_new, graded_new = (load(dump_path(out, n, st.ratio)) for n in ("gen", "judge"))
     report = {
         "setting": {"beta": st.beta, "signal": st.signal, "ratio": st.ratio},
-        **verdict(out, st, *new),
+        **verdict(out, st, known_new, graded_new),
     }
     (out / "boost-gate.json").write_text(json.dumps(report, indent=1) + "\n", encoding="utf-8")
     return report

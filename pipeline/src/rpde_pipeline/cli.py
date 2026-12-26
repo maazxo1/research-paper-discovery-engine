@@ -221,6 +221,8 @@ def _ltr_parser(stages: Any) -> None:
     steps.add_parser("full-fit", help="train the candidates and pool their top papers")
     steps.add_parser("full-tune", help="choose the model and boost on the tuning sets")
     steps.add_parser("full-gate", help="the ship gate on the held-out sets, once")
+    for name in ("sources", "generate", "data", "gate"):
+        steps.add_parser(f"confirm-{name}", help="the last ranking test (ltr/confirm.py)")
 
 
 def _boost_parser(stages: Any) -> None:
@@ -368,6 +370,18 @@ def _ltr(args: argparse.Namespace) -> int:
         else:
             r = judged.train_and_gate(out)
             print(json.dumps({"test_ndcg10": r["test_ndcg10"], "gate": r["gate"]}, indent=1))
+        return 0
+    if args.ltr_step.startswith("confirm-"):
+        from rpde_pipeline.ltr import confirm
+
+        if args.ltr_step == "confirm-sources":
+            print(confirm.make_sources(out, profile_dir("sample")), "sources")
+        elif args.ltr_step == "confirm-generate":
+            print(confirm.make_queries(out), "searches")
+        elif args.ltr_step == "confirm-data":
+            confirm.make_data(out, out / "site")
+        else:
+            print(json.dumps(confirm.gate(out), indent=1))
         return 0
     if args.ltr_step.startswith("full-"):
         from rpde_pipeline.ltr import full
