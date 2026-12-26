@@ -35,7 +35,7 @@ def workers_ai(texts: list[str], cache: Path) -> np.ndarray:
             method="POST",
             headers={"content-type": "application/json", "user-agent": "rpde-pipeline/0.1"},
         )
-        with urllib.request.urlopen(req, timeout=120) as res:  # noqa: S310
+        with urllib.request.urlopen(req, timeout=120) as res:
             j = json.load(res)
         out.extend(j["data"])
         neurons += j["meta"]["meta"]["neurons"]

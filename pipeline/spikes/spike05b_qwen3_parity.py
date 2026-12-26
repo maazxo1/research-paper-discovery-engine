@@ -59,7 +59,7 @@ def workers_ai(texts: list[str], field: str, cache: Path) -> tuple[np.ndarray, f
             method="POST",
             headers={"content-type": "application/json", "user-agent": "rpde-pipeline/0.1"},
         )
-        with urllib.request.urlopen(req, timeout=120) as res:  # noqa: S310
+        with urllib.request.urlopen(req, timeout=120) as res:
             j = json.load(res)
         if "data" not in j:
             raise RuntimeError(f"Workers AI error: {j}")
