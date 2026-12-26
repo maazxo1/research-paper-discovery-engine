@@ -55,6 +55,7 @@
 | 039 | The rerank blend weight is chosen on judged queries, and rerank ships only if it helps | Accepted |
 | 040 | Daily new papers from arXiv's query API, one small step per cron run | Accepted |
 | 041 | The weekly merge updates similar papers instead of rebuilding them | Accepted |
+| 042 | The weekly merge appends to the corpus and keeps its state in GitHub releases | Accepted |
 
 ---
 
@@ -378,6 +379,21 @@
 - **Evidence:** On the 98,821-paper sample with the newest 2,000 papers held out, all new papers' links equal a full rebuild's. For existing papers the update holds 98.7% of the rebuild's links (98.0% without any update) and finds 93.6% of the new papers the rebuild puts there. The update took 5 s; each full comparison took 96 s. At full size, the citation step (real citations) took 5 s and the pass for 5,500 papers (sample vectors repeated to 1,044,636 rows) 90 s on 8 CPU threads, at a peak of 5.3 GB committed memory. That run did not include merging the ~21M saved pairs.
 - **Limits:** Links between two existing papers do not change, even when a new paper cites both, and the weights and scale stay as fitted. A full rebuild on the GPU corrects this. The merge must append new papers and keep existing rows in place, or the saved state no longer matches.
 - **Rejected:** *searching the clustered index instead of all vectors* (faster, but approximate, and 90 s is affordable); *updating new papers only* (existing papers would never show newer work).
+
+## ADR-042: The weekly merge appends to the corpus and keeps its state in GitHub releases
+- **Status:** Accepted · 2026-12-26 (Phase 4; doc 05 §8.2; amends ADR-040's plan for other publishers and the planned Hugging Face store). Rehearsed on the sample with a local D1; it has not run on GitHub or on 1M papers yet.
+- **Context:** New papers collect in D1 and must move into the static index every week, without the user's PC, without a GPU and without a moment in which a paper is in neither place.
+- **Decision:**
+  1. *Append only.* Existing papers keep their row; a new record of a known paper only fills gaps, and may not bring in an id that another paper has. Vectors and similar-paper lists therefore stay valid. A gate compares every old title and abstract with the previous corpus.
+  2. *Merge a prefix, purge that prefix.* Papers are embedded oldest first, so the rows before the first one without a vector are complete. The purge names the last merged id and is one set of statements that starts by logging the index version, so a second run fails before it removes anything.
+  3. *Order:* deploy, smoke test, store the output, purge. Each step needs the one before.
+  4. *Quality gate:* production order on LitSearch from stored query vectors, at most 0.02 below the last full build, not the last week, so small losses cannot add up. Nothing is chosen by these scores, so LitSearch stays a test set; they can only stop a deploy.
+  5. *Journals and conferences* are read weekly from OpenAlex and queued in D1 beside the arXiv papers. The Worker embeds them within its budget. Only OpenAlex's core sources count: in the first half of December 2026 there were 54,676 recent computer-science works, mostly software and data deposits, and 5,761 with the filter. At most 5,000 a week are queued.
+  6. *State in GitHub releases* (`index-vN`, the last three, files under 2 GiB), so no Hugging Face account is needed.
+- **Evidence (rehearsal):** 590 of 600 papers held out of the sample were merged (10 had no vector and stayed). The index step took 21 s and the build 77 s at 0.55 GB. R@20 was 0.663 before and after, nDCG@10 0.464 before and after. The purge left the 10 papers, and a second purge was refused. The intake found 11,851 papers from the last 35 days that the filter accepts and queued the newest 5,000.
+- **Limits:** queued journal papers are embedded before arXiv papers that arrive later, so on a large week a new arXiv paper can wait two to three days for its vector (keyword search finds it at once). Citation counts of existing papers are not refreshed. After a rollback that follows a purge, the merged week is missing until the next deploy.
+- **Open:** memory and time on GitHub's 16 GB runner at 1M papers; whether D1 applies a multi-statement command as one transaction remotely; how long the 19,000-file limit lasts at up to 8,000 papers a week, to be computed from the first full build.
+- **Rejected:** *embedding on the runner* (hours of CPU a week, when Workers AI has free budget left); *rebuilding the whole corpus weekly* (needs the GPU for similar papers).
 
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).

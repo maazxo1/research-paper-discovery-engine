@@ -10,6 +10,7 @@
     "test": "vitest run",
     "probe": "tsx src/probe.ts",
     "warm": "tsx src/warm.ts",
+    "smoke": "tsx src/smoke.ts",
     "ltr": "tsx src/ltr.ts",
     "pool": "tsx src/pool.ts",
     "behaviour": "tsx src/behaviour.ts",

@@ -26,7 +26,10 @@ F16 = npt.NDArray[np.float16]
 Row = dict[str, Any]
 #: Runs SQL, returns the rows of its last statement.
 Query = Callable[[str], list[Row]]
+#: Runs a file of SQL statements as one import.
+Execute = Callable[[Path], None]
 
+DB = "rpde-db"
 DELTA_ID_BASE = 2**31
 PAGE = 500  # about 2.5 MB of JSON
 PACK_IDS = 1024
@@ -46,29 +49,37 @@ class Delta:
     max_id: int  # last merged id; 0 when there is nothing to merge
 
 
-def wrangler_d1(remote: bool, persist_to: Path | None = None, db: str = "rpde-db") -> Query:
-    """D1 through the wrangler CLI: the live database, or a local copy for rehearsals."""
+def _wrangler(args: Sequence[str], persist_to: Path | None) -> str:
+    """`wrangler d1 execute` on the live database, or on a local copy for rehearsals."""
     exe = shutil.which("pnpm")
     if exe is None:
         raise RuntimeError("pnpm is not on PATH")
-    cmd = [exe, "--filter", "@rpde/worker", "exec", "wrangler", "d1", "execute", db, "--json"]
-    cmd += ["--remote"] if remote else ["--local"]
-    if persist_to is not None:
-        cmd += ["--persist-to", str(persist_to)]
+    cmd = [exe, "--filter", "@rpde/worker", "exec", "wrangler", "d1", "execute", DB, "--json"]
+    cmd += ["--remote"] if persist_to is None else ["--local", "--persist-to", str(persist_to)]
+    r = subprocess.run(  # noqa: S603 - fixed argv, no shell
+        [*cmd, *args], cwd=REPO, capture_output=True, encoding="utf-8"
+    )
+    if r.returncode != 0:
+        message = r.stdout.strip() or r.stderr.strip()
+        raise RuntimeError(f"wrangler d1 failed: {message[:800]}")
+    return r.stdout
 
+
+def d1_query(local: Path | None) -> Query:
     def run(sql: str) -> list[Row]:
-        one_line = " ".join(sql.split())
-        r = subprocess.run(  # noqa: S603 (fixed program, SQL built here)
-            [*cmd, "--command", one_line], cwd=REPO, capture_output=True, encoding="utf-8"
-        )
-        if r.returncode != 0:
-            raise RuntimeError(
-                f"wrangler d1 failed: {(r.stdout.strip() or r.stderr.strip())[:800]}"
-            )
-        out = json.loads(r.stdout[r.stdout.index("[") :])
+        stdout = _wrangler(["--command", " ".join(sql.split())], local)
+        out = json.loads(stdout[stdout.index("[") :])
         if not all(s.get("success") for s in out):
             raise RuntimeError("wrangler d1: a statement failed")
         return list(out[-1].get("results") or [])
+
+    return run
+
+
+def d1_execute(local: Path | None) -> Execute:
+    def run(path: Path) -> None:
+        # --yes: a remote import asks for confirmation because the database pauses meanwhile.
+        _wrangler(["--yes", "--file", str(path.resolve())], local)
 
     return run
 

@@ -197,7 +197,7 @@ Each state runs in a short DO invocation triggered by an alarm. LLM calls are I/
 A cron every 2 minutes does one small step, because a scheduled Worker has 10 ms of CPU (ADR-040): read one page of 25 papers from the arXiv query API (cs.\*, stat.ML), or embed 8 stored papers with Workers AI. Pages are checked against the index's `recent-arxiv.bin` and `delta_papers`; new papers, their FTS rows and the sweep position are written in one D1 transaction. A sweep starts after 02:00 UTC and covers the last 7 days of submissions. Papers from other publishers and retraction notices arrive with the weekly merge.
 
 ### 7.6 Weekly compaction (GitHub Actions)
-Export the delta from D1 → merge into the corpus on HF → recompute graph metrics, similar papers and LTR features → build index `vN+1` → validate → eval gate → `wrangler deploy` → delete compacted delta rows. Details in [05](05-data-pipeline.md) §7.
+New papers from D1 → appended to the corpus → citation scores, clusters and similar papers updated → build index `vN+1` → builder gates → quality gate → `wrangler deploy` → smoke test → output stored → merged rows deleted from D1 → recent journal papers queued. Details in [05](05-data-pipeline.md) §8.2.
 
 ## 8. Cross-cutting concerns
 
@@ -275,5 +275,5 @@ rpde/
 ├─ pipeline/                  # Python: ingest, dedup, embed, graph, ltr, eval (uv project)
 ├─ infra/                     # scripts: create D1/KV, seed, secrets checklist
 ├─ docs/                      # this documentation
-└─ .github/workflows/         # ci.yml, compaction.yml, canary.yml, codeql.yml
+└─ .github/workflows/         # ci.yml, weekly.yml, canary.yml, codeql.yml
 ```

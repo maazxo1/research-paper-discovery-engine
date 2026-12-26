@@ -87,6 +87,12 @@ def _match(
     return None
 
 
+def find_rows(corpus: Path, papers: Sequence[Paper]) -> list[int | None]:
+    """The existing row of each paper, or None when the corpus does not have it."""
+    owners, titles = _owners(corpus, papers), _same_titles(corpus, papers)
+    return [_match(p, owners, titles) for p in papers]
+
+
 def _drop_foreign_ids(p: Paper, row: int, owners: Mapping[str, dict[int | str, int]]) -> None:
     """An id that belongs to another existing paper must not be copied into this one."""
     for name in ID_FIELDS:

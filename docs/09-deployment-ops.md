@@ -68,11 +68,11 @@ Workers Paid, R2 (needs a payment method on file), Vectorize beyond the free tie
 |---|---|---|
 | `ci.yml` | PR, push to `main` | Biome check · `tsc -b` · unit tests (Vitest) · Worker integration tests (`vitest-pool-workers`, AI mocked) · Python: ruff, mypy, pytest · index-format golden tests · **fast eval gate** (when ranking packages change) · Playwright E2E against `wrangler dev` with the sample index · bundle-size check |
 | `deploy.yml` | push to `main` (code only) | Build SPA → fetch the **current production index** artifact (from the last compaction release) → `wrangler deploy` → smoke test |
-| `compaction.yml` | weekly cron + manual | [05](05-data-pipeline.md) §8.2: export delta → merge → build index → validate → full eval gate → deploy → smoke → purge → HF revision → GitHub Release with `build-report.json` |
+| `weekly.yml` | weekly cron + manual | [05](05-data-pipeline.md) §8.2: merge new papers → index → build → quality gate → deploy → smoke test → store output in a release → purge D1 → queue journal papers |
 | `canary.yml` | daily | 20 canary queries against production. Opens an issue on failure. |
 | `codeql.yml` / Dependabot | weekly | Security scanning, dependency updates |
 
-**Index artifact handling:** the built index (~2 GB) is too big for git. Each compaction stores it as a **compressed archive on the HF dataset repo** (tagged `idx-vN`), and `deploy.yml` downloads it to rebuild `public/idx`. Wrangler only uploads changed asset hashes, so code-only deploys don't re-upload the index.
+**Index artifact handling:** the index (~2 GB) and the pipeline output it is built from are too big for git. Each weekly run keeps the pipeline output in a GitHub release (`index-vN`, the last three), from which the index can be rebuilt. Wrangler only uploads changed files, so code-only deploys don't re-upload the index.
 
 **Branch protection on `main`:** PR required, 1 review (or self-review checklist for a solo developer), all CI checks green, linear history, signed commits recommended. Deploys use the GitHub `production` environment with required checks.
 
@@ -105,7 +105,7 @@ Workers Paid, R2 (needs a payment method on file), Vectorize beyond the free tie
 | Situation | Action |
 |---|---|
 | Bad index deployed | `wrangler rollback` (restores the previous Worker + assets). The delta is still present. Open an incident issue. |
-| Compaction failed midway | Nothing was purged, so production is unaffected. Fix it, then re-run the workflow manually. |
+| Weekly merge failed | Before the purge step nothing was removed, so production is unaffected: fix it and re-run the workflow. If only the purge failed, check `compaction_log` in D1: without a row for the version, run `rpde weekly purge` again. |
 | Daily request cap reached (error 1027) | Static browsing keeps working. Check for abuse (EventDO/BudgetDO counters) and tighten the per-IP limits in `FLAGS`. |
 | Neuron budget exhausted early | Check the bucket usage. Reranking stops by itself when its bucket is empty; shrink that bucket if another one needs the neurons. |
 | D1 write limit hit | Pause the harvest (`INGEST_PAUSED=1`) and compact early. |

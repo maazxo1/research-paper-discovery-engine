@@ -1,0 +1,127 @@
+# Weekly merge (doc 05 §8.2, ADR-042): the week's new papers move from D1 into the index.
+# Order matters: nothing is removed from D1 until the new index is live, answers searches, and
+# its pipeline output is stored for the next run.
+name: weekly-merge
+
+on:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy the result (off = build and check only)
+        type: boolean
+        default: false
+  schedule:
+    - cron: "0 3 * * 0"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+env:
+  SITE_URL: ${{ vars.SITE_URL }}
+  STATE_KEEP: 3
+
+jobs:
+  merge:
+    # Scheduled runs wait until the first manual run has been checked.
+    if: github.event_name == 'workflow_dispatch' || vars.WEEKLY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    environment: production
+    permissions:
+      contents: write # releases hold the pipeline output between runs
+    env:
+      DEPLOY: ${{ github.event_name == 'schedule' || inputs.deploy }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - uses: astral-sh/setup-uv@v6
+      - name: Install
+        run: |
+          pnpm install --frozen-lockfile
+          uv sync --project pipeline --frozen --no-dev
+      - name: Free disk space
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+
+      - name: Fetch the live index's pipeline output
+        run: |
+          live=$(curl -fsS "$SITE_URL/idx/manifest.json" | jq -er .index_version)
+          echo "NEXT=$((live + 1))" >> "$GITHUB_ENV"
+          mkdir -p state out/live
+          gh release download "index-v$live" --dir state
+          cat state/state.tar.part-* | tar -x -C out/live
+          rm -r state
+          mkdir -p data/raw/litsearch
+          mv out/live/litsearch.queries.parquet data/raw/litsearch/queries.parquet
+
+      - name: Merge new papers
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          OPENALEX_API_KEY: ${{ secrets.OPENALEX_API_KEY }}
+        run: uv run --project pipeline --no-sync rpde weekly merge --base out/live --out out/next
+      - name: Vectors, features and similar papers
+        run: uv run --project pipeline --no-sync rpde weekly index --base out/live --out out/next
+      - name: Build the index
+        run: |
+          mkdir -p out/next/ltr && cp -r out/live/ltr/model out/next/ltr/model
+          pnpm --filter @rpde/index-builder build-index --in "$PWD/out/next" --out "$PWD/out/site" \
+            --index-version "$NEXT" --snapshot "weekly-$(date -u +%F)"
+      - name: Quality gate
+        run: uv run --project pipeline --no-sync rpde weekly check --base out/live --out out/next --site out/site
+      - name: Assemble the site
+        run: |
+          pnpm --filter @rpde/web build
+          cd apps/worker && node scripts/assemble-site.mjs --index ../../out/site
+
+      - name: Deploy
+        if: env.DEPLOY == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          cd apps/worker
+          npx wrangler d1 migrations apply rpde-db --remote
+          npx wrangler deploy --assets .deploy-site
+      - name: Smoke test
+        if: env.DEPLOY == 'true'
+        run: pnpm --filter @rpde/eval-runner smoke --base "$SITE_URL" --index-version "$NEXT"
+      - name: Store the pipeline output for the next run
+        if: env.DEPLOY == 'true'
+        run: |
+          cp data/raw/litsearch/queries.parquet out/next/litsearch.queries.parquet
+          mkdir state
+          # A release file may be at most 2 GiB.
+          tar -c -C out/next corpus.parquet vectors.f16.npy vectors.f16.meta.json similar.npz \
+            meta.json quality-reference.json litsearch.queries.parquet ltr/model \
+            eval/query-vectors.f32.npy eval/query-vectors.f32.meta.json \
+            | split -b 1900M - state/state.tar.part-
+          gh release create "index-v$NEXT" state/* out/next/weekly.json \
+            --title "Index v$NEXT" --notes "Pipeline output of the weekly merge."
+      - name: Clear the merged papers from D1
+        if: env.DEPLOY == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: uv run --project pipeline --no-sync rpde weekly purge --out out/next --index-version "$NEXT"
+      - name: Queue recent journal papers
+        if: env.DEPLOY == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          OPENALEX_API_KEY: ${{ secrets.OPENALEX_API_KEY }}
+        run: uv run --project pipeline --no-sync rpde weekly intake --out out/next
+      - name: Remove old pipeline outputs
+        if: env.DEPLOY == 'true'
+        run: |
+          gh release list --limit 100 --json tagName --jq '.[].tagName | select(startswith("index-v"))' \
+            | sort -t v -k 2 -n -r | tail -n +$((STATE_KEEP + 1)) \
+            | xargs -r -n 1 gh release delete --yes --cleanup-tag

@@ -17,6 +17,7 @@ from rpde_pipeline.weekly.delta import DELTA_ID_BASE as BASE
 from rpde_pipeline.weekly.delta import Query, purge_sql, read_delta
 from rpde_pipeline.weekly.enrich import enrich
 from rpde_pipeline.weekly.gate import failures
+from rpde_pipeline.weekly.intake import insert_sql, unknown
 
 DIM = 1024
 MODEL = "test-model"
@@ -202,8 +203,11 @@ def test_enrich_adds_references_but_keeps_the_text() -> None:
             self.asked: list[str] = []
 
         def by_ids(self, key: str, ids: Iterable[str]) -> list[dict[str, Any]]:
+            ids = list(ids)
+            self.asked += ids
+            if key == "openalex":
+                return [{"id": f"https://openalex.org/{i}", "language": "en"} for i in ids]
             assert key == "doi"
-            self.asked = list(ids)
             return [
                 {
                     "id": "https://openalex.org/W77",
@@ -220,10 +224,12 @@ def test_enrich_adds_references_but_keeps_the_text() -> None:
         _paper(title="Mine", arxiv_id="2612.00001", authors=["Ada"]),
         _paper(arxiv_id="2612.00002"),
         _paper(doi="10.1/x"),
+        _paper(openalex_id=8),
     ]
     works = Works()
-    assert enrich(papers, works) == 1
-    assert works.asked == ["10.48550/arxiv.2612.00001", "10.48550/arxiv.2612.00002"]
+    assert enrich(papers, works) == 2
+    assert papers[3].language == "en"
+    assert works.asked == ["W8", "10.48550/arxiv.2612.00001", "10.48550/arxiv.2612.00002"]
     p = papers[0]
     assert (p.title, p.openalex_id, p.references_oa) == ("Mine", 77, [5])
     assert (p.authors, p.author_ids) == (["Ada L."], [9])
@@ -233,3 +239,31 @@ def test_quality_gate_allows_small_changes_only() -> None:
     ref = {"R@20": 0.63, "nDCG@10": 0.46}
     assert failures({"R@20": 0.62, "nDCG@10": 0.47}, ref) == []
     assert len(failures({"R@20": 0.60, "nDCG@10": 0.47}, ref)) == 1
+
+
+def test_intake_queues_papers_like_the_worker_does(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("rpde_pipeline.weekly.intake.STATEMENT_BYTES", 900)
+    con, query = _db()
+    con.execute("UPDATE delta_stats SET v = 7 WHERE k = 'next_seq'")
+    _add(con, 900)  # not this import's paper: neither counted nor indexed again
+    papers = [
+        _paper(
+            title=f"It's title{i}", doi=f"10.1/{i % 5}", openalex_id=i + 1, authors=["Zoë O'Neil"]
+        )
+        for i in range(6)
+    ]
+    con.executescript(insert_sql(papers, ["Computer Science"]))
+    rows = query("SELECT id, title, authors, field, source, vec FROM delta_papers ORDER BY id")
+    assert [r["id"] - BASE for r in rows] == [7, 8, 9, 10, 11, 900]  # the sixth repeats a DOI
+    assert (rows[0]["title"], rows[0]["authors"]) == ("It's title0", "Zoë O'Neil")
+    assert (rows[0]["source"], rows[0]["vec"], rows[0]["field"]) == ("openalex", None, None)
+    stats = {r["k"]: r["v"] for r in query("SELECT k, v FROM delta_stats")}
+    assert (stats["n_papers"], stats["next_seq"]) == (6, 13)
+    assert len(query("SELECT rowid FROM delta_fts WHERE delta_fts MATCH 'neil'")) == 5
+    query("INSERT INTO delta_fts (delta_fts, rank) VALUES ('integrity-check', 1)")
+
+
+def test_intake_skips_papers_the_corpus_has(tmp_path: Path) -> None:
+    write_corpus([_paper(title=LONG, year=2026), _paper(doi="10.1/a")], tmp_path / "c.parquet")
+    found = [_paper(title=LONG), _paper(title="New", doi="10.1/b"), _paper(doi="10.1/a")]
+    assert [p.title for p in unknown(found, tmp_path / "c.parquet")] == ["New"]

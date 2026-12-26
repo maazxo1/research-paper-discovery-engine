@@ -136,34 +136,29 @@ Each run does **one step** and saves its position in the same D1 transaction as 
 1. **Harvest:** one page of 25 from the arXiv query API, `(cat:cs.* OR cat:stat.ML) AND submittedDate:[from TO to]`, newest first. A sweep starts after 02:00 UTC and covers the last 7 days (28 days before the index build on a first deployment, in 7-day windows). Withdrawn papers and entries without a title or abstract are dropped. Papers in `idmap/recent-arxiv.bin` or already in `delta_papers` are skipped; the rest are inserted with their FTS rows and counters. A failed page is retried on later runs, and passed over after 60 failures in a row.
 2. **Embed:** the 8 oldest papers without a vector, as the same `"{title}. {abstract}"` text the base corpus was embedded from, charged to `embed_delta`. Vectors go to `delta_papers.vec` and sign codes to `delta_vec_pack`.
 
-OpenAlex is not a daily source: its created/updated filters need a paid plan. The weekly merge adds other publishers' papers through the free `from_publication_date` filter, plus revised abstracts and retraction notices.
+OpenAlex is not a daily source: its created/updated filters need a paid plan. The weekly job queues other publishers' papers through the free `from_publication_date` filter (§8.2).
 
 Write budget: about 800 papers a day at about 3 rows each, plus an update each and one state row per run: under 10k rows/day (limit 100k).
 
-### 8.2 Weekly compaction (`.github/workflows/compaction.yml`, Sunday 03:00 UTC + manual)
-```yaml
-jobs:
-  compact:
-    runs-on: ubuntu-latest
-    timeout-minutes: 300
-    steps:
-      - checkout; setup pnpm + node 22; setup uv + python 3.12
-      - name: Export delta          # wrangler d1 execute --json (read-only) → delta.parquet
-      - name: Pull corpus + vectors # huggingface-cli download …@main
-      - name: Merge + dedup         # uv run pipeline merge
-      - name: Features + graph      # uv run pipeline graph && uv run pipeline features
-      - name: Build index           # pnpm --filter index-builder build -- --version $NEXT
-      - name: Validate              # hard gates (§7.7)
-      - name: Eval gate             # uv run pipeline eval --suite fast --baseline prod
-      - name: Deploy                # wrangler deploy (assets + worker, atomic)
-      - name: Smoke test            # canary queries against production
-      - name: Purge delta           # DELETE FROM delta_papers WHERE id <= :max_compacted
-      - name: Push HF revision      # corpus + vectors + build-report
-```
-- **Similar papers** are updated, not rebuilt, because the runner has no GPU: new papers are compared with the whole corpus once, starting from the `similar.npz` of the last build (ADR-041). New papers must be appended after the existing rows.
-- **Ordering guarantees:** the purge happens only after the deploy and smoke tests succeed. On failure nothing is purged, and the delta keeps serving.
-- **Rollback:** `wrangler rollback` to the previous version restores the old index, and the delta rows are still present until the next successful compaction.
-- **Secrets:** `CLOUDFLARE_API_TOKEN` (scoped: Workers deploy + D1 edit for one database), `HF_TOKEN`. Both are GitHub Actions secrets, with environment protection on `production`.
+### 8.2 Weekly merge (`.github/workflows/weekly.yml`, Sunday 03:00 UTC + manual; ADR-042)
+Code: `pipeline/src/rpde_pipeline/weekly/`. The pipeline output of the live index is kept in a GitHub release (`index-vN`) between runs.
+
+| Step | Command | What it does |
+|---|---|---|
+| Merge | `rpde weekly merge` | Reads the embedded new papers from D1, adds OpenAlex metadata, matches them against the corpus (§4.2 rules) and appends the new ones. Existing papers keep their row. |
+| Index | `rpde weekly index` | Clusters, citation scores and export for the new corpus; similar papers are updated, not rebuilt (ADR-041). CPU only. |
+| Build | `build-index` | The static files, with all builder gates (§7). |
+| Quality gate | `rpde weekly check` | LitSearch R@20 and nDCG@10 of the production order may be at most 0.02 below the last full build's (`rpde weekly reference`). |
+| Deploy, smoke test | `wrangler deploy`, `smoke` | The live site must answer from the new version. |
+| Store | `gh release create` | The new pipeline output, for the next run. |
+| Purge | `rpde weekly purge` | Removes exactly the merged papers from D1. |
+| Intake | `rpde weekly intake` | Queues recent journal and conference papers in D1: the Worker embeds them, and the next merge takes them in. |
+
+- **Nothing is lost on failure:** a failed step stops the job, and the purge runs only after the new index is live, tested and stored. Until then the new papers keep being served from D1. Running the job again is safe: papers already merged are recognised.
+- **Only a complete prefix is merged:** papers are embedded oldest first, and the merge stops at the first one without a vector. Papers stored or embedded while the job runs wait for the next week.
+- **Rollback:** `wrangler rollback` restores the previous index. After a purge, the merged papers are missing from search until the next deploy, but not lost: they are in the stored output.
+- **A revised abstract is not taken over**, because the stored vector was computed from the first one.
+- **Secrets:** `CLOUDFLARE_API_TOKEN` (Workers deploy + D1 edit), `CLOUDFLARE_ACCOUNT_ID`, `OPENALEX_API_KEY`; variables `SITE_URL` and `WEEKLY_ENABLED` (scheduled runs stay off until it is `true`).
 
 ## 9. Licensing and data governance
 - **Abstract redistribution:** OpenAlex deliberately does not ship plaintext abstracts. Our policy:

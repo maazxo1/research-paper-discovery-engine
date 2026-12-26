@@ -27,6 +27,7 @@ rpde weekly index --base d --out d      vectors, features, similar papers, expor
 rpde weekly reference|check --out d --site s  LitSearch scores to hold; the deploy gate
 rpde weekly purge --out d --index-version N
                                         remove the merged papers from D1 after the deploy
+rpde weekly intake --out d              queue recent journal papers in D1 (OpenAlex)
 rpde eval bakeoff                       embedder bake-off, exact dense (doc 08 §5, ADR-009)
 """
 
@@ -369,9 +370,10 @@ def _weekly_parser(sub: Any) -> None:
         step.add_argument("--site", type=Path, required=True, help="the built index")
     purge = steps.add_parser("purge", help="remove merged papers from D1, once the index is live")
     purge.add_argument("--index-version", type=int, required=True, help="the version now live")
-    for step in (merge, index, ref, check, purge):
+    intake = steps.add_parser("intake", help="queue recent journal papers for the next merge")
+    for step in (merge, index, ref, check, purge, intake):
         step.add_argument("--out", type=Path, required=True, help="directory of the new corpus")
-    for step in (merge, purge):
+    for step in (merge, purge, intake):
         step.add_argument("--local", type=Path, help="local D1 state directory (rehearsal)")
 
 
@@ -392,6 +394,9 @@ def _weekly(args: argparse.Namespace) -> int:
             print(json.dumps(gate.set_reference(args.out, args.site)))
             return 0
         return 0 if gate.check(args.base, args.out, args.site) else 1
+    if args.step == "intake":
+        print(json.dumps(run.intake(args.out, args.local)))
+        return 0
     print(json.dumps(run.purge(args.out, args.index_version, args.local)))
     return 0
 
