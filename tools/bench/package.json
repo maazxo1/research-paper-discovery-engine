@@ -8,6 +8,7 @@
     "spike:cpu": "tsx src/spike-cpu.ts",
     "typecheck": "tsc --noEmit",
     "bench:tokenizer": "tsx src/bench-tokenizer.ts",
+    "bench:postings": "tsx src/bench-postings.ts",
     "bench:dense": "tsx src/bench-dense.ts"
   },
   "dependencies": {

@@ -81,6 +81,8 @@ def main(argv: list[str] | None = None) -> int:
     _boost_parser(fstages)
     ev = sub.add_parser("eval", help="retrieval evaluation (Phase 2)")
     ev_sets = ev.add_subparsers(dest="set", required=True)
+    curve = ev_sets.add_parser("ivf-curve", help="vector-index recall against bytes read")
+    curve.add_argument("--profile", choices=("sample", "full"), default="full")
     lit = ev_sets.add_parser("litsearch", help="LitSearch ablation on a built index")
     lit.add_argument(
         "--skip-embed", action="store_true", help="reuse eval/query-vectors.f32.npy if present"
@@ -108,6 +110,14 @@ def main(argv: list[str] | None = None) -> int:
             corpus=profile_dir(args.profile),
         )
         print(f"report -> {path}")
+        return 0
+    if args.command == "eval" and args.set == "ivf-curve":
+        from rpde_pipeline.config import REPO, profile_dir
+        from rpde_pipeline.eval import ivf_curve
+
+        dest = REPO / "docs" / "results" / "ivf-recall.json"
+        for row in ivf_curve.run(profile_dir(args.profile), dest)["rows"]:
+            print(row)
         return 0
     if args.command == "eval" and args.set == "bakeoff":
         from rpde_pipeline.eval.bakeoff import bakeoff
