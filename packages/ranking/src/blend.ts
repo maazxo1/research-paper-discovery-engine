@@ -4,7 +4,7 @@
  */
 
 /** Best on the judged dev queries, and confirmed on the judged test queries (ADR-039). */
-export const DEFAULT_ALPHA = 0.4;
+export const DEFAULT_ALPHA = 0.3;
 
 /**
  * Below this standard deviation a list counts as flat. The scores are O(1) logits, so a

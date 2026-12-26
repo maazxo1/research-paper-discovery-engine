@@ -123,7 +123,7 @@ The model is flattened into typed arrays (`Int16Array feature`, `Float32Array th
 - **Rerank (step 2):** `POST /v1/search/rerank {rerank_token, items}`. The token is an HMAC (Worker secret) over the query, the first page's doc ids (at most 25) and ranker scores, `index_version` and a 2-minute expiry. The browser sends the titles and card snippets it already shows, because reading the cards in the Worker would not fit its CPU limit (ADR-033). A client that sends other texts only changes its own order. The model is `@cf/baai/bge-reranker-base` on **title + ~300-character snippet**.
 - **Cost:** ≈ **0.9 neurons** per call (estimated from the rates measured in [spike 04](spikes/spike-04-workers-ai.md)); 1,200-character inputs cost ~2.8.
 - **Latency:** measured p50 334 ms, max 704 ms for 1,200-char inputs. Because the first results are already on screen, the call gets a **600 ms timeout**; on timeout the page keeps the LTR order.
-- `final = α·z(ce) + (1−α)·z(ltr)` with **α = 0.4**, chosen on judged-dev and confirmed on judged-test (nDCG@10 0.815 → 0.828, p = 0.005; LitSearch 0.464 → 0.471, not significant; ADR-039). The browser reorders the visible list with a short animation and marks it "refined".
+- `final = α·z(ce) + (1−α)·z(ltr)` with **α = 0.3**, chosen on judged-dev and confirmed on judged-test on the 1M index (nDCG@10 0.800 → 0.817, p = 0.0001; on the sample α = 0.4 gave LitSearch 0.464 → 0.471, not significant; ADR-039). The browser reorders the visible list with a short animation and marks it "refined".
 - **Open:** 1,200 characters of text scored higher on LitSearch (0.504) but need an extra text store. Decided once the 1M index shows the download cost (ADR-039).
 
 ## 7. When to rerank

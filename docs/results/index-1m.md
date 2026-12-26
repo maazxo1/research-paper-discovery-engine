@@ -1,24 +1,31 @@
-# The first 1M index: build and checks
+# The 1M index: build and checks
 
-Index v5, 1,044,636 papers, built on 2026-12-26 with the learned ranker `ltr-10645f075df1` (trained on the sample). **Not deployed: the daily-check searches fail.**
+Index v5, 1,044,636 papers, built on 2026-12-26 with the ranker `ltr-475442c76468`, retrained on the 1M index (ADR-047), and up to 24 clusters per search in the browser (ADR-048). **Not deployed: the daily-check searches find 18 of 20 papers, and the target is 19.**
 
-| Check | Result | Needed |
-|---|---|---|
-| Vectors against Workers AI (1,000 papers) | mean 0.9999, min 0.9997 | ≥ 0.99, ≥ 0.97 |
-| Vector index, papers as queries: 10@100 | 0.933 | ≥ 0.80 |
-| Exact title finds the paper first | 99.5% | ≥ 95% |
-| Surname + two topic words, top 10 | 85.0% (98.0% on the sample) | ≥ 80% |
-| Daily-check searches that find their paper | **18 of 20** | ≥ 19 |
-| Files, size | 15,879 files, 1.9 GB | < 19,000 files |
+| Check | First build | This build | Needed |
+|---|---|---|---|
+| Vectors against Workers AI (1,000 papers) | mean 0.9999, min 0.9997 | same vectors | ≥ 0.99, ≥ 0.97 |
+| Exact title finds the paper first | 99.5% | 99.5% | ≥ 95% |
+| Surname + two topic words, top 10 | 85.0% | 88.0% | ≥ 80% |
+| Exact top 10 kept by vector search, short searches | 81.6% | 88.8% | ≥ 88% |
+| Known papers found in the top 10, new searches (438) | 74.0% | 78.1% | better, p < 0.05 |
+| Topic quality on judged searches (nDCG@10, 112) | 0.783 | 0.800 | at most 0.01 lower |
+| Reranking the first page (nDCG@10, 112) | not measured | 0.800 → 0.817 | better, p < 0.05 |
+| Filters on a fresh Worker | wrong until enough searches | 0 wrong of 350 | 0 |
+| First search on 4G, repeat search (local server) | not measured | 1.21 s, 0.24 s | ≤ 1.5 s, ≤ 0.4 s |
+| **Daily-check searches that find their paper** | 18 of 20 | **18 of 20** | ≥ 19 |
+| Files | 15,879 | 15,849 | < 19,000 |
 
-LitSearch is in [litsearch-full.md](litsearch-full.md). With the ranker, R@20 falls from 0.663 on the sample to 0.515, and nDCG@10 from 0.464 to 0.308. Even an exact vector search falls from 0.694 to 0.591, so part of this comes from having ten times more papers to choose from.
+LitSearch (reported, not a gate; [litsearch-full.md](litsearch-full.md)): R@20 0.515 → 0.546 and nDCG@10 0.308 → 0.354. The sample index scores 0.663 and 0.464. Even an exact vector search falls from 0.694 to 0.591, so part of the gap comes from having ten times more papers to choose from.
+
+The two daily-check misses are "Hamilton inductive graphs" (GraphSAGE) and "federated averaging of model updates from mobile devices" (FedAvg).
 
 | Step | Time | Peak memory |
 |---|---|---|
 | Clusters, citation scores, similar papers, export | 20.5 min | 12.0 GB |
 | Search files | 12.3 min | 1.8 GB |
 
-## Where known papers get lost
+## Where known papers got lost in the first build
 Position of the expected paper after each step ("-": not found):
 
 | Search | Expected paper | Keywords | Vectors | Merged | Ranker |
