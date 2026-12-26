@@ -39,7 +39,7 @@
 | Workers AI | 10,000 Neurons/day | Embeddings ~1,300 · rerank ~2,800 · Deep/Ask ~5,500 · reserve ~400 ([06](06-search-ranking.md) §10, measured in spike 04) |
 | GitHub Actions | free on public repos | Weekly compaction, CI, daily canary |
 | Developer PC | RTX 4060 (8 GB), 16 GB RAM | One-time bulk embedding, LLM judging, model training (ADR-023) |
-| Hugging Face Datasets | free hosting | Durable corpus Parquet + vectors (see licensing note in [05](05-data-pipeline.md) §9) |
+| GitHub releases (private repo) | free hosting | Durable corpus Parquet + vectors (see licensing note in [05](05-data-pipeline.md) §9) |
 
 Not used: Vectorize (5M stored dims ≈ 4.9k papers), R2 (may need a payment method on file), Containers, Pipelines, Email (not free or not needed).
 
@@ -53,7 +53,7 @@ flowchart LR
   E -->|daily CSV| RW[(Crossref Retraction Watch)]
   E -->|OAuth| GHO[GitHub OAuth]
   GA[GitHub Actions - weekly compaction] -->|wrangler deploy| E
-  GA <--> HF[(Hugging Face Datasets)]
+  GA <--> HF[(Private GitHub releases)]
   KG[Local GPU - embeddings, judging] --> HF
   GA -->|snapshot scan| OAS[(OpenAlex S3 snapshot)]
 ```

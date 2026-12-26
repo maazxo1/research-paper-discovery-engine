@@ -93,7 +93,7 @@ WHERE primary_topic.field.id = 'https://openalex.org/fields/17'      -- Computer
 | Input | `"{title}. {abstract}"`, `max_seq_length` **1024** (not 512: Workers AI reads past 512, and a 512 cut drops worst-case parity to 0.98; spike 05). Query side: the model's query instruction, if any. |
 | Bulk run | Once, on the developer PC's RTX 4060 (`uv run rpde embed`, sentence-transformers, fp16, CLS pooling, L2-normalised, **batch size 16** to stay inside 8 GB VRAM), checkpointing every 50k rows so it can resume. **Measured: 84 papers/s, ~3.3 h for 1M** (spike 05). |
 | **Parity check (gate)** | 1,000 random papers embedded on both the local GPU and Workers AI. Require **mean cosine ≥ 0.99 and min ≥ 0.97**. If it fails: fix tokenisation/pooling/normalisation, else fall back to drip-embedding on Workers AI (≈ 560k neurons for 1M papers: ~56 days of the entire free quota, so months alongside search; run by cron). |
-| Storage | `vectors.parquet` (doc key, fp16[1024]) on HF |
+| Storage | `vectors.f16.npy` (one row per corpus row) in the private data repository's releases |
 | Daily | New papers embedded via Workers AI in the cron (~1.5k/day ≈ 850 neurons at 0.56/paper, measured in spike 04) |
 
 ## 6. Graph and derived features (Python, SciPy)
@@ -141,7 +141,7 @@ OpenAlex is not a daily source: its created/updated filters need a paid plan. Th
 Write budget: about 800 papers a day at about 3 rows each, plus an update each and one state row per run: under 10k rows/day (limit 100k).
 
 ### 8.2 Weekly merge (`.github/workflows/weekly.yml`, Sunday 03:00 UTC + manual; ADR-042)
-Code: `pipeline/src/rpde_pipeline/weekly/`. The pipeline output of the live index is kept in a GitHub release (`index-vN`) between runs.
+Code: `pipeline/src/rpde_pipeline/weekly/`. The pipeline output of the live index is kept between runs in a release (`index-vN`) of a separate **private** GitHub repository, because it contains publishers' abstracts (§9). The workflow refuses to use a public one.
 
 | Step | Command | What it does |
 |---|---|---|
@@ -158,7 +158,7 @@ Code: `pipeline/src/rpde_pipeline/weekly/`. The pipeline output of the live inde
 - **Only a complete prefix is merged:** papers are embedded oldest first, and the merge stops at the first one without a vector. Papers stored or embedded while the job runs wait for the next week.
 - **Rollback:** `wrangler rollback` restores the previous index. After a purge, the merged papers are missing from search until the next deploy, but not lost: they are in the stored output.
 - **A revised abstract is not taken over**, because the stored vector was computed from the first one.
-- **Secrets:** `CLOUDFLARE_API_TOKEN` (Workers deploy + D1 edit), `CLOUDFLARE_ACCOUNT_ID`, `OPENALEX_API_KEY`; variables `SITE_URL` and `WEEKLY_ENABLED` (scheduled runs stay off until it is `true`).
+- **Secrets:** `CLOUDFLARE_API_TOKEN` (Workers deploy + D1 edit), `CLOUDFLARE_ACCOUNT_ID`, `OPENALEX_API_KEY`, `STATE_TOKEN` (contents access to the private data repository only); variables `SITE_URL`, `STATE_REPO` and `WEEKLY_ENABLED` (scheduled runs stay off until it is `true`).
 
 ## 9. Licensing and data governance
 - **Abstract redistribution:** OpenAlex deliberately does not ship plaintext abstracts. Our policy:
@@ -166,7 +166,7 @@ Code: `pipeline/src/rpde_pipeline/weekly/`. The pipeline output of the live inde
   2. For non-arXiv papers, the abstract is **indexed** (used to build the search index) and **displayed with a link to the source**. The **HF dataset holding reconstructed abstracts is private**, and the public dataset contains IDs, metadata and vectors only.
   3. A config flag `PUBLIC_ABSTRACTS=arxiv_only` can remove non-arXiv abstracts from the doc store if required.
 - **Attribution page** (`/about/data`): OpenAlex (CC0, citation), arXiv, Crossref/Retraction Watch (citation requested), Semantic Scholar (if used), and LitSearch/S2ORC (ODC-By 1.0: attribution required; the site footer carries it on every page).
-- **Lineage:** every built index records the HF revisions of its inputs and the git SHA in `manifest.json`.
+- **Lineage:** every built index records its snapshot name and the git SHA in `manifest.json`.
 - **PII:** none in the corpus beyond public author names. User data lives only in D1 (§13 of [04](04-storage-and-index-format.md)).
 
 ## 10. Data quality gates (block deploy)

@@ -12,7 +12,7 @@
 | Turnstile | widget `rpde-deep` | Free |
 | Domain | `rpde.<account>.workers.dev` | Free |
 | GitHub | public repo + Actions + OAuth App | Free |
-| Hugging Face | `rpde/corpus` (private), `rpde/vectors` (public) | Free |
+| GitHub (private data repository) | Releases `index-vN`: corpus, vectors, similar papers | Free |
 | Developer PC | bulk embedding, judging, training (RTX 4060) | Free (own hardware) |
 
 ### 1.1 Never enable (would cost money or require billing)
@@ -72,7 +72,7 @@ Workers Paid, R2 (needs a payment method on file), Vectorize beyond the free tie
 | `canary.yml` | daily | 20 canary queries against production. Opens an issue on failure. |
 | `codeql.yml` / Dependabot | weekly | Security scanning, dependency updates |
 
-**Index artifact handling:** the index (~2 GB) and the pipeline output it is built from are too big for git. Each weekly run keeps the pipeline output in a GitHub release (`index-vN`, the last three), from which the index can be rebuilt. Wrangler only uploads changed files, so code-only deploys don't re-upload the index.
+**Index artifact handling:** the index (~2 GB) and the pipeline output it is built from are too big for git. Each weekly run keeps the pipeline output in a release of a private GitHub repository (`index-vN`, the last three), from which the index can be rebuilt. Wrangler only uploads changed files, so code-only deploys don't re-upload the index.
 
 **Branch protection on `main`:** PR required, 1 review (or self-review checklist for a solo developer), all CI checks green, linear history, signed commits recommended. Deploys use the GitHub `production` environment with required checks.
 

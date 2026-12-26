@@ -39,7 +39,7 @@ flowchart LR
   W --> AI[Workers AI - 10k neurons/day]
   W --> DO[Durable Objects: Budget, DeepSearch, Events]
   GA[GitHub Actions weekly compaction] -->|build + deploy index vN+1| SA
-  KG[Local GPU embeddings] --> HF[(Hugging Face datasets)] --> GA
+  KG[Local GPU embeddings] --> HF[(Private GitHub releases)] --> GA
 ```
 
 ## Phase-0 assumptions to verify first

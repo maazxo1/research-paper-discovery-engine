@@ -31,11 +31,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 300
     environment: production
-    permissions:
-      contents: write # releases hold the pipeline output between runs
     env:
       DEPLOY: ${{ github.event_name == 'schedule' || inputs.deploy }}
-      GH_TOKEN: ${{ github.token }}
+      # A private repository whose releases hold the pipeline output between runs. It contains
+      # publishers' abstracts, so it must never be this (public) one (doc 05 §9).
+      GH_REPO: ${{ vars.STATE_REPO }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -52,7 +52,11 @@ jobs:
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
 
       - name: Fetch the live index's pipeline output
+        env:
+          GH_TOKEN: ${{ secrets.STATE_TOKEN }}
         run: |
+          [ -n "$GH_REPO" ] && [ "$GH_REPO" != "$GITHUB_REPOSITORY" ]
+          [ "$(gh repo view "$GH_REPO" --json visibility --jq .visibility)" = PRIVATE ]
           live=$(curl -fsS "$SITE_URL/idx/manifest.json" | jq -er .index_version)
           echo "NEXT=$((live + 1))" >> "$GITHUB_ENV"
           mkdir -p state out/live
@@ -96,6 +100,8 @@ jobs:
         run: pnpm --filter @rpde/eval-runner smoke --base "$SITE_URL" --index-version "$NEXT"
       - name: Store the pipeline output for the next run
         if: env.DEPLOY == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.STATE_TOKEN }}
         run: |
           cp data/raw/litsearch/queries.parquet out/next/litsearch.queries.parquet
           mkdir state
@@ -121,6 +127,8 @@ jobs:
         run: uv run --project pipeline --no-sync rpde weekly intake --out out/next
       - name: Remove old pipeline outputs
         if: env.DEPLOY == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.STATE_TOKEN }}
         run: |
           gh release list --limit 100 --json tagName --jq '.[].tagName | select(startswith("index-v"))' \
             | sort -t v -k 2 -n -r | tail -n +$((STATE_KEEP + 1)) \

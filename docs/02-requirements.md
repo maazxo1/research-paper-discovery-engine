@@ -90,12 +90,12 @@ Full-text indexing beyond a small optional subset, non-English UI, user-uploaded
 | NFR-11 | Security | OWASP ASVS L1 baseline ([13](13-engineering-standards.md) §8) |
 | NFR-12 | Privacy | No per-user raw query logs. Export and delete supported. |
 | NFR-13 | Accessibility | WCAG 2.2 AA |
-| NFR-14 | Reproducibility | Every index version is rebuildable from pinned inputs (HF revisions + git SHA) |
+| NFR-14 | Reproducibility | Every index version is rebuildable from pinned inputs (stored pipeline output + git SHA) |
 | NFR-15 | Maintainability | Standards in [13](13-engineering-standards.md), with CI gates |
 
 ## 6. Constraints
 - Cloudflare Workers Free: 100k requests/day, 10 ms CPU/invocation, 20k static files × 25 MiB, D1 100k writes/day, Workers AI 10k neurons/day ([03](03-architecture.md) §3).
-- Free external compute only: the developer's machine (incl. its RTX 4060 GPU), GitHub Actions (public repo), Hugging Face.
+- Free external compute only: the developer's machine (incl. its RTX 4060 GPU), GitHub Actions (public repo) and releases (private data repo).
 - Data licensing ([05](05-data-pipeline.md) §9).
 
 ## 7. Acceptance criteria (course demo)
