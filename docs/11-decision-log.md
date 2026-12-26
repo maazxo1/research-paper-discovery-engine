@@ -60,7 +60,7 @@
 | 044 | Exact titles first; surnames recognised in plain queries | Accepted |
 | 045 | Limits per visitor in two layers; strict security headers | Accepted |
 | 046 | Papers over 1,024 tokens are embedded at full length | Accepted |
-| 047 | A citation boost after the ranker | Proposed: the first version failed its gate |
+| 047 | A citation boost after the ranker | Proposed: two versions failed the gate |
 | 048 | The browser opens as many clusters as a search needs, up to 24 | Accepted |
 | 049 | The Worker loads every paper's features at once | Accepted; live CPU to be confirmed |
 
@@ -451,7 +451,7 @@
 - **Rejected:** *lowering the gate* (the mismatch was real); *cutting text in the Worker* (it would need the tokenizer there, and loses text); *8,192 for the bulk run* (one long paper in a batch of 16 overflows 8 GB).
 
 ## ADR-047: A citation boost after the ranker
-- **Status:** Proposed · 2026-12-26. The first version failed its ship gate; a retrained ranker is next.
+- **Status:** Proposed · 2026-12-26. Two versions failed the ship gate; not shipped.
 - **Context:** On 1M papers, well-known papers are found and then placed too low (GraphSAGE 105th, FedAvg 70th). The ranker learned from topic grades, and such grades cannot show which of many on-topic papers people look for.
 - **Decision under test:** `score = z(ranker) + β · level/15`, where `level` is the paper's log-scaled citation count in 16 steps, stored in one small file ([04](04-storage-and-index-format.md) §6.1). The boost is bounded and can only raise a paper. It is applied before the reranker, by one function shared by the Worker and the evaluation. A word now counts as a surname with at least a quarter as many author papers as text papers (before: more).
 - **How it is measured:** *known-paper searches*, written by Qwen from 1,350 papers (1,012 usable), where the right answer is the source paper; and the graded searches, graded again on the 1M index. 600 sources were drawn in proportion to their citations. Their average is the citation-weighted success, which **assumes people look for papers about as often as they are cited**. Two thirds tune, one third confirms. The plan said 900 sources; it was raised to 1,350 before any result.
@@ -464,7 +464,17 @@
 | Little-cited known papers (68) | 82.4% | 80.9% | at most 2 points lower | passes |
 | Little-cited graded nDCG@10 (43) | 0.755 | 0.750 | at most 0.01 lower | passes |
 
-- **Next, as planned before the test:** grade the 688 training searches on the 1M index and retrain, with citation features that may only raise a score. The same gate then uses the held-out searches a second time.
+- **Second result (failed):** as planned before the first test, the 683 usable training searches were graded on the 1M index and four rankers were retrained, with a citation feature that may only raise a score. Two of them also learned from the known-paper tuning searches, scored by cross-validation. The rule chose the ranker with half weight on those searches, plus β = 2. **This was the second use of the confirming searches**, so it is weaker evidence than a first use:
+
+| Check | Before | After | Needed | |
+|---|---|---|---|---|
+| Known papers found in the top 10, citation-weighted (153) | 81.7% | 86.9% | better, p < 0.05 | passes, p = 0.02 |
+| Graded nDCG@10 (112) | 0.783 | 0.790 | at most 0.01 lower | passes |
+| Little-cited known papers (68) | 82.4% | 75.0% | at most 2 points lower | **fails** (5 fewer found) |
+| Little-cited graded nDCG@10 (43) | 0.755 | 0.768 | at most 0.01 lower | passes |
+
+- **What went wrong:** the choice rule looked at well-known papers and topic quality, but not at little-cited papers, although the gate does. On the tuning searches the chosen setting already lost 3.4 points there. The same ranker with no boost lost nothing on any of the three measures (well-known 76.5% → 80.4%, little-cited 79.3% → 80.0%, graded 0.787 → 0.793), but it has not been confirmed on searches it was not chosen on.
+- **Not shipped.** Neither the boost nor a retrained ranker goes live without a pass on new searches: the confirming set has now been used twice.
 - **Sources:** [Craswell et al., SIGIR 2005](https://microsoft.com/en-us/research/?p=148032), [Elasticsearch rank_feature](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-rank-feature-query), [Semantic Scholar's ranker](https://github.com/allenai/s2search), [Vespa phased ranking](https://docs.vespa.ai/en/phased-ranking.html).
 
 ## ADR-048: The browser opens as many clusters as a search needs, up to 24
