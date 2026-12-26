@@ -16,7 +16,7 @@ import pyarrow.compute as pc
 from rpde_pipeline import export, features, similar, vectors
 from rpde_pipeline.config import AS_OF_YEAR
 from rpde_pipeline.corpus import read_columns
-from rpde_pipeline.embed import EMBEDDER, check_tag, matrix_tag
+from rpde_pipeline.embed import EMBEDDER, check_tag, paper_tag
 from rpde_pipeline.similar_update import update_similar
 from rpde_pipeline.sources import retraction_watch
 
@@ -27,7 +27,7 @@ def build(out: Path, similar_from: Path | None = None) -> bool:
     """Writes the export into `out`; False when the vector index fails its quality gate."""
     vectors_path = out / "vectors.f16.npy"
     # The manifest will name EMBEDDER as the model of these vectors: prove it.
-    check_tag(vectors_path, matrix_tag(EMBEDDER.hf_name, EMBEDDER.dim, None))
+    check_tag(vectors_path, paper_tag())
     x = np.load(vectors_path, mmap_mode="r")  # float16; every step reads it in blocks
     # Each step loads only its own corpus columns, so texts and vectors are never in memory
     # together (ADR-038).

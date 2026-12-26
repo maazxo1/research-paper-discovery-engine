@@ -431,5 +431,19 @@
 - **Rejected:** *only BudgetDO* (a round trip and a write for every request); *firewall rate-limiting rules* (not available on `workers.dev`); *a CAPTCHA on every search* (friction for every visitor; kept as an option if abuse happens); *`unsafe-inline`* (gives up most of what a CSP is for).
 - **Sources:** [rate-limit binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/), [Workers limits](https://developers.cloudflare.com/workers/platform/limits/), [static asset headers](https://developers.cloudflare.com/workers/static-assets/headers/), [OWASP headers](https://cheatsheetseries.owasp.org/cheatsheets/HTTP_Headers_Cheat_Sheet.html), [OWASP API4:2023](https://owasp.org/API-Security/editions/2023/en/0xa4-unrestricted-resource-consumption/), [strict CSP](https://web.dev/articles/strict-csp).
 
+## ADR-046: Papers over 1,024 tokens are embedded at full length
+- **Status:** Accepted · 2026-12-26
+- **Context:** The parity check on the finished 1M vectors failed: mean cosine 0.9998, but one paper at 0.943 against a minimum of 0.97. It was the only paper of the 1,000 over 1,024 tokens. The GPU run cut it there; Workers AI reads on. The check on the sample had not drawn such a paper.
+- **Decision:** After the bulk run, papers over 1,024 tokens are embedded again one by one with a limit of 8,192, longer than any text in the corpus. That is 882 of 1,044,636 papers. The matrix tag records the new limit, so older matrices are upgraded before an index can be built. The gate stays as it was, and now also draws 48 long papers.
+- **Evidence** (local GPU against Workers AI):
+
+| Papers | Before | After |
+|---|---|---|
+| 1,000 random: mean / min cosine | 0.99984 / 0.9425 | 0.99989 / **0.99973** |
+| 48 long (over 6,000 characters): mean / min | not checked | 0.99989 / **0.99981** |
+
+- **Consequences:** + base papers and daily papers follow the same rule. − The sample's published scores were measured before its own long papers were updated.
+- **Rejected:** *lowering the gate* (the mismatch was real); *cutting text in the Worker* (it would need the tokenizer there, and loses text); *8,192 for the bulk run* (one long paper in a batch of 16 overflows 8 GB).
+
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).

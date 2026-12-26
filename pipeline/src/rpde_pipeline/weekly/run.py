@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from rpde_pipeline.config import RAW_OPENALEX
-from rpde_pipeline.embed import EMBEDDER, check_tag, matrix_tag, write_tag
+from rpde_pipeline.embed import EMBEDDER, check_tag, paper_tag, write_tag
 from rpde_pipeline.sources.openalex import OpenAlexClient
 from rpde_pipeline.weekly import delta as d1
 from rpde_pipeline.weekly import intake as journals
@@ -31,7 +31,7 @@ def merge(base: Path, out: Path, local: Path | None, enrich: bool = True) -> dic
     `out`. What the purge may remove later is recorded in `out/weekly.json`."""
     if base.resolve() == out.resolve():
         raise ValueError("--out must not be --base: the live corpus is kept for a rollback")
-    tag = matrix_tag(EMBEDDER.hf_name, EMBEDDER.dim, None)
+    tag = paper_tag()
     check_tag(base / "vectors.f16.npy", tag)
     fields = json.loads((base / "meta.json").read_text(encoding="utf-8"))["fields"]
     query = d1.d1_query(local)
