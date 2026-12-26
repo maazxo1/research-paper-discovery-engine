@@ -3,7 +3,7 @@ name: ci
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, "phase-*"]
 
 permissions:
   contents: read
@@ -32,3 +32,20 @@ jobs:
         run: pnpm typecheck
       - name: Test
         run: pnpm test
+
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: pipeline
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+      - name: Lint and format (Ruff)
+        run: uv run --no-sync ruff check . && uv run --no-sync ruff format --check .
+      - name: Typecheck
+        run: uv run --no-sync mypy src
+      - name: Test
+        run: uv run --no-sync pytest -q
