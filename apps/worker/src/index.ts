@@ -3,7 +3,7 @@ import { deepRoutes } from "./deep/routes.js";
 import { workersAiEmbedder } from "./embed.js";
 import { ProblemError, problemResponse } from "./http/problem.js";
 import { API_SECURITY_HEADERS, protect } from "./http/protect.js";
-import { tryGetIndex } from "./index-state.js";
+import { preloadIndex, tryGetIndex } from "./index-state.js";
 import { scheduled } from "./ingest/scheduled.js";
 import { getPaper } from "./routes/papers.js";
 import { getStatus } from "./routes/status.js";
@@ -112,9 +112,10 @@ export const app = createApp();
 
 try {
   warmUp({ parse: parseRankBody, signalsOf });
+  await preloadIndex();
 } catch (e) {
-  // Only an optimisation: without it the first search of an isolate costs more CPU.
-  console.warn(JSON.stringify({ level: "warn", msg: "warm-up failed", error: String(e) }));
+  // Only optimisations: without them the first searches of an isolate cost more CPU.
+  console.warn(JSON.stringify({ level: "warn", msg: "start-up work failed", error: String(e) }));
 }
 
 export default { fetch: app.fetch, scheduled } satisfies ExportedHandler<Env>;

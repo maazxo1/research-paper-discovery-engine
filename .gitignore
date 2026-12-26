@@ -28,4 +28,5 @@ apps/worker/worker-configuration.d.ts
 
 # Assembled deploy site (scripts/assemble-site.mjs)
 apps/worker/.deploy-site/
+apps/worker/.deploy-index/
 apps/worker/.app-history/

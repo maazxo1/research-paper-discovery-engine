@@ -542,5 +542,12 @@
 - **Consequences:** + results are unchanged, because no ranking code changed. − a change to the ranking path must keep the warm-up's data valid; a test fails otherwise. − it relies on V8 keeping compiled code, which is an optimisation and not a guarantee, so the live gate still decides.
 - **Rejected:** *ranking fewer candidates* (changes results, and would need a new quality test); *a hand-written body check instead of zod* (saves 3 of 16 ms and is easier to get wrong).
 
+## ADR-052: The files every isolate needs are packed into the Worker
+- **Status:** Accepted · 2026-12-26 (amends ADR-049: the features are still loaded whole, but no longer by a request).
+- **Context:** On the live 1M index the first requests of a new isolate took 13–21 ms of CPU, because they received the 4.2 MB feature file and the ranker from the static assets. ADR-049 estimated this and accepted it for one request per isolate. In practice it reached two or three requests, and with few visitors new isolates are common enough to decide the p99.
+- **Decision:** `assemble-site.mjs` also writes `.deploy-index/`: the manifest, `feat/core.bin` and `model/ltr.bin`, with a module that imports them. `deploy.mjs` puts that module in the place of `src/bundled-index.ts`, which is empty in tests and local development. The Worker opens the index in global scope, within the start-up limit of 1 second. Files that are not packed are read from the static assets as before, so both ways run the same code.
+- **Consequences:** + a new isolate answers its first search from memory. + index and code cannot be mismatched, since one upload holds both. − the Worker grows from 0.4 to 4.6 MB (1.1 MB compressed; the limit is 64 MB) and every deploy uploads it. − deploying without `deploy.mjs` loses the packing, though search still works.
+- **Rejected:** *fewer features per paper* (the four columns are all used by filters, facets or the ranker); *a cron that keeps isolates warm* (Cloudflare chooses where isolates run).
+
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).

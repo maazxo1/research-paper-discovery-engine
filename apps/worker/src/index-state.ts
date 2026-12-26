@@ -4,6 +4,8 @@
  * isolate does (doc 04 §2.3). A transient read failure is not cached; "no index deployed"
  * and an incompatible index are, because they cannot change without a new deploy.
  */
+
+import { env as workerEnv } from "cloudflare:workers";
 import {
   type AssetSource,
   fetchSource,
@@ -12,6 +14,7 @@ import {
   IndexUnavailableError,
   openIndex,
 } from "@rpde/index-access";
+import { BUNDLED } from "#bundled-index";
 
 /** The assets binding ignores the host; any origin works. */
 const ASSET_ORIGIN = "https://assets.local";
@@ -25,7 +28,34 @@ export interface IndexState {
 let state: Promise<IndexState> | null = null;
 
 export function assetSource(env: Env): AssetSource {
-  return fetchSource({ fetch: (url) => env.ASSETS.fetch(url) }, ASSET_ORIGIN);
+  return bundledFirst(
+    BUNDLED,
+    fetchSource({ fetch: (url) => env.ASSETS.fetch(url) }, ASSET_ORIGIN),
+  );
+}
+
+/** Answers from the files packed into the Worker; other paths go to `assets`. */
+export function bundledFirst(
+  files: Readonly<Record<string, ArrayBuffer>>,
+  assets: AssetSource,
+): AssetSource {
+  return {
+    get: async (path) => {
+      const packed = files[path];
+      return packed === undefined ? assets.get(path) : new Uint8Array(packed);
+    },
+  };
+}
+
+/**
+ * Opens the index while the Worker starts, when its files are packed in (ADR-052). Reading 4 MB
+ * from the static assets cost the first searches of an isolate 13–21 ms of their 10 ms.
+ * Must stay free of I/O: global scope allows none, so only packed files may be touched.
+ */
+export async function preloadIndex(): Promise<void> {
+  if (Object.keys(BUNDLED).length === 0) return;
+  const { hot } = await getIndex(workerEnv as Env);
+  await Promise.all([hot.loadFeatures(), hot.loadModel()]);
 }
 
 export function getIndex(env: Env): Promise<IndexState> {

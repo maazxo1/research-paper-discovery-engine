@@ -38,7 +38,8 @@ if (!before) throw new Error("the live version is unknown, so a rollback would b
 console.log(`live now: ${before}`);
 
 const message = values.message ? ["--message", values.message] : [];
-node(WRANGLER, ["deploy", "--assets", ".deploy-site", ...message]);
+const pack = ["--alias", "#bundled-index:./.deploy-index/bundle.mjs"];
+node(WRANGLER, ["deploy", "--assets", ".deploy-site", ...pack, ...message]);
 try {
   const smoke = resolve("../../tools/eval-runner/src/smoke.ts");
   node(TSX, [smoke, "--base", values.base, "--index-version", String(manifest.index_version)]);

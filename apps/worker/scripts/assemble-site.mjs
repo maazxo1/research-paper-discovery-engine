@@ -5,6 +5,7 @@
 import {
   cpSync,
   existsSync,
+  mkdirSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -89,6 +90,25 @@ if (previous.length > 0) {
   console.log(`retained ${retained} files from ${previous.length} previous app build(s)`);
 }
 cpSync(join(index, "idx"), join(out, "idx"), { recursive: true });
+
+// The files every isolate needs, packed into the Worker so that it reads them while it starts
+// (ADR-052). deploy.mjs puts the generated module in the place of src/bundled-index.ts.
+const PACK = resolve(".deploy-index");
+rmSync(PACK, { recursive: true, force: true });
+mkdirSync(PACK);
+const packed = [
+  "idx/manifest.json",
+  `idx/v${version}/feat/core.bin`,
+  `idx/v${version}/model/ltr.bin`,
+]
+  .filter((p) => existsSync(join(index, p)))
+  .map((path, i) => ({ path, name: `f${i}` }));
+for (const { path, name } of packed) cpSync(join(index, path), join(PACK, `${name}.bin`));
+writeFileSync(
+  join(PACK, "bundle.mjs"),
+  `${packed.map(({ name }) => `import ${name} from "./${name}.bin";`).join("\n")}\n` +
+    `export const BUNDLED = { ${packed.map(({ path, name }) => `${JSON.stringify(path)}: ${name}`).join(", ")} };\n`,
+);
 
 // Workers Static Assets limits (Free): 20,000 files, 25 MiB per file (we gate at 20 MiB).
 let files = 0;

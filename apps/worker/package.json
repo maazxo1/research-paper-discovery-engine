@@ -4,6 +4,9 @@
   "private": true,
   "description": "RPDE edge API: search, user data, cron ingest, Durable Objects",
   "type": "module",
+  "imports": {
+    "#bundled-index": "./src/bundled-index.ts"
+  },
   "scripts": {
     "dev": "wrangler dev --assets public --var ENVIRONMENT:development",
     "deploy:site": "node scripts/deploy.mjs",
