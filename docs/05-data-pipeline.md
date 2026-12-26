@@ -77,7 +77,7 @@ WHERE primary_topic.field.id = 'https://openalex.org/fields/17'      -- Computer
 - **Language:** fastText `lid.176`. Keep English for v1 and record `lang`.
 - **Titles:** NFC, strip trailing periods and HTML entities.
 - **Authors:** keep OpenAlex author IDs (already disambiguated) plus display names. The first 10 are stored per paper.
-- **Retractions:** join the Retraction Watch DOIs and set `flags.retracted`.
+- **Retractions:** `rpde retractions` downloads the Retraction Watch list, and every index step sets `flags.retracted` from it or from OpenAlex. The list is applied at build time, so a paper retracted after it was merged is marked within a week, and a reinstated one is cleared. On 2026-12-26 the full corpus held 5 retracted papers, the same 5 in both sources.
 
 ## 4. Entity resolution (paper deduplication)
 - **Blocking:** exact DOI · exact arXiv ID (version stripped) · `norm_title_key` (first 60 alphanumeric chars of the lowercased, accent-free title) + first-author surname.

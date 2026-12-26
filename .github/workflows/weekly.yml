@@ -73,7 +73,9 @@ jobs:
           OPENALEX_API_KEY: ${{ secrets.OPENALEX_API_KEY }}
         run: uv run --project pipeline --no-sync rpde weekly merge --base out/live --out out/next
       - name: Vectors, features and similar papers
-        run: uv run --project pipeline --no-sync rpde weekly index --base out/live --out out/next
+        run: |
+          uv run --project pipeline --no-sync rpde retractions
+          uv run --project pipeline --no-sync rpde weekly index --base out/live --out out/next
       - name: Build the index
         run: |
           mkdir -p out/next/ltr && cp -r out/live/ltr/model out/next/ltr/model

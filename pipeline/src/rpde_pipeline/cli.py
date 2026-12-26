@@ -1,6 +1,7 @@
 """Command-line entry point: `uv run rpde <command>`.
 
 rpde version
+rpde retractions                        current Retraction Watch list, used by every `index` step
 rpde sample corpus [--max-requests N]   LitSearch + OpenAlex → out/sample/corpus.parquet
 rpde sample embed                       the embedder on the local GPU → out/sample/vectors.f16.npy
 rpde sample index                       IVF, recall gate, graph features, export
@@ -45,6 +46,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="rpde", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("version", help="print the pipeline version")
+    sub.add_parser("retractions", help="download the current Retraction Watch list")
     sample = sub.add_parser("sample", help="build the ~100k-paper sample (Phase 1)")
     stages = sample.add_subparsers(dest="stage", required=True)
     corpus = stages.add_parser("corpus", help="download and assemble the corpus")
@@ -156,6 +158,10 @@ def main(argv: list[str] | None = None) -> int:
         from rpde_pipeline.index_stage import build
 
         return 0 if build(profile_dir(args.command)) else 1
+    elif args.command == "retractions":
+        from rpde_pipeline.sources import retraction_watch
+
+        print(retraction_watch.download(), "retracted DOIs")
     elif args.command == "weekly":
         return _weekly(args)
     return 0

@@ -11,12 +11,14 @@ import logging
 from pathlib import Path
 
 import numpy as np
+import pyarrow.compute as pc
 
 from rpde_pipeline import export, features, similar, vectors
 from rpde_pipeline.config import AS_OF_YEAR
 from rpde_pipeline.corpus import read_columns
 from rpde_pipeline.embed import EMBEDDER, check_tag, matrix_tag
 from rpde_pipeline.similar_update import update_similar
+from rpde_pipeline.sources import retraction_watch
 
 log = logging.getLogger("rpde.index")
 
@@ -29,7 +31,14 @@ def build(out: Path, similar_from: Path | None = None) -> bool:
     x = np.load(vectors_path, mmap_mode="r")  # float16; every step reads it in blocks
     # Each step loads only its own corpus columns, so texts and vectors are never in memory
     # together (ADR-038).
-    corpus = read_columns(out / "corpus.parquet", features.COLUMNS)
+    corpus = read_columns(out / "corpus.parquet", (*features.COLUMNS, "doi"))
+    if retraction_watch.PATH.exists():
+        corpus = retraction_watch.mark(
+            corpus, retraction_watch.retracted_dois(retraction_watch.PATH)
+        )
+    else:
+        log.warning("no Retraction Watch list (`rpde retractions`): using OpenAlex's flags only")
+    log.info("retracted papers: %d", pc.sum(corpus["is_retracted"]).as_py())
     n = corpus.num_rows
     if x.shape[0] != n:
         raise SystemExit(f"vectors ({x.shape[0]}) do not match corpus ({n})")
