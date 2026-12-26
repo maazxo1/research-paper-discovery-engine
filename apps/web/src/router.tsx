@@ -10,6 +10,7 @@ import { Shell } from "./components/Shell.js";
 import { validateSearchState } from "./lib/search-api.js";
 import { Home } from "./routes/Home.js";
 import { PaperRoute } from "./routes/Paper.js";
+import { ReadRoute } from "./routes/Read.js";
 import { SearchRoute } from "./routes/Search.js";
 
 const root = createRootRoute({
@@ -29,6 +30,8 @@ const root = createRootRoute({
 const home = createRoute({ getParentRoute: () => root, path: "/", component: Home });
 // Splat: DOI keys contain slashes (`/p/doi:10.1145/abc`).
 const paper = createRoute({ getParentRoute: () => root, path: "/p/$", component: PaperRoute });
+// Forwards to the paper's full text (an open-access copy or the publisher's page).
+const read = createRoute({ getParentRoute: () => root, path: "/read/$", component: ReadRoute });
 
 // The citation map is its own chunk (d3-force and canvas drawing): loaded on first visit.
 const graph = createRoute({
@@ -44,7 +47,7 @@ const search = createRoute({
   component: SearchRoute,
 });
 
-const routeTree = root.addChildren([home, search, paper, graph]);
+const routeTree = root.addChildren([home, search, paper, read, graph]);
 
 export function makeRouter(history?: RouterHistory) {
   return createRouter({

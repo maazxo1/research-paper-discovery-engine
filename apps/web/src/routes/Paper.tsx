@@ -10,6 +10,7 @@ import { Link, useParams } from "@tanstack/react-router";
 import { type CSSProperties, useEffect } from "react";
 import { CitationRule, formatCount } from "../components/CitationRule.js";
 import { useIndexClient } from "../context.js";
+import { doiUrl, fullText } from "../lib/full-text.js";
 import { paperQuery } from "../lib/index-client.js";
 
 const stagger = (i: number) => ({ "--i": i }) as CSSProperties;
@@ -36,7 +37,7 @@ function authorsLine(names: readonly string[], total: number): string {
 }
 
 export function PaperPage({ paper }: { paper: PaperView }) {
-  const doiUrl = paper.ids.doi ? `https://doi.org/${paper.ids.doi}` : null;
+  const read = fullText({ oaUrl: paper.oaUrl, arxiv: paper.ids.arxiv, doi: paper.ids.doi });
   const arxivUrl = paper.ids.arxiv ? `https://arxiv.org/abs/${paper.ids.arxiv}` : null;
   return (
     <article className="grid gap-x-12 gap-y-10 lg:grid-cols-[13rem_1fr]">
@@ -75,9 +76,9 @@ export function PaperPage({ paper }: { paper: PaperView }) {
                   </a>
                 </li>
               )}
-              {doiUrl && (
+              {paper.ids.doi && (
                 <li>
-                  <a className="link inline-flex min-h-6 items-center" href={doiUrl}>
+                  <a className="link inline-flex min-h-6 items-center" href={doiUrl(paper.ids.doi)}>
                     doi:{paper.ids.doi}
                   </a>
                 </li>
@@ -91,13 +92,6 @@ export function PaperPage({ paper }: { paper: PaperView }) {
               )}
             </ul>
           </Fact>
-          {paper.oaUrl && (
-            <Fact label="Read">
-              <a className="link font-medium text-accent-deep" href={paper.oaUrl}>
-                Open-access full text ↗
-              </a>
-            </Fact>
-          )}
         </dl>
       </aside>
 
@@ -120,6 +114,22 @@ export function PaperPage({ paper }: { paper: PaperView }) {
         <p className="rise mt-5 text-base leading-relaxed text-ink-soft" style={stagger(2)}>
           {authorsLine(paper.authorList, paper.nAuthors)}
         </p>
+        {read && (
+          <p className="rise mt-6 flex flex-wrap items-center gap-x-4 gap-y-2" style={stagger(2)}>
+            <a
+              href={read.url}
+              className="inline-flex min-h-11 items-center bg-accent-deep px-5 font-medium text-card transition-colors hover:bg-ink"
+            >
+              Read full paper
+              <span className="ml-2" aria-hidden="true">
+                ↗
+              </span>
+            </a>
+            <span className="text-sm text-ink-faint">
+              {read.free ? "Free copy" : "Publisher's page, may need a subscription"}
+            </span>
+          </p>
+        )}
 
         {paper.retracted && (
           <p

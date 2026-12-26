@@ -324,6 +324,14 @@ export class PaperReader {
     };
   }
 
+  /** The stored record of a paper (one id-map and one doc block), or null when unknown. */
+  async record(key: string): Promise<DocRecord | null> {
+    const doc = await this.resolve(key);
+    if (doc === null) return null;
+    const rec = (await this.docBlock(doc)).doc(doc & ((1 << BLOCK_SHIFT) - 1));
+    return recordHasKey(rec, key) ? rec : null;
+  }
+
   /** The full paper page data, or null when the key does not resolve. */
   async paper(key: string, opts: PaperOptions = {}): Promise<PaperView | null> {
     const doc = await this.resolve(key);

@@ -362,6 +362,21 @@ const ResultItem = memo(function ResultItem({ hit, terms, i }: ResultItemProps) 
             <Marked text={hit.snippet} terms={terms} />
           </p>
         )}
+        {p?.openAccess && hit.key !== null && (
+          <p className="mt-2 text-sm">
+            <Link
+              to="/read/$"
+              params={{ _splat: hit.key }}
+              className="link inline-flex min-h-6 items-center"
+            >
+              Read free
+              <span className="sr-only">: {title}</span>
+              <span className="ml-1" aria-hidden="true">
+                ↗
+              </span>
+            </Link>
+          </p>
+        )}
         {hit.explain && <ExplainLine e={hit.explain} />}
       </div>
       {p && (

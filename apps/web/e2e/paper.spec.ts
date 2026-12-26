@@ -68,6 +68,30 @@ test("DOI keys work as deep links", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(withDoi.title);
 });
 
+test("reading a paper: from a result to the free copy and back", async ({ page }) => {
+  // Nothing outside this site is loaded in tests: every other host answers with a stub page.
+  await page.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (r) =>
+    r.fulfill({ contentType: "text/html", body: "<title>Full text</title>" }),
+  );
+  await page.goto("/search?q=language%20model&oa=true");
+  const read = page.getByRole("link", { name: /^Read free/ }).first();
+  await expect(read).toHaveAttribute("href", /^\/read\//);
+  const key = ((await read.getAttribute("href")) as string).slice("/read/".length);
+  await read.click();
+  await expect(page).toHaveTitle("Full text");
+  const external = page.url();
+  await page.goBack(); // the forwarding page is not in the history
+  await expect(page).toHaveURL(/\/search\?/);
+
+  await page.goto(`/p/${key}`);
+  await expect(page.getByRole("link", { name: /Read full paper/ })).toHaveAttribute(
+    "href",
+    external,
+  );
+  await page.goto("/read/oa:W1");
+  await expect(page.getByText("We couldn't find that paper.")).toBeVisible();
+});
+
 test("lookup by keyboard, and not-found for unknown ids", async ({ page }) => {
   await page.goto("/");
   await settled(page);

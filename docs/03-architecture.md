@@ -169,6 +169,8 @@ sequenceDiagram
 ### 7.2 Paper page (zero Worker invocations)
 Browser: `idmap/{hash}.bin` (only for external IDs) → `docs/b{id>>9}.bin` → `graph/g{id>>9}.bin` (out, in, sim) → neighbour titles from card blocks (deduplicated by block). Typically 5–10 static fetches, all edge-cached.
 
+**Full text.** RPDE stores abstracts, not papers. The page's "Read full paper" button opens the open-access copy, else arXiv, else the publisher's DOI page (labelled as possibly needing a subscription). Result rows marked open access link to `/read/{key}`, which looks the address up in the document block on click and forwards. Storing the address in the result cards instead would add about 10% to every search's download.
+
 ### 7.3 Graph view, reading path, citation path
 Run in the browser over CSR blocks (BFS, topological ordering by PageRank). The frontier is capped at 2,000 nodes. No Worker cost.
 

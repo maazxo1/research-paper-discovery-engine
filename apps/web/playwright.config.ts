@@ -3,7 +3,7 @@ import { defineConfig, devices } from "@playwright/test";
 /**
  * End-to-end tests against `wrangler dev`: the real Worker and assets server, serving the
  * built SPA plus the 600-paper fixture index (e2e/global-setup.ts prepares the site).
- * Run `pnpm --filter @rpde/web build` first; the server command prepares the site.
+ * `pnpm --filter @rpde/web e2e` builds the app first; the server command prepares the site.
  */
 const PORT = 8799;
 
