@@ -6,7 +6,7 @@
 | Worker (+ static assets) | `rpde` | API, cron, Durable Objects, SPA + index assets |
 | Worker (staging) | `rpde-staging` | Small index (50k papers). **Shares the account's 100k requests/day**, so it is used sparingly. |
 | D1 | `rpde-db`, `rpde-db-staging` | Delta + users ([04](04-storage-and-index-format.md) §13) |
-| Durable Objects (SQLite) | `BudgetDO`, `DeepSearchDO`, `EventDO` | Free plan supports SQLite-backed DOs only |
+| Durable Objects (SQLite) | `BudgetDO`, `EventDO` | Free plan supports SQLite-backed DOs only |
 | KV | `FLAGS` | Feature flags only |
 | Workers AI | binding `AI` | 10k neurons/day, enforced by BudgetDO |
 | Turnstile | widget `rpde-deep` | Free |
@@ -39,12 +39,11 @@ Workers Paid, R2 (needs a payment method on file), Vectorize beyond the free tie
   "ai": { "binding": "AI" },
   "durable_objects": { "bindings": [
     { "name": "BUDGET", "class_name": "BudgetDO" },
-    { "name": "DEEP",   "class_name": "DeepSearchDO" },
     { "name": "EVENTS", "class_name": "EventDO" }
   ]},
   "migrations": [                                     // one tag per release that adds classes
     { "tag": "v1", "new_sqlite_classes": ["BudgetDO"] },                    // Phase 2
-    { "tag": "v2", "new_sqlite_classes": ["DeepSearchDO", "EventDO"] }      // Phase 5
+    { "tag": "v2", "new_sqlite_classes": ["EventDO"] }      // Phase 5
   ],
   "triggers": { "crons": ["*/2 * * * *"] },   // daily new papers, one small step per run (ADR-040)
   "vars": { "ENVIRONMENT": "production", "PUBLIC_ABSTRACTS": "all" },

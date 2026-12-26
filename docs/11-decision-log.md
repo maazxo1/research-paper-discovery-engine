@@ -104,7 +104,7 @@
 - **Consequences:** + $0, global IDF, atomic versioned deploys, deep DB-engineering content. − Corpus capped at ~1.2M by file count. We own the index code (mitigated by specs, golden tests and fuzzing).
 
 ## ADR-015: Deep Search as a Durable Object state machine
-- **Status:** Accepted
+- **Status:** Superseded by ADR-043 (2026-12-26), before it was built
 - **Context:** Workflows availability and limits on Free are uncertain, and a run must survive many slow LLM calls without using Worker CPU.
 - **Decision:** One `DeepSearchDO` per run. Each state executes in a short alarm-triggered invocation. Progress goes over a hibernatable WebSocket. Neurons are reserved through BudgetDO. BYOK runs bypass the shared budget.
 - **Consequences:** We implement retry/backoff ourselves (a small, tested state machine).
@@ -394,6 +394,14 @@
 - **Limits:** queued journal papers are embedded before arXiv papers that arrive later, so on a large week a new arXiv paper can wait two to three days for its vector (keyword search finds it at once). Citation counts of existing papers are not refreshed. After a rollback that follows a purge, the merged week is missing until the next deploy.
 - **Open:** memory and time on GitHub's 16 GB runner at 1M papers; whether D1 applies a multi-statement command as one transaction remotely; how long the 19,000-file limit lasts at up to 8,000 papers a week, to be computed from the first full build.
 - **Rejected:** *embedding on the runner* (hours of CPU a week, when Workers AI has free budget left); *rebuilding the whole corpus weekly* (needs the GPU for similar papers).
+
+## ADR-043: Deep Search runs in the browser; Clef-Flash grades, GLM-4.7-Flash writes
+- **Status:** Proposed · 2026-12-26 (Phase 5; supersedes ADR-015). Design: [16](16-deep-search.md). It ships only if it passes that document's gate.
+- **Context:** ADR-015 put each run in a Durable Object that retrieved on the server. Since then, retrieval was measured at 15–20 ms of CPU against a limit of 10 ms, and moved to the browser (ADR-031). The model it planned was retired on 2026-11-20.
+- **Decision:** (1) The browser runs every search of a run and follows the citations. (2) The Worker offers three small endpoints that only call models, tied together by a signed run token with a call limit per run. (3) `clef-flash` grades papers ten at a time; `glm-4.7-flash` writes sub-searches and reasons. (4) The original question is always searched too. (5) Each model has a named alternative, because Workers AI retires models.
+- **Evidence:** on 450 expert-graded pairs, Clef-Flash orders papers better than the site's reranker (AUC 0.847 against 0.704) and the local Qwen3-8B judge (0.770), at 1.5 neurons per paper and 0.4 s for ten ([spike 09](spikes/spike-09-deep-search-models.md)). Citation expansion lifts R@100 from 0.806 to 0.836 (row F).
+- **Consequences:** + no Durable Object class, WebSockets or login needed; 26–47 runs a day. − A run ends when its tab closes. − Whether several searches beat one on our engine is not known yet.
+- **Rejected:** *grading with GLM* (better agreement on exact grades, but twice the price, slower, and it orders papers less well); *a Durable Object that only coordinates* (state on the server for a run of under a minute).
 
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).

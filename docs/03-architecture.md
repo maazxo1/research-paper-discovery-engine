@@ -71,7 +71,6 @@ flowchart TB
     AS[(Static Assets: SPA + /idx/manifest.json + index segments)]
     W[rpde-worker: Hono API]
     BDO[BudgetDO]
-    DDO[DeepSearchDO]
     EDO[EventDO]
     D1[(D1 rpde-db: delta_papers + FTS5, users, libraries)]
     AI[Workers AI]
@@ -83,7 +82,7 @@ flowchart TB
   RL -->|search retrieval, cards, paper, graph, suggest| AS
   SPA -->|/v1/search/embed, /v1/search/rank, /v1/deep, /v1/me| W
   W -->|ASSETS binding| AS
-  W --> D1 & AI & KV & BDO & DDO & EDO
+  W --> D1 & AI & KV & BDO & EDO
   CR --> W
 ```
 
@@ -93,7 +92,6 @@ flowchart TB
 | **index-reader** | TS packages `@rpde/index-format`, `@rpde/index-access`, `@rpde/search` (shared with the Worker) | Decodes the index files in the browser and runs the lexical and dense engines over them |
 | **rpde-worker** | Hono, Zod, `@hono/zod-openapi` | `/v1/*` API, cron handler, Durable Object classes |
 | **BudgetDO** | SQLite DO, single global instance | Atomic daily budgets (neurons per feature, per-user quotas, IP rate limits) |
-| **DeepSearchDO** | SQLite DO, one per run | Agentic search state machine driven by alarms. WebSocket progress (hibernation API). |
 | **EventDO** | SQLite DO, sharded ×4 | Aggregates search/click events (counts, impressions per position). Pulled weekly by CI for learning-to-rank from clicks. |
 | **D1 `rpde-db`** | SQLite | Mutable data only: delta papers, users, sessions, libraries, saved searches, deep-run results |
 | **Static assets** | Workers Static Assets | The **immutable index**, versioned by deploy |
@@ -110,7 +108,7 @@ The full specification is in [04](04-storage-and-index-format.md). In summary:
 | IVF vector index | Projection + centroids, clusters with binary codes + int8 vectors | Browser (search retrieval, ADR-031); Worker for `GET /v1/search` API clients |
 | Card store (blocks of 512) | Title, first authors, venue, year, snippet | Browser (result cards), Worker (separate rerank call) |
 | Doc store (blocks of 512) | Full record: abstract, authors, IDs, links | Browser (paper page) |
-| CSR graph (out/in) + similar | Citations, references, neighbours | Browser (graph, paper page), DeepSearchDO (citation expansion) |
+| CSR graph (out/in) + similar | Citations, references, neighbours | Browser (graph, paper page, Deep Search citation expansion) |
 | ID map, suggest, authors, topics | Lookups and autocomplete | Browser |
 
 **Read-path rule (ADR-025, measured in spikes 02 and 08):** asset reads count toward the 50-subrequest cap, `Range` is ignored, and receiving data costs ~3.5–4 ms CPU per MB on Cloudflare. Retrieval over ~1.2 MB plus scoring came to ~15–20 ms of Worker CPU (spike 08), over the 10 ms Workers Free limit. So **retrieval runs in the browser** (ADR-031), where static reads are free and there is no CPU limit; the Worker only embeds the query and ranks the candidate ids. Everything used only for display is also read by the browser.
@@ -174,24 +172,8 @@ Browser: `idmap/{hash}.bin` (only for external IDs) → `docs/b{id>>9}.bin` → 
 ### 7.3 Graph view, reading path, citation path
 Run in the browser over CSR blocks (BFS, topological ordering by PageRank). The frontier is capped at 2,000 nodes. No Worker cost.
 
-### 7.4 Deep Search / Ask (DeepSearchDO)
-
-```mermaid
-stateDiagram-v2
-  [*] --> Plan
-  Plan --> Retrieve: sub-queries
-  Retrieve --> Expand: merged + LTR
-  Expand --> Judge: citation 1-hop
-  Judge --> Refine: < 10 relevant and round < 3
-  Refine --> Retrieve
-  Judge --> Synthesize: mode = ask
-  Judge --> Done: mode = deep
-  Synthesize --> Verify: citation entailment
-  Verify --> Done
-  Done --> [*]
-  Plan --> Failed: budget exhausted / error
-```
-Each state runs in a short DO invocation triggered by an alarm. LLM calls are I/O, so they don't count toward CPU. Progress streams over a hibernatable WebSocket. A run reserves its neuron estimate up front, and if the budget is exhausted the run ends with the best results so far. With **BYOK** (user-supplied LLM key, kept only in the browser and sent per request), runs bypass the shared budget.
+### 7.4 Deep Search / Ask (Phase 5)
+The browser runs it, as it runs standard search: a plan from the Worker, one search per sub-query, citation expansion, then grading in batches. The Worker holds the prompts, a signed run token and the budget, and calls Workers AI. No run state is kept on the server. Design, limits and costs: [16](16-deep-search.md) (ADR-043).
 
 ### 7.5 Daily freshness (cron, inside the Worker)
 A cron every 2 minutes does one small step, because a scheduled Worker has 10 ms of CPU (ADR-040): read one page of 25 papers from the arXiv query API (cs.\*, stat.ML), or embed 8 stored papers with Workers AI. Pages are checked against the index's `recent-arxiv.bin` and `delta_papers`; new papers, their FTS rows and the sweep position are written in one D1 transaction. A sweep starts after 02:00 UTC and covers the last 7 days of submissions. Papers from other publishers and retraction notices arrive with the weekly merge.
@@ -241,7 +223,7 @@ Structured JSON logs with `request_id`, `index_version`, per-stage timing, `work
 |---|---|---|---|
 | Papers | ~1M | ~1.1–1.2M (file-count bound) | Merge structures into fewer files (doc blocks embed CSR/sim), 1024-doc blocks → ~2M. Beyond that, see [14](14-appendix-scale-up-variant.md). |
 | Searches/day | — | ~45k (request cap; two Worker requests per search, ADR-031), ~3k reranked (neurons) | Rerank every first page until the bucket is empty, then keep the ranker's order ([06](06-search-ranking.md) §7) |
-| Deep runs/day | — | ~7 (gpt-oss-20b) to ~30 (3B model) shared | BYOK unlimited |
+| Deep runs/day | — | 26–47 shared ([16](16-deep-search.md) §5) | BYOK unlimited |
 | New papers/day | ~1.5k | ~5k (D1 write budget) | Twice-weekly compaction |
 
 ## 10. Technology stack

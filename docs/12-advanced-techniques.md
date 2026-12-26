@@ -36,7 +36,7 @@ The research below was written before the $0 decision (ADR-014). Each technique 
 | # | Zero-cost implementation | Roadmap |
 |---|---|---|
 | T1 Full-text passages | GROBID runs **offline** (Docker on GitHub Actions or a laptop) for a **~10–20k OA paper subset**. Passages go into an extra static segment (`/idx/vN/pas/…`, same formats as the doc store, lexical and IVF index) **only if the file budget allows**. Otherwise defer. | Phase 5+, optional |
-| T2 Ask mode | DeepSearchDO `Synthesize` + `Verify` states over abstracts (plus passages if T1 is shipped). Small LLM within the neuron budget, or BYOK. | Phase 5 |
+| T2 Ask mode | An answer from the graded abstracts, each sentence checked against what it cites ([16](16-deep-search.md) §7). | Phase 5 |
 | T3 Citation intent | Offline (S2 contexts or a classifier on the local GPU). Intent counts stored as columns and contexts in graph blocks (format v2). | Optional |
 | T4 Retractions | Daily CSV in the cron → D1 `retractions` overlay → `flags.retracted` at compaction | Phase 5 (first item) |
 | T5 Global IDF | **Built in.** A single static index has global statistics by construction. `fts5vocab` is unnecessary. | Done by design |

@@ -59,8 +59,8 @@ Two kinds of claims need evidence:
 | G | E + cross-encoder always (title + 1,200 chars) | | | | | | |
 | G1 | E + cross-encoder always (title + 300-char card snippet; production standard, ADR-039) | | | | | | |
 | H | E + cross-encoder with skip rule v1 (rejected: it never skips, ADR-039) | | | | | | |
-| I | Deep Search (3B LLM) | | | | | | |
-| J | Deep Search (gpt-oss-20b) | | | | | | |
+| I | Deep Search, one round ([16](16-deep-search.md) §6) | | | | | | |
+| J | Deep Search, two rounds | | | | | | |
 | K | I + listwise LLM rerank | | | | | | |
 
 **Measured:** rows A–H on the sample index are in [results/litsearch-sample.md](results/litsearch-sample.md) (`uv run rpde eval litsearch`; `--profile full` runs the production rows on the full corpus, without the in-memory references A, A1, A2 and T0–T3), with the tokenizer ablation and paired tests. A→A3 answers RQ4 (cost of our lexical engineering choices). B→B1 answers RQ5. G vs G1 measures what the shorter rerank text (ADR-025) costs in quality; G1 vs H tested the skip rule (RQ3): it skipped no query, so the two rows are equal (ADR-039). Feature-group importance (gain + drop-group retraining) answers RQ2.

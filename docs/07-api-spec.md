@@ -107,13 +107,14 @@ Body `{ "rerank_token": string, "items": [{ "doc", "title", "snippet" }] }`, wit
 ```
 `is_new: true` marks delta papers (not yet in the base index). Facets are computed over the top-200 pool and labelled "in top results" in the UI.
 
-## 3. Deep Search and Ask
+## 3. Deep Search (planned, Phase 5)
 | Endpoint | Description |
 |---|---|
-| `POST /v1/deep` | Body `{ "question": string(10–1000), "mode": "deep" \| "ask", "filters"?: {...}, "turnstile": string, "byok"?: { "provider": "...", "model": "..." } }` with header `X-BYOK-Key` (optional, never logged or stored). Returns `202 { "run_id", "ws": "/v1/deep/{run_id}/ws" }`. Requires a session. |
-| `GET /v1/deep/{run_id}/ws` | WebSocket. Server events: `plan`, `round`, `candidates`, `judged`, `answer_draft`, `verified`, `done`, `error`. Each event is `{ "type", "seq", "data" }`. |
-| `GET /v1/deep/{run_id}` | Persisted result: ranked papers with reasons, and for Ask: answer sentences + citations + support status. |
-| `GET /v1/budget` | Public remaining-budget summary: `{ "rerank_pct": 63, "deep_runs_left_today": 9 }` |
+| `POST /v1/deep/plan` | `{ question (10–500 chars), run_token?, titles? }` → `{ queries, run_token }`. Without a token it starts a run and reserves its budget; with one it writes the second round's searches from the best titles. 429 when the budget or the visitor's daily runs are used up. |
+| `POST /v1/deep/grade` | `{ run_token, papers: [{ id, title, abstract }] }` (≤ 10) → `{ scores: [{ id, score 0–3 }] }` |
+| `POST /v1/deep/explain` | `{ run_token, papers }` (≤ 10) → `{ reasons: [{ id, why }] }` |
+
+The run token limits the calls of a run ([16](16-deep-search.md) §4).
 
 ## 4. Paper data (static: browser reads the index directly)
 | Need | Static path(s) |

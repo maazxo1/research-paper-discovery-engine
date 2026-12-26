@@ -24,7 +24,7 @@ Search is **two-step** (ADR-025). Step 1 returns a ranked list as soon as LTR fi
 |---|---|---|---|
 | `quick` | parse → lexical + dense (browser) → delta → RRF (Worker) | embed ≤ 9 ms, rank ≤ 9 ms (two invocations) | ~0.03 |
 | `standard` (default) | quick + LTR, then the rerank call (separate invocation); what the web app uses | ≤ 8 ms + ≤ 6 ms | ~0.9 when reranked |
-| `deep` / `ask` | DeepSearchDO state machine (§8) | per-step ≤ 8 ms | ~600–800 per run (shared budget) or BYOK |
+| `deep` / `ask` | Run by the browser, models called through the Worker (§8) | per call ≤ 9 ms | ~115–207 per run |
 
 ## 2. Query understanding
 
@@ -83,7 +83,7 @@ DOI/arXiv/OpenAlex → ID map. A hit is pinned at rank 1, and normal ranking fol
 `score(d) = Σ_r w_r / (k + rank_r(d))`, with k = 60 and per-class weights from `ranker-config.json` (bundled with the Worker, versioned). Ranks per list are kept as LTR features. Output: top 150.
 
 ### 3.6 Citation-seeded expansion (deep only)
-Seeds = top 10 after RRF. Their graph blocks (OUT + IN) are read and papers reached from ≥ 2 seeds are added (≤ 40), with feature `graph_hits`. Graph blocks are ~100 KB each, so this runs only as a DeepSearchDO step (one invocation per step), not on the standard path (ADR-025). In standard search, `graph_hits` is missing and the GBDT handles it natively.
+Seeds = top 10 after RRF. Their graph blocks (OUT + IN) are read and papers reached from ≥ 2 seeds are added (≤ 40), with feature `graph_hits`. Graph blocks are ~100 KB each, so this runs only in Deep Search, in the browser, not on the standard path (ADR-025). In standard search, `graph_hits` is missing and the GBDT handles it natively.
 
 ## 4. Features (from the feature store and postings, ~30)
 | Group | Features |
@@ -128,21 +128,11 @@ Every first page is reranked while the day's rerank bucket lasts (`rerankDecide`
 
 The original plan was to skip "easy" queries by query performance prediction (engine overlap@10 and the LTR score gap). Measured, that rule skipped no query at all, and none of the signals predicted which queries gain, so it was removed (ADR-039).
 
-## 8. Deep Search and Ask (DeepSearchDO)
-| State | Work | Budget |
-|---|---|---|
-| Plan | LLM (JSON mode): 2–4 sub-queries, constraints, expected paper types | ~1.5k tokens |
-| Retrieve | Standard cascade per sub-query (no CE) + **HyDE** (LLM writes a 100-word hypothetical abstract → embed → dense) | ~0.8k tokens per sub-query |
-| Expand | Citation 1-hop from the top 20: up to 40 papers linked to at least two of them (`expandByCitations`) | 0 neurons |
-| Judge | LLM grades ≤ 60 candidates in batches of 10 → `{key, score 0–3, reason ≤ 20 words}` | ~12k tokens |
-| Refine | If fewer than 8 score ≥ 2 and round < 2, write new sub-queries from the judged-relevant papers | — |
-| Synthesize (ask) | Answer from the top-10 abstracts, every sentence citing `[n]` | ~4k tokens |
-| Verify (ask) | Per (sentence, cited abstract): supported / partial / unsupported. Unsupported sentences are removed. | ~3k tokens |
+## 8. Deep Search and Ask
+Plan → search the question and 2–4 sub-queries → fuse → follow citations → grade 60 papers → at most one more round → a reason for each of the top 10. The full design is in [16](16-deep-search.md).
 
+- **Models** ([spike 09](spikes/spike-09-deep-search-models.md)): `glm-4.7-flash` writes sub-queries and reasons, `clef-flash` grades.
 - **Citation expansion is worth its place here** (row F, [results](results/litsearch-sample.md)): it reached 71 of the 220 LitSearch gold papers missing from the first 20, 26 of them not among the text engines' candidates at all. Placed right after the first 20, it lifts R@100 from 0.806 to 0.836 (Holm p = 0.028). It does not touch the first page, so it stays out of standard search.
-- Default model: `@cf/meta/llama-3.2-3b-instruct` (cheap). `gpt-oss-20b` only if the budget allows. **BYOK** users choose their provider and model.
-- Guards: Turnstile + login, ≤ 3 runs/user/day, a global bucket of ~5,500 neurons/day, and a per-run hard cap. Abstracts are wrapped as delimited data, never as instructions. Output schemas are fixed with Zod.
-- Results are persisted to `deep_runs`. Judgements are kept, de-identified, for LTR training.
 
 ## 9. CPU and I/O budget per search (measured in Phase 0, re-measured on Cloudflare in spike 08)
 Spike 08 measured the full in-Worker search on Cloudflare at ~15–20 ms CPU p50 (receiving ~1.2 MB of index files ≈ 5 ms, lexical scoring ≈ 11 ms, both engines ≈ 15 ms; Cloudflare's machines ran the same code ~3× slower than the dev PC). Cutting the work to fit 10 ms lowered nDCG@10 from 0.442 to 0.404 and still did not fit. So retrieval moved to the browser (ADR-031), and the Worker's search work is split into two small requests.
@@ -178,7 +168,7 @@ A **work-unit governor** (postings decoded + vectors scanned + tree nodes visite
 | `embed_delta` | 900 | Qwen3-Embedding-0.6B 1,075 / M tokens, 215 tokens/paper ≈ 0.23/paper (measured, spike 05b) | ~3.9k new papers |
 | `embed_query` | 400 | 0.031/query for short queries, 0.047 for LitSearch-length questions (measured; the instruction adds ~23 tokens) | ~8.5k–13k uncached queries; beyond that dense is skipped (`degraded:["dense"]`) |
 | `rerank` | 2,800 | ≈ 0.9/rerank, top-25 title + snippet (from measured rates) | ~3,000 reranked searches |
-| `deep` | 5,500 | llama-3.2-3b ≈ 4.6k / M in; gpt-oss-20b ≈ 18k / M in, 27k / M out | ~20–30 runs (3B) or ~6–8 (20B) |
+| `deep` | 5,500 | clef-flash 3,455 / M in; glm-4.7-flash 5,500 / M in, 36,400 / M out | 26–47 runs ([16](16-deep-search.md) §5) |
 | `reserve` | 400 | — | retries, spikes |
 
 Rates measured in [spike 04](spikes/spike-04-workers-ai.md); every Workers AI response reports its exact `neurons`, which BudgetDO uses to reconcile. Query embeddings are cached so repeated queries cost 0 neurons: first in an isolate LRU (512 entries), then in the D1 table `query_embed_cache` (f16 vectors, 2-day TTL; one row read per lookup, one row written per miss), keyed by a hash of model + query instruction + normalised query (ADR-028; the Cache API does not work on `*.workers.dev`). Each bucket supports reserve → reconcile. Borrowing fixes the degradation order:

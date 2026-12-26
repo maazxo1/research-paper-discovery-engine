@@ -310,7 +310,7 @@ section OUT:  u32 off[n+1]; per node: varint count, BP128 delta-coded ascending 
 section IN:   u32 off[n+1]; per node: varint count, BP128 delta-coded ascending doc_ids, u8 in-score[count] (citerank_p of the citing paper)
 section SIM:  u32 off[n+1]; per node: varint count, count × (u32 doc_id, u8 score, u8 components: cocite, coupling, emb_sim as 3 × 2-bit buckets + 2 spare), best first
 ```
-Only **in-corpus** edges are stored. External reference counts live in the doc store. Readers: the browser (paper page, graph view, "similar papers") and DeepSearchDO steps (citation expansion), never the standard search path.
+Only **in-corpus** edges are stored. External reference counts live in the doc store. Readers: the browser (paper page, graph view, "similar papers") and Deep Search, also in the browser (citation expansion), never the standard search path.
 
 ## 10. ID map (`idmap/{hh}.bin`, kind 11)
 `idmap/recent-arxiv.bin` has the same layout and holds only the arXiv ids submitted in the build month and the three months before it, so the daily ingest can skip known papers with one small read (ADR-040).
@@ -414,7 +414,6 @@ CREATE TABLE deep_runs (
 | DO | Tables (SQLite) | Key |
 |---|---|---|
 | `BudgetDO` (singleton `"global"`) | `budget(day, bucket, used, cap)`, `quota(day, subject, feature, used)`, `rate(subject, window_start, count)` | Atomic reserve/reconcile. Rows older than 7 days are purged by an alarm. |
-| `DeepSearchDO` (per run) | `state(k, v)`, `candidates(doc_key, score, judged, reason)`, `events(seq, json)` | Alarm-driven steps. The final result is copied to D1 `deep_runs`. |
 | `EventDO` (4 shards by hash of `query_hash`) | `impr(day, qh, doc_key, pos, n)`, `click(day, qh, doc_key, pos, n)`, `queries(day, qh, text_sample, n)` | Aggregates only, no raw per-user logs. Pulled weekly by CI via an admin endpoint. |
 
 ## 15. Size and write-budget math (summary)
