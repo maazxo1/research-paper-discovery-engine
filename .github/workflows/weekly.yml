@@ -96,10 +96,8 @@ jobs:
         run: |
           cd apps/worker
           npx wrangler d1 migrations apply rpde-db --remote
-          npx wrangler deploy --assets .deploy-site
-      - name: Smoke test
-        if: env.DEPLOY == 'true'
-        run: pnpm --filter @rpde/eval-runner smoke --base "$SITE_URL" --index-version "$NEXT"
+          # Tests the live site and goes back to the previous version if it fails.
+          pnpm deploy:site --index ../../out/site --base "$SITE_URL" --message "Index v$NEXT"
       - name: Store the pipeline output for the next run
         if: env.DEPLOY == 'true'
         env:

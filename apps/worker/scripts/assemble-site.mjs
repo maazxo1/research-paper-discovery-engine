@@ -1,7 +1,7 @@
 // Assembles the deployable static site: the web app build (apps/worker/public) plus a built
 // index (default out/sample/site/idx and manifest). Usage, from apps/worker:
 //   node scripts/assemble-site.mjs [--index ../../out/sample/site] [--out .deploy-site]
-// then: npx wrangler deploy --assets .deploy-site
+// `pnpm deploy:site` runs this, deploys the result and tests the live site.
 import {
   cpSync,
   existsSync,
