@@ -17,15 +17,15 @@
     "@rpde/query-parser": "workspace:*",
     "@rpde/ranking": "workspace:*",
     "@rpde/search": "workspace:*",
-    "hono": "^5.0.4",
+    "hono": "^5.0.5",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "^1.13.1",
+    "@cloudflare/vitest-plugin": "^1.13.2",
     "@rpde/index-builder": "workspace:*",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2",
-    "wrangler": "^4.176.1"
+    "wrangler": "^4.177.0"
   }
 }

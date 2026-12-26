@@ -252,9 +252,11 @@ describe("POST /v1/search/rerank", () => {
 });
 
 describe("BudgetDO: nonces, rate limits, borrowing, purge", () => {
+  // Nonces and counters use dates in the far future: one that expires in the real past sets an
+  // overdue alarm, which could purge it while the test is still counting.
   it("claims a nonce once, and never after it expired", async () => {
     const stub = budget(env);
-    const T = Date.UTC(2026, 0, 2, 12);
+    const T = Date.UTC(2099, 0, 2, 12);
     const exp = Math.floor(T / 1000) + 120;
     expect(await stub.claim("n1", exp, T)).toBe(true);
     expect(await stub.claim("n1", exp, T)).toBe(false);
@@ -263,7 +265,7 @@ describe("BudgetDO: nonces, rate limits, borrowing, purge", () => {
 
   it("counts events per fixed window", async () => {
     const stub = budget(env);
-    const T = Date.UTC(2026, 0, 3, 12);
+    const T = Date.UTC(2099, 0, 3, 12);
     for (let i = 1; i <= 3; i++) expect((await stub.rate("ip:a", 60, 3, T)).ok).toBe(true);
     const over = await stub.rate("ip:a", 60, 3, T);
     expect(over).toMatchObject({ ok: false, count: 4 });
