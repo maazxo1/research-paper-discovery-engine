@@ -382,6 +382,7 @@ class SimilarPairs:
     blend: Blend
     scale: Scale
     report: dict[str, dict[str, float]] = field(default_factory=dict)  # held-out test of the blend
+    n: int = 0  # papers in the corpus the pairs were built for
 
     def save(self, path: Path) -> None:
         tmp = path.with_name(path.name + ".tmp")
@@ -396,6 +397,7 @@ class SimilarPairs:
                 blend=np.array([*self.blend.w, self.blend.b]),
                 scale=np.array([self.scale.lo, self.scale.hi, *np.ravel(self.scale.cuts)]),
                 report=np.array(json.dumps(self.report)),
+                n=np.array(self.n),
             )
         replace_durably(tmp, path)
 
@@ -413,6 +415,7 @@ class SimilarPairs:
                 Blend((w[0], w[1], w[2]), w[3]),
                 Scale(s[0], s[1], ((s[2], s[3]), (s[4], s[5]), (s[6], s[7]))),
                 json.loads(str(z["report"])),
+                int(z["n"]),
             )
 
 
@@ -476,7 +479,7 @@ def compute_similar(
         _candidates(n, np.arange(lo, min(lo + PAPER_BLOCK, n)), cocite, coupling, emb, score_emb)
         for lo in range(0, n, PAPER_BLOCK)
     )
-    return replace(select_similar(blocks, blend), report=report)
+    return replace(select_similar(blocks, blend), report=report, n=n)
 
 
 def _subset(p: Pairs, sel: npt.NDArray[np.bool_] | I64) -> Pairs:

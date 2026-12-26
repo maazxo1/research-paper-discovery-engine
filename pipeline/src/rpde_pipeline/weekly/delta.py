@@ -1,0 +1,158 @@
+"""The new papers in D1 (`delta_papers`): reading them, and removing them once they are live.
+
+Papers are embedded oldest first, so the rows before the first one without a vector are a
+complete prefix. Only that prefix is merged; the purge removes exactly it, by its last id. A
+paper that is stored or embedded while the merge runs is therefore never lost.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import shutil
+import subprocess
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import numpy.typing as npt
+
+from rpde_pipeline.config import REPO
+from rpde_pipeline.normalize import Paper
+
+F16 = npt.NDArray[np.float16]
+Row = dict[str, Any]
+#: Runs SQL, returns the rows of its last statement.
+Query = Callable[[str], list[Row]]
+
+DELTA_ID_BASE = 2**31
+PAGE = 500  # about 2.5 MB of JSON
+PACK_IDS = 1024
+RECORD_CHARS = 176  # one paper in delta_vec_pack (doc 04 §13)
+FLAG_OA, FLAG_RETRACTED = 1, 2
+
+COLUMNS = (
+    "id, openalex_id, doi, arxiv_id, title, abstract, authors_json, venue_name, year, pub_date,"
+    " field, flags, source, embed_model, vec"
+)
+
+
+@dataclass(frozen=True)
+class Delta:
+    papers: list[Paper]
+    vectors: F16
+    max_id: int  # last merged id; 0 when there is nothing to merge
+
+
+def wrangler_d1(remote: bool, persist_to: Path | None = None, db: str = "rpde-db") -> Query:
+    """D1 through the wrangler CLI: the live database, or a local copy for rehearsals."""
+    exe = shutil.which("pnpm")
+    if exe is None:
+        raise RuntimeError("pnpm is not on PATH")
+    cmd = [exe, "--filter", "@rpde/worker", "exec", "wrangler", "d1", "execute", db, "--json"]
+    cmd += ["--remote"] if remote else ["--local"]
+    if persist_to is not None:
+        cmd += ["--persist-to", str(persist_to)]
+
+    def run(sql: str) -> list[Row]:
+        one_line = " ".join(sql.split())
+        r = subprocess.run(  # noqa: S603 (fixed program, SQL built here)
+            [*cmd, "--command", one_line], cwd=REPO, capture_output=True, encoding="utf-8"
+        )
+        if r.returncode != 0:
+            raise RuntimeError(
+                f"wrangler d1 failed: {(r.stdout.strip() or r.stderr.strip())[:800]}"
+            )
+        out = json.loads(r.stdout[r.stdout.index("[") :])
+        if not all(s.get("success") for s in out):
+            raise RuntimeError("wrangler d1: a statement failed")
+        return list(out[-1].get("results") or [])
+
+    return run
+
+
+def _vector(row: Row, dim: int) -> F16:
+    v = np.frombuffer(base64.b64decode(row["vec"], validate=True), dtype="<f2")
+    if len(v) != dim or not np.isfinite(v).all():
+        raise ValueError(f"delta paper {row['id']}: bad vector")
+    return v.astype(np.float16)
+
+
+def to_paper(row: Row, fields: Sequence[str]) -> Paper:
+    """`fields` is the field dictionary of the live index, which numbers the `field` column."""
+    arxiv = row["arxiv_id"] or ""
+    flags, at = int(row["flags"]), row["field"]
+    from_arxiv = row["source"] == "arxiv"
+    return Paper(
+        source=row["source"],
+        openalex_id=int(row["openalex_id"] or 0),
+        title=row["title"],
+        abstract=row["abstract"] or "",
+        year=int(row["year"] or 0),
+        pub_date=row["pub_date"] or "",
+        authors=list(json.loads(row["authors_json"])),
+        venue=row["venue_name"] or "",
+        doi=row["doi"] or "",
+        arxiv_id=arxiv,
+        language="en",
+        work_type="preprint" if from_arxiv else "",
+        field_name=fields[at] if at is not None and 0 <= at < len(fields) else "",
+        is_oa=bool(flags & FLAG_OA),
+        oa_url=f"https://arxiv.org/pdf/{arxiv}" if arxiv else "",
+        is_retracted=bool(flags & FLAG_RETRACTED),
+    )
+
+
+def read_delta(query: Query, fields: Sequence[str], model: str, dim: int) -> Delta:
+    first = query("SELECT min(id) AS id FROM delta_papers WHERE vec IS NULL")
+    end = first[0]["id"] if first and first[0]["id"] is not None else 2**53
+    papers: list[Paper] = []
+    vectors: list[F16] = []
+    last = 0
+    while True:
+        rows = query(
+            f"SELECT {COLUMNS} FROM delta_papers WHERE id > {last} AND id < {end}"
+            f" ORDER BY id LIMIT {PAGE}"
+        )
+        for r in rows:
+            if r["embed_model"] != model:
+                raise ValueError(f"delta paper {r['id']} was embedded with {r['embed_model']}")
+            papers.append(to_paper(r, fields))
+            vectors.append(_vector(r, dim))
+            last = int(r["id"])
+        if len(rows) < PAGE:
+            break
+    x = np.stack(vectors) if vectors else np.zeros((0, dim), np.float16)
+    return Delta(papers, x, last)
+
+
+def purge_sql(max_id: int, index_version: int, deployed_at: str) -> str:
+    """Removes the merged papers in one transaction, once their index is live.
+
+    `compaction_log` has one row per index version, so running this twice fails on its first
+    statement and changes nothing. The text index must be told the old text before the rows go.
+    """
+    if max_id < DELTA_ID_BASE or index_version < 1:
+        raise ValueError("purge needs a delta id and an index version")
+    if not all(c.isalnum() or c in "-:.+" for c in deployed_at):
+        raise ValueError("bad deployed_at")
+    chunk = (max_id - DELTA_ID_BASE) // PACK_IDS
+    lo = DELTA_ID_BASE + chunk * PACK_IDS
+    merged = f"(SELECT count(*) FROM delta_papers WHERE id >= {lo} AND id <= {max_id})"
+    statements = (
+        "INSERT INTO compaction_log (index_version, max_delta_id, deployed_at)"
+        f" VALUES ({index_version}, {max_id}, '{deployed_at}')",
+        f"DELETE FROM delta_vec_pack WHERE chunk < {chunk}",
+        # Records are appended oldest first, so the merged ones lead the last pack.
+        f"UPDATE delta_vec_pack SET recs = substr(recs, {RECORD_CHARS} * {merged} + 1),"
+        f" n = n - {merged} WHERE chunk = {chunk}",
+        f"DELETE FROM delta_vec_pack WHERE chunk = {chunk} AND n <= 0",
+        "INSERT INTO delta_fts (delta_fts, rowid, title, abstract, authors)"
+        f" SELECT 'delete', id, title, abstract, authors FROM delta_papers WHERE id <= {max_id}",
+        "UPDATE delta_stats SET v = v - (SELECT count(*) FROM delta_papers"
+        f" WHERE id <= {max_id}) WHERE k = 'n_papers'",
+        f"DELETE FROM delta_papers WHERE id <= {max_id}",
+    )
+    return ";\n".join(statements) + ";"

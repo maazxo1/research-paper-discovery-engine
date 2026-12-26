@@ -89,7 +89,7 @@ def test_nothing_new_changes_nothing_and_a_wrong_corpus_is_refused() -> None:
     v = _unit(80)
     old = _full(v, NONE, NONE)
     assert update_similar(old, NONE, NONE, v, 80) is old
-    with pytest.raises(ValueError, match="larger corpus"):
+    with pytest.raises(ValueError, match="were built for"):
         update_similar(old, NONE, NONE, v, 40)
 
 
@@ -97,7 +97,7 @@ def test_state_survives_a_round_trip(tmp_path: Path) -> None:
     i = np.array([0, 0, 1], np.int32)
     x = np.array([[0.1, 0, 0.5], [0, 0.4, 0.2], [0.3, 0.2, 0.9]], np.float32)
     sim = select_similar([Pairs(i, np.array([1, 2, 0], np.int32), x)], BLEND)
-    sim = replace(sim, report={"blend": {"map": 0.5}})
+    sim = replace(sim, report={"blend": {"map": 0.5}}, n=3)
     sim.save(tmp_path / "similar.npz")
     back = SimilarPairs.load(tmp_path / "similar.npz")
     for f in FIELDS:
@@ -105,3 +105,4 @@ def test_state_survives_a_round_trip(tmp_path: Path) -> None:
     assert back.blend == sim.blend
     assert back.scale == sim.scale
     assert back.report == sim.report
+    assert back.n == 3

@@ -22,6 +22,11 @@ rpde {sample,full} judge gen sources|run|assemble|pool|filter|judge
 rpde {sample,full} judge calibrate prepare|run|report
                                         judges vs expert grades (CSFCube, TREC-COVID)
 rpde eval litsearch [--profile full]    LitSearch ablation rows → docs/results (doc 08 §4)
+rpde weekly merge --base d --out d      new papers from D1 + the live corpus (ADR-042)
+rpde weekly index --base d --out d      vectors, features, similar papers, export (CPU)
+rpde weekly reference|check --out d --site s  LitSearch scores to hold; the deploy gate
+rpde weekly purge --out d --index-version N
+                                        remove the merged papers from D1 after the deploy
 rpde eval bakeoff                       embedder bake-off, exact dense (doc 08 §5, ADR-009)
 """
 
@@ -82,6 +87,7 @@ def main(argv: list[str] | None = None) -> int:
     lit.add_argument("--profile", choices=("sample", "full"), default="sample")
     lit.add_argument("--site", type=Path, help="built index to evaluate (default: <profile>/site)")
     ev_sets.add_parser("bakeoff", help="embedder bake-off on the sample (GPU, resumable)")
+    _weekly_parser(sub)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
 
@@ -145,7 +151,12 @@ def main(argv: list[str] | None = None) -> int:
     elif args.command in ("sample", "full") and args.stage == "rerank":
         return _rerank(args)
     elif args.command in ("sample", "full") and args.stage == "index":
-        return _index(args.command)
+        from rpde_pipeline.config import profile_dir
+        from rpde_pipeline.index_stage import build
+
+        return 0 if build(profile_dir(args.command)) else 1
+    elif args.command == "weekly":
+        return _weekly(args)
     return 0
 
 
@@ -341,51 +352,47 @@ def _full(args: argparse.Namespace) -> int:
         client.close()
 
 
-def _index(profile: str) -> int:
-    import numpy as np
-
-    from rpde_pipeline import export, features, similar, vectors
-    from rpde_pipeline.config import AS_OF_YEAR, profile_dir
-    from rpde_pipeline.corpus import read_columns
-    from rpde_pipeline.embed import EMBEDDER, check_tag, matrix_tag
-
-    log = logging.getLogger("rpde.index")
-    out = profile_dir(profile)
-    vectors_path = out / "vectors.f16.npy"
-    # The manifest will name EMBEDDER as the model of these vectors: prove it.
-    check_tag(vectors_path, matrix_tag(EMBEDDER.hf_name, EMBEDDER.dim, None))
-    x = np.load(vectors_path, mmap_mode="r")  # float16; every step reads it in blocks
-    # Each step loads only its own corpus columns, so texts and vectors are never in memory
-    # together (ADR-038).
-    corpus = read_columns(out / "corpus.parquet", features.COLUMNS)
-    n = corpus.num_rows
-    if x.shape[0] != n:
-        raise SystemExit(f"vectors ({x.shape[0]}) do not match corpus ({n})")
-    edges = features.citation_edges(corpus)
-    feats = features.compute(corpus, edges, AS_OF_YEAR)
-    del corpus
-    log.info("features done")
-    ivf = vectors.build_ivf(x, feats.year)
-    ann = vectors.ann_quality(ivf, x)
-    log.info(
-        "IVF quality (nprobe %d): 10@100 %.4f, 100@100 %.4f",
-        ann.nprobe,
-        ann.at_10_in_100,
-        ann.at_100_in_100,
+def _weekly_parser(sub: Any) -> None:
+    weekly = sub.add_parser(
+        "weekly", help="merge the new papers in D1 into the index (doc 05 §8.2)"
     )
-    sim = similar.compute_similar(n, *edges, x)
-    sim.save(out / "similar.npz")  # weekly updates start from it
-    log.info("similar papers done")
-    corpus = read_columns(out / "corpus.parquet", export.COLUMNS)
-    meta = export.export(corpus, feats, edges, ivf, ann, out, EMBEDDER, sim)
-    if ann.at_10_in_100 < vectors.MIN_ANN_10_AT_100:
-        log.error(
-            "ANN gate failed: 10@100 %.4f < %.2f (doc 04 §8)",
-            ann.at_10_in_100,
-            vectors.MIN_ANN_10_AT_100,
-        )
-        return 1
-    print(meta["n_docs"], "docs exported")
+    steps = weekly.add_subparsers(dest="step", required=True)
+    merge = steps.add_parser("merge", help="new papers + the live corpus → a new corpus")
+    merge.add_argument("--base", type=Path, required=True, help="pipeline output of the live index")
+    merge.add_argument("--no-enrich", action="store_true", help="skip OpenAlex metadata")
+    index = steps.add_parser("index", help="vectors, features and export of the new corpus (CPU)")
+    index.add_argument("--base", type=Path, required=True, help="pipeline output of the live index")
+    ref = steps.add_parser("reference", help="after a full build: fix the scores to hold")
+    check = steps.add_parser("check", help="quality gate: the new index against the reference")
+    check.add_argument("--base", type=Path, required=True, help="pipeline output of the live index")
+    for step in (ref, check):
+        step.add_argument("--site", type=Path, required=True, help="the built index")
+    purge = steps.add_parser("purge", help="remove merged papers from D1, once the index is live")
+    purge.add_argument("--index-version", type=int, required=True, help="the version now live")
+    for step in (merge, index, ref, check, purge):
+        step.add_argument("--out", type=Path, required=True, help="directory of the new corpus")
+    for step in (merge, purge):
+        step.add_argument("--local", type=Path, help="local D1 state directory (rehearsal)")
+
+
+def _weekly(args: argparse.Namespace) -> int:
+    from rpde_pipeline.weekly import run
+
+    if args.step == "merge":
+        print(json.dumps(run.merge(args.base, args.out, args.local, enrich=not args.no_enrich)))
+        return 0
+    if args.step == "index":
+        from rpde_pipeline.index_stage import build
+
+        return 0 if build(args.out, similar_from=args.base / "similar.npz") else 1
+    if args.step in ("reference", "check"):
+        from rpde_pipeline.weekly import gate
+
+        if args.step == "reference":
+            print(json.dumps(gate.set_reference(args.out, args.site)))
+            return 0
+        return 0 if gate.check(args.base, args.out, args.site) else 1
+    print(json.dumps(run.purge(args.out, args.index_version, args.local)))
     return 0
 
 

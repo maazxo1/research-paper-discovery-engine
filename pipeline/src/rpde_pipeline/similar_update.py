@@ -100,8 +100,8 @@ def update_similar(
     n_old.. of `vectors` are new. `src`/`dst` are the citations of the whole corpus, new papers
     included."""
     n = len(vectors)
-    if len(sim.i) and int(max(sim.i.max(), sim.j.max())) >= n_old:
-        raise ValueError("similar papers were built for a larger corpus")
+    if (sim.n and sim.n != n_old) or (len(sim.i) and int(max(sim.i.max(), sim.j.max())) >= n_old):
+        raise ValueError(f"similar papers were built for a corpus of {sim.n}, not {n_old}")
     if n == n_old:
         return sim
     blend, scale = sim.blend, sim.scale
@@ -149,4 +149,5 @@ def update_similar(
         blend,
         scale,
         sim.report,
+        n,
     )

@@ -193,10 +193,9 @@ def export(
         },
         "litsearch_queries": len(queries),
         "litsearch_gold_missing": missing,
-        "sources": {
-            name: int(pc.sum(pc.equal(corpus["source"], name)).as_py() or 0)
-            for name in ("litsearch", "openalex")
-        },
+        # The two sources of a full build are always listed; weekly merges add "arxiv".
+        "sources": {"litsearch": 0, "openalex": 0}
+        | {str(v["values"]): v["counts"] for v in corpus["source"].value_counts().to_pylist()},
     }
     (out / "meta.json").write_text(json.dumps(meta, indent=1))
     log.info("exported %d docs to %s (gold papers missing: %d)", n, out, missing)

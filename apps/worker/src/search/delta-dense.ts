@@ -58,7 +58,7 @@ async function refresh(db: D1Database, now: number): Promise<void> {
     packs = new Map([...packs].filter(([c]) => live.has(c)));
   }
   const stale = list.packs
-    .filter((p) => (packs.get(p.chunk)?.n ?? -1) < p.n)
+    .filter((p) => packs.get(p.chunk)?.n !== p.n) // grown, or shortened by the weekly merge
     .slice(0, LOADS_PER_REQUEST);
   if (stale.length === 0) return;
   const { results } = await db
