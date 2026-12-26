@@ -17,6 +17,7 @@ import {
   paths,
   readCentroids,
 } from "@rpde/index-format";
+import { CITATION_PRIOR } from "@rpde/ranking";
 import { TOKENIZER_VERSION } from "@rpde/tokenizer";
 import { DEFAULT_LEXICAL, type LexicalParams, type LexicalStats } from "./lexical.js";
 import { LexicalBuilder, type LexicalBuildOptions } from "./lexical-build.js";
@@ -31,6 +32,7 @@ import {
   FeatureBuilder,
   IdMapBuilder,
   type IdMapStats,
+  PriorBuilder,
   SuggestBuilder,
 } from "./stores.js";
 import { buildVectors } from "./vectors.js";
@@ -108,6 +110,7 @@ export class IndexBuilder {
   private readonly lexical: LexicalBuilder;
   private readonly docStore: DocStoreBuilder;
   private readonly features: FeatureBuilder;
+  private readonly prior: PriorBuilder;
   private readonly ids: IdMapBuilder;
   private readonly suggest: SuggestBuilder;
   private readonly readBack: ReadBack;
@@ -127,6 +130,7 @@ export class IndexBuilder {
     this.lexical = new LexicalBuilder(this.params, spill, opts.working);
     this.docStore = new DocStoreBuilder(v, this.out);
     this.features = new FeatureBuilder(v, this.out);
+    this.prior = new PriorBuilder(v, meta.n_docs, CITATION_PRIOR.signal, this.out);
     this.ids = new IdMapBuilder(v, this.out, opts.builtAt);
     this.suggest = new SuggestBuilder(v, this.out);
     this.readBack = new ReadBack(meta.n_docs);
@@ -144,6 +148,7 @@ export class IndexBuilder {
     this.lexical.add(d);
     this.docStore.add(d);
     this.features.add(d);
+    this.prior.add(d);
     this.ids.add(d);
     this.suggest.add(d);
     this.readBack.add(d);
@@ -157,6 +162,7 @@ export class IndexBuilder {
 
     this.docStore.finish();
     this.features.finish();
+    this.prior.finish();
     const idmap = this.ids.finish();
     this.suggest.finish();
     buildVectors(v, arrays, meta, out);
@@ -225,6 +231,7 @@ export class IndexBuilder {
       },
       blocks: { block_docs: BLOCK_DOCS, n_blocks: Math.ceil(nDocs / BLOCK_DOCS) },
       ...(model === null ? {} : { ltr: model.manifest }),
+      prior: { ...CITATION_PRIOR },
       // The manifest itself is counted, but not hashed (it holds the hash).
       files: { count: out.count + 1, bytes: out.bytes, sha256_tree: out.sha256Tree },
     });

@@ -4,28 +4,28 @@
  * browser): delta segment, feature-store filters, RRF, sort, page and facets. It needs the
  * feature store and D1, which is why it stays in the Worker.
  */
-import { FEATURE_CHUNK_DOCS, type LtrModel } from "@rpde/index-format";
+import { FEATURE_CHUNK_DOCS, type LtrModel, type PriorLevels } from "@rpde/index-format";
 import type { Plan } from "@rpde/query-parser";
 import {
   contributions,
   FEATURES,
   featureMatrix,
   N_FEATURES,
-  predictBatch,
   type RankedList,
   type RetrievedLists,
   type StaticLookup,
   wireScore,
 } from "@rpde/ranking";
 import {
+  type CitationPrior,
   DELTA_ID_BASE,
   facets,
   fuse,
-  ltrReorder,
   type PoolEntry,
   querySignals,
   RERANK_TOP,
   type RerankDecision,
+  rankPool,
   rerankDecide,
   sortPool,
 } from "@rpde/search";
@@ -126,7 +126,21 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
         return null;
       })
     : Promise.resolve(null);
-  const [delta, nearCards, prep, model] = await Promise.all([deltaP, nearP, prepP, modelP]);
+  // All citation levels or none: a boost for some candidates only would reorder at random.
+  const levelsP: Promise<PriorLevels | null> = wantsLtr
+    ? hot.loadPrior().catch((e: unknown) => {
+        s.log("citation levels failed", e);
+        degraded.add("prior");
+        return null;
+      })
+    : Promise.resolve(null);
+  const [delta, nearCards, prep, model, levels] = await Promise.all([
+    deltaP,
+    nearP,
+    prepP,
+    modelP,
+    levelsP,
+  ]);
   const cards = new Map<number, DeltaCard>([...(delta?.cards ?? []), ...(nearCards?.cards ?? [])]);
   if (prep.warming) degraded.add("warming");
 
@@ -173,7 +187,17 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
     return src === null ? null : { src, i: doc & (FEATURE_CHUNK_DOCS - 1) };
   };
   const q = querySignals(plan, c.df, handle.manifest.corpus.n_docs, c.terms.length);
-  let ltr: { model: LtrModel; scores: Map<number, number> } | null = null;
+  const boost = handle.manifest.prior;
+  const prior: CitationPrior | null =
+    levels === null || boost === undefined
+      ? null
+      : { beta: boost.beta, level: (doc) => levels.level(doc) };
+  let ltr: {
+    model: LtrModel;
+    /** Final scores (with the boost), and the model's own. */
+    scores: Map<number, number>;
+    raw: Map<number, number>;
+  } | null = null;
   const state = ltrState(
     wantsLtr,
     handle.manifest.ltr !== undefined,
@@ -185,21 +209,10 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
     degraded.add("ltr");
     if (model !== null && !SAME_FEATURES(model)) s.log("ltr model features", model.meta.features);
   } else if (state === "ready" && model !== null && c.signals !== null) {
-    const signals = c.signals;
-    const r = ltrReorder(
-      pool,
-      (e) => e.id < DELTA_ID_BASE,
-      (ranked) => {
-        const x = featureMatrix(q, signals, ranked, lookup, model.meta.asOfYear);
-        const out = new Float64Array(ranked.length);
-        predictBatch(model.forest, x, ranked.length, out);
-        return out;
-      },
-    );
+    const r = rankPool(pool, model, q, c.signals, lookup, prior);
     pool = r.pool;
-    const scores = new Map<number, number>();
-    for (const [k, e] of r.ranked.entries()) scores.set(e.id, r.scores[k] as number);
-    ltr = { model, scores };
+    const byId = (xs: Float64Array) => new Map(r.ranked.map((e, k) => [e.id, xs[k] as number]));
+    ltr = { model, scores: byId(r.scores), raw: byId(r.model) };
   }
   const explainLtr = (e: PoolEntry): Record<string, unknown> | null => {
     if (ltr === null || c.signals === null || !ltr.scores.has(e.id)) return null;
@@ -219,7 +232,9 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
         contribution: Number(t.contribution.toFixed(6)),
       }));
     return {
-      score: Number((ltr.scores.get(e.id) as number).toFixed(6)),
+      score: Number((ltr.raw.get(e.id) as number).toFixed(6)),
+      final: Number((ltr.scores.get(e.id) as number).toFixed(6)),
+      citation_level: prior === null ? null : prior.level(e.id),
       bias: Number((contrib[N_FEATURES] as number).toFixed(6)),
       top,
     };

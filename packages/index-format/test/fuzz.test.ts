@@ -10,6 +10,7 @@ import {
   GraphBlockReader,
   IdMapReader,
   PackReader,
+  PriorLevels,
   type ReadOptions,
   readCentroids,
   readModel,
@@ -31,6 +32,10 @@ const decoders: Record<string, (b: Uint8Array, o: ReadOptions) => unknown> = {
   feature: (b, o) => {
     const r = new FeatureChunk(b, o);
     for (let i = 0; i < r.count; i++) r.get(i);
+  },
+  prior: (b, o) => {
+    const r = new PriorLevels(b, o);
+    for (let i = 0; i < r.n; i++) r.level(i);
   },
   pack: (b, o) => {
     const r = new PackReader(b, o);

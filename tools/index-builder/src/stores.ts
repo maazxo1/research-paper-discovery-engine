@@ -17,6 +17,7 @@ import {
   type GraphNode,
   idBucket,
   idKey,
+  type PriorSignal,
   paperKey,
   paths,
   type SimEdge,
@@ -29,8 +30,10 @@ import {
   writeFeatureChunk,
   writeGraphBlock,
   writeIdMap,
+  writePrior,
   writeSuggest,
 } from "@rpde/index-format";
+import { priorLevel } from "@rpde/ranking";
 import type { SampleDoc, SimLists } from "./load.js";
 import type { FileSink } from "./sink.js";
 import { U32Vec } from "./vec.js";
@@ -164,6 +167,29 @@ export class FeatureBuilder {
 
   finish(): void {
     this.group.flush();
+  }
+}
+
+/** Citation levels of all documents in one file (doc 04 §6.1, ADR-047). */
+export class PriorBuilder {
+  private readonly levels: Uint8Array;
+
+  constructor(
+    private readonly v: number,
+    nDocs: number,
+    private readonly signal: PriorSignal,
+    private readonly sink: FileSink,
+  ) {
+    this.levels = new Uint8Array(nDocs);
+  }
+
+  add(d: SampleDoc): void {
+    const f = toFeatures(d);
+    this.levels[d.docId] = priorLevel(this.signal === "cites_log" ? f.citesLog : f.citePctlAge);
+  }
+
+  finish(): void {
+    this.sink.write({ path: paths.prior(this.v), bytes: writePrior(this.levels) });
   }
 }
 

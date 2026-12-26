@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import featuresJson from "../features.json" with { type: "json" };
 import {
   blendOrder,
+  boostScores,
   contributions,
   extractFeatures,
   F,
@@ -16,6 +17,7 @@ import {
   N_FEATURES,
   predict,
   predictBatch,
+  priorLevel,
   rrf,
   type StaticFeatureSource,
   TopK,
@@ -352,5 +354,27 @@ describe("rerank blend", () => {
   it("rejects mismatched lengths and alpha outside [0, 1]", () => {
     expect(() => blendOrder([1], [1, 2])).toThrow(/one cross-encoder score/);
     expect(() => blendOrder([1], [1], 1.5)).toThrow(RangeError);
+  });
+});
+
+describe("citation boost", () => {
+  it("keeps the ranker's order at beta 0 and never lowers a paper for more citations", () => {
+    const s = [3, 1, 2];
+    const flat = boostScores(s, [15, 15, 0], 0);
+    expect([...flat.keys()].sort((a, b) => (flat[b] as number) - (flat[a] as number))).toEqual([
+      0, 2, 1,
+    ]);
+    for (let l = 0; l < 15; l++) {
+      const a = boostScores(s, [0, l, 0], 2)[1] as number;
+      const b = boostScores(s, [0, l + 1, 0], 2)[1] as number;
+      expect(b).toBeGreaterThan(a);
+      expect(b - (boostScores(s, [0, 0, 0], 2)[1] as number)).toBeLessThanOrEqual(2 + 1e-12);
+    }
+  });
+
+  it("maps the 0..255 features onto 16 levels and rejects bad input", () => {
+    expect([0, 8, 9, 128, 255].map(priorLevel)).toEqual([0, 0, 1, 8, 15]);
+    expect(() => boostScores([1], [1, 2], 1)).toThrow(/one level per score/);
+    expect(() => boostScores([1], [1], -1)).toThrow(RangeError);
   });
 });

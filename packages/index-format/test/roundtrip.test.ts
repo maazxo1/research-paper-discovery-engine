@@ -23,6 +23,7 @@ import {
   PackReader,
   type Posting,
   PostingCursor,
+  PriorLevels,
   parseManifest,
   quantizeLogCount,
   readCentroids,
@@ -40,6 +41,7 @@ import {
   writeIdMap,
   writeModel,
   writePack,
+  writePrior,
   writeSuggest,
 } from "../src/index.js";
 import { sampleFiles, sampleManifest } from "./samples.js";
@@ -528,5 +530,19 @@ describe("ltr model", () => {
     expect(() => writeModel({ meta: { ...meta, features: ["a"] }, forest })).toThrow();
     const loop = { ...forest, left: Int32Array.from([0, 2, -1, -1, -1, -1]) };
     expect(() => readModel(writeModel({ meta, forest: loop }))).toThrow(FormatError);
+  });
+});
+
+describe("citation levels", () => {
+  it("round-trips any levels, and refuses values and ids out of range", () => {
+    fc.assert(
+      fc.property(fc.uint8Array({ max: 15, maxLength: 99 }), (levels) => {
+        const r = new PriorLevels(writePrior(levels), { verify: true });
+        expect(r.n).toBe(levels.length);
+        expect(Array.from(levels, (_, i) => r.level(i))).toEqual([...levels]);
+        expect(() => r.level(levels.length)).toThrow(RangeError);
+      }),
+    );
+    expect(() => writePrior(Uint8Array.from([16]))).toThrow(RangeError);
   });
 });

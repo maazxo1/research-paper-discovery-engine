@@ -183,13 +183,23 @@ describe("POST /v1/search/rank", () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as {
       degraded: string[];
-      results: { doc: number; explain: { ltr: { score: number } | null; rrf: number } }[];
+      results: {
+        doc: number;
+        explain: {
+          ltr: { score: number; final: number; citation_level: number } | null;
+          rrf: number;
+        };
+      }[];
       stats: { ltr_model: string | null };
     };
     expect(body.degraded).not.toContain("ltr");
     expect(body.stats.ltr_model).toBe("ltr-fixture");
-    const scores = body.results.map((r) => r.explain.ltr?.score as number);
+    const scores = body.results.map((r) => r.explain.ltr?.final as number);
     expect(scores).toEqual([...scores].sort((a, b) => b - a));
+    // The citation boost separates the final score from the model's.
+    const levels = body.results.map((r) => r.explain.ltr?.citation_level as number);
+    expect(levels.every((l) => l >= 0 && l <= 15)).toBe(true);
+    expect(new Set(levels).size).toBeGreaterThan(1);
     // The model changes the order: it is not the fused (RRF) order.
     const rrf = body.results.map((r) => r.explain.rrf);
     expect(rrf).not.toEqual([...rrf].sort((a, b) => b - a));

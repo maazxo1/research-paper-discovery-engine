@@ -58,6 +58,10 @@
 | 042 | The weekly merge appends to the corpus and keeps its state in private GitHub releases | Accepted |
 | 043 | Deep Search runs in the browser | Proposed |
 | 044 | Exact titles first; surnames recognised in plain queries | Accepted |
+| 045 | Limits per visitor in two layers; strict security headers | Accepted |
+| 046 | Papers over 1,024 tokens are embedded at full length | Accepted |
+| 047 | A citation boost after the ranker | Proposed: the first version failed its gate |
+| 048 | The browser opens as many clusters as a search needs, up to 24 | Accepted |
 
 ---
 
@@ -444,6 +448,40 @@
 
 - **Consequences:** + base papers and daily papers follow the same rule. − The sample's published scores were measured before its own long papers were updated.
 - **Rejected:** *lowering the gate* (the mismatch was real); *cutting text in the Worker* (it would need the tokenizer there, and loses text); *8,192 for the bulk run* (one long paper in a batch of 16 overflows 8 GB).
+
+## ADR-047: A citation boost after the ranker
+- **Status:** Proposed · 2026-12-26. The first version failed its ship gate; a retrained ranker is next.
+- **Context:** On 1M papers, well-known papers are found and then placed too low (GraphSAGE 105th, FedAvg 70th). The ranker learned from topic grades, and such grades cannot show which of many on-topic papers people look for.
+- **Decision under test:** `score = z(ranker) + β · level/15`, where `level` is the paper's log-scaled citation count in 16 steps, stored in one small file ([04](04-storage-and-index-format.md) §6.1). The boost is bounded and can only raise a paper. It is applied before the reranker, by one function shared by the Worker and the evaluation. A word now counts as a surname with at least a quarter as many author papers as text papers (before: more).
+- **How it is measured:** *known-paper searches*, written by Qwen from 1,350 papers (1,012 usable), where the right answer is the source paper; and the graded searches, graded again on the 1M index. 600 sources were drawn in proportion to their citations. Their average is the citation-weighted success, which **assumes people look for papers about as often as they are cited**. Two thirds tune, one third confirms. The plan said 900 sources; it was raised to 1,350 before any result.
+- **First result (failed):** tuning chose total citations, β = 1. On the confirming searches:
+
+| Check | Before | After | Needed | |
+|---|---|---|---|---|
+| Known papers found in the top 10, citation-weighted (153) | 81.7% | 83.7% | better, p < 0.05 | **fails**, p = 0.25 |
+| Graded nDCG@10 (112) | 0.784 | 0.786 | at most 0.01 lower | passes |
+| Little-cited known papers (68) | 82.4% | 80.9% | at most 2 points lower | passes |
+| Little-cited graded nDCG@10 (43) | 0.755 | 0.750 | at most 0.01 lower | passes |
+
+- **Next, as planned before the test:** grade the 688 training searches on the 1M index and retrain, with citation features that may only raise a score. The same gate then uses the held-out searches a second time.
+- **Sources:** [Craswell et al., SIGIR 2005](https://microsoft.com/en-us/research/?p=148032), [Elasticsearch rank_feature](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-rank-feature-query), [Semantic Scholar's ranker](https://github.com/allenai/s2search), [Vespa phased ranking](https://docs.vespa.ai/en/phased-ranking.html).
+
+## ADR-048: The browser opens as many clusters as a search needs, up to 24
+- **Status:** Accepted · 2026-12-26
+- **Context:** On 1M papers the served vector search kept 81.6% of the exact top 10 for short searches. It opened about 9 of 2,295 clusters; on the sample 9 of 211 were enough. Its read limits were still those of the Worker (22 files, 0.75 MB of clusters), although retrieval has run in the browser since ADR-031.
+- **Decision:** (1) After the nearest 8, a cluster is opened only while it is almost as near as the nearest one: `1 − s ≤ 1.4·(1 − s_best)`. (2) At most 24 clusters and 1.5 MB of cluster files. (3) The browser gets its own read limits, 38 files and 3 MB. The server fallback keeps its old limits, because it runs under 10 ms of CPU.
+- **Evidence** (129 graded dev searches; the rule was to take the smallest setting that keeps 88% and passes the speed test):
+
+| Setting | Exact top 10 kept | Clusters | Download, mean |
+|---|---|---|---|
+| Before | 81.6% | 9 | about 0.6 MB |
+| Always 16 | 86.4% | 16 | 986 KB |
+| **Up to 24, slack 0.4, 1.5 MB** | **88.8%** | 15.9 | 977 KB |
+
+  Speed on the 1M index, real browser at 4G speed against the Worker on the dev PC: first search 1.27 s (limit 1.5 s), repeat 0.20 s (limit 0.4 s), longest script in a frame 34 ms (limit 50 ms). The live figures are recorded after the deploy.
+- **Consequences:** + better recall for the same download as always opening 16. − About 0.4 MB more per new search than before.
+- **Rejected:** *more clusters for everyone* (32 keep 91.2% but need 1.9 MB); *each vector in two clusters* (SOAR: about 1.1× at 1M vectors, and the vector files would double in size).
+- **Sources:** [SPANN](https://arxiv.org/abs/2111.08566) (query-aware pruning of clusters), [SOAR](https://arxiv.org/html/2404.00774v1).
 
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).

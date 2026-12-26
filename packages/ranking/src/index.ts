@@ -27,5 +27,6 @@ export {
   predictBatch,
 } from "./gbdt.js";
 export { WorkGovernor } from "./governor.js";
+export { boostScores, CITATION_PRIOR, PRIOR_LEVELS, priorLevel } from "./prior.js";
 export { type FusedCandidate, type RankedList, rrf } from "./rrf.js";
 export { TopK } from "./topk.js";

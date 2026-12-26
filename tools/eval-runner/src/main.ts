@@ -20,7 +20,7 @@ import { dirSource, parseNpyF32 } from "./disk.js";
 import { ExactLexical, type Ranked } from "./exact.js";
 import { ExpansionStats, withExpansion } from "./expansion.js";
 import { loadStatic } from "./ltr.js";
-import { ltrOrder } from "./ltr-order.js";
+import { ltrOrder, servedPrior } from "./ltr-order.js";
 import { quickSearch } from "./quick.js";
 
 const REPO = resolve(import.meta.dirname, "../../..");
@@ -190,6 +190,7 @@ async function run(inDir: string, siteDir: string, productionOnly: boolean): Pro
   const plans = new Map(queries.map((q) => [q.qid, makePlan(q.query)]));
   // Row E (the learned ranker) when the index carries one.
   const model = await hot.loadModel();
+  const prior = await servedPrior(hot);
   const lookup = model === null ? null : await loadStatic(handle, source);
   const w = {
     A3: new RunWriter("A3"),
@@ -239,6 +240,7 @@ async function run(inDir: string, siteDir: string, productionOnly: boolean): Pro
         r,
         handle.manifest.corpus.n_docs,
         lookup,
+        prior,
       );
       // Ranks carry the order; the score column is the reversed rank (the TSV wants one).
       w.E.add(

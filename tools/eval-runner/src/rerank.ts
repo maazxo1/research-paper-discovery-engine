@@ -18,7 +18,7 @@ import { wireScore } from "@rpde/ranking";
 import { AccumulatorPool, RERANK_TOP } from "@rpde/search";
 import { dirSource, parseNpyF32 } from "./disk.js";
 import { loadStatic } from "./ltr.js";
-import { ltrRanking } from "./ltr-order.js";
+import { ltrRanking, servedPrior } from "./ltr-order.js";
 import { overlapAt10, type QppDecision, qppDecide, scoreGap } from "./qpp-v1.js";
 import { quickSearch } from "./quick.js";
 
@@ -99,6 +99,7 @@ async function main(): Promise<void> {
   const hot = new HotSet(handle, source);
   await hot.prepare();
   const model = await hot.loadModel();
+  const prior = await servedPrior(hot);
   if (model === null) throw new Error("the index carries no learned ranker: nothing to rerank");
   const lookup = await loadStatic(handle, source);
   const pool = new AccumulatorPool();
@@ -112,6 +113,7 @@ async function main(): Promise<void> {
       r,
       handle.manifest.corpus.n_docs,
       lookup,
+      prior,
     );
     const ranked = order.flatMap((e) => {
       const ltr = scores.get(e.id);

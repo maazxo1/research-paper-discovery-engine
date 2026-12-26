@@ -310,8 +310,8 @@ describe("GET /v1/search", () => {
   it("standard mode orders by the learned model and explains it", async () => {
     const { body } = await search(`q=${q("language models")}&explain=true`);
     expect(body.degraded).not.toContain("ltr");
-    const ex = body.results.map((r) => r.explain as { ltr: { score: number; top: unknown[] } });
-    const scores = ex.map((e) => e.ltr.score);
+    const ex = body.results.map((r) => r.explain as { ltr: { final: number; top: unknown[] } });
+    const scores = ex.map((e) => e.ltr.final);
     expect(scores).toEqual([...scores].sort((a, b) => b - a));
     expect(ex[0]?.ltr.top.length).toBeGreaterThan(0);
   });

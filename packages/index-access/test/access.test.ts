@@ -8,6 +8,7 @@ import {
   paths,
   writeFeatureChunk,
   writeModel,
+  writePrior,
 } from "@rpde/index-format";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
@@ -201,6 +202,34 @@ describe("HotSet", () => {
     fail = false;
     await hot.prepare();
     expect(hot.ready).toBe(true);
+  });
+
+  describe("citation levels", () => {
+    it("loads one file, once, for every paper", async () => {
+      const src = counting(memorySource(files));
+      const hot = new HotSet({ manifest: built.manifest, v: 1 }, src);
+      const [a, b] = await Promise.all([hot.loadPrior(), hot.loadPrior()]);
+      expect(b).toBe(a);
+      expect(a?.n).toBe(built.manifest.corpus.n_docs);
+      expect(src.reads).toEqual([paths.prior(1)]);
+      await hot.loadPrior();
+      expect(src.reads).toHaveLength(1);
+    });
+
+    it("gives null without the manifest entry, and rejects then retries a bad file", async () => {
+      const { prior: _, ...older } = built.manifest;
+      const src = counting(memorySource(files));
+      expect(await new HotSet({ manifest: older, v: 1 }, src).loadPrior()).toBeNull();
+      expect(src.reads).toHaveLength(0);
+      const short = files.map((f) =>
+        f.path === paths.prior(1) ? { ...f, bytes: writePrior(new Uint8Array(3)) } : f,
+      );
+      const broken = counting(memorySource(short));
+      const hot = new HotSet({ manifest: built.manifest, v: 1 }, broken);
+      await expect(hot.loadPrior()).rejects.toThrow(/3 citation levels/);
+      await expect(hot.loadPrior()).rejects.toThrow(/3 citation levels/);
+      expect(broken.reads).toHaveLength(2);
+    });
   });
 
   describe("learned ranker", () => {

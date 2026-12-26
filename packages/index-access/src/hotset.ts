@@ -14,6 +14,7 @@ import {
   FEATURE_SHIFT,
   FeatureChunk,
   type LtrModel,
+  PriorLevels,
   paths,
   readCentroids,
   readModel,
@@ -36,6 +37,8 @@ export class HotSet {
   private stage1: Promise<void> | null = null;
   private readonly chunks = new Map<number, FeatureChunk>();
   private readonly inflight = new Map<number, Promise<void>>();
+  private levels: PriorLevels | null = null;
+  private levelsLoad: Promise<PriorLevels> | null = null;
   private ltr: LtrModel | null = null;
   private ltrLoad: Promise<LtrModel | null> | null = null;
   /** Set when the deployed model contradicts the manifest: fixed only by a new deploy. */
@@ -100,6 +103,27 @@ export class HotSet {
         this.ltrLoad = null;
       });
     return this.ltrLoad;
+  }
+
+  /**
+   * Loads the citation levels once per isolate, all of them; null when the index has none.
+   * A failure rejects and is not remembered, so a later request retries.
+   */
+  loadPrior(): Promise<PriorLevels | null> {
+    if (this.index.manifest.prior === undefined) return Promise.resolve(null);
+    if (this.levels !== null) return Promise.resolve(this.levels);
+    this.levelsLoad ??= this.required(paths.prior(this.index.v))
+      .then((bytes) => {
+        const p = new PriorLevels(bytes);
+        const want = this.index.manifest.corpus.n_docs;
+        if (p.n !== want) throw new Error(`hot set: ${p.n} citation levels for ${want} papers`);
+        this.levels = p;
+        return p;
+      })
+      .finally(() => {
+        this.levelsLoad = null;
+      });
+    return this.levelsLoad;
   }
 
   /** The feature chunk of `doc`, or null while it is not loaded. */

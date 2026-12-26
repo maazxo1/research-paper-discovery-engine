@@ -68,7 +68,7 @@ export {
   type TermEntry,
   writePack,
 } from "./lexicon.js";
-export { type Manifest, ManifestSchema, parseManifest } from "./manifest.js";
+export { type Manifest, ManifestSchema, type PriorSignal, parseManifest } from "./manifest.js";
 export {
   type LtrForest,
   type LtrMeta,
@@ -76,6 +76,7 @@ export {
   readModel,
   writeModel,
 } from "./model.js";
+export { PriorLevels, writePrior } from "./prior.js";
 export {
   readSuggest,
   SUGGEST_MAX_ENTRIES,

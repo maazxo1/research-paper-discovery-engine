@@ -63,7 +63,8 @@ LLM query rewriting is used **only in Deep/Ask** (neuron budget).
 Score-at-a-time over the heads in hashed packs, plus at most 2 tails ([04](04-storage-and-index-format.md) §7.6), with a work-unit budget of 200k postings and top 300 returned. IDF is **global**, because there is one index (no shard-local statistics).
 
 ### 3.2 Dense (base index)
-Query embedding (Workers AI, budget bucket `embed_query`) → float query against the full-dimension int8 centroids → top 8 clusters (up to 12 while the read and byte budgets allow) → asymmetric scoring of every candidate's 1024-bit sign code → top 100 ([04](04-storage-and-index-format.md) §8, ADR-027). The cluster files are read in wave A, in parallel with the lexical packs; the query embedding (~155 ms) overlaps with that wave.
+Query embedding (Workers AI, budget bucket `embed_query`) → float query against the full-dimension int8 centroids → the nearest clusters (below) → asymmetric scoring of every candidate's 1024-bit sign code → top 100 ([04](04-storage-and-index-format.md) §8, ADR-027). The cluster files are read in wave A, in parallel with the lexical packs; the query embedding (~155 ms) overlaps with that wave.
+- **How many clusters (ADR-048):** always the nearest 8. After that a cluster is opened only while it is almost as near as the nearest one: `1 − s ≤ (1 + 0.4)·(1 − s_best)`, where `s` is the cosine to the centroid. A focused query stops early and a broad one reads more. The browser opens at most 24 clusters and 1.5 MB. The server fallback keeps its fixed 8–12 clusters.
 - **Filters:** applied *after* scoring via feature-store predicates. If fewer than 40 survive, probe 8 more clusters once (still under the subrequest cap). If still too few, return what we have with `partial:true`.
 - **Fallback:** embed budget exhausted or AI error → skip with `degraded:["dense"]`.
 
@@ -142,8 +143,8 @@ Spike 08 measured the full in-Worker search on Cloudflare at ~15–20 ms CPU p50
 **Retrieval budgets** (`@rpde/search` `retrieve()`; the same code runs in the browser, the Worker and the evaluation):
 | Budget | Used by | Terms | Lexical top | Work units | Tails | Dense top | Reads | Dense bytes |
 |---|---|---|---|---|---|---|---|---|
-| `BROWSER_BUDGET` | web app, evaluation row C0 | 12 | 300 | 200,000 | 2 | 100 | 20 | 750 KB |
-| `BROWSER_FILTERED_BUDGET` | web app, when a filter is set (over-fetch, so filters still leave a full page) | 12 | 1,000 | 200,000 | 2 | 400 | 20 | 750 KB |
+| `BROWSER_BUDGET` | web app, evaluation row C0 | 12 | 300 | 200,000 | 2 | 100 | 36 | 1,500 KB, ≤ 24 clusters |
+| `BROWSER_FILTERED_BUDGET` | web app, when a filter is set (over-fetch, so filters still leave a full page) | 12 | 1,000 | 200,000 | 2 | 400 | 36 | 1,500 KB, ≤ 24 clusters |
 | `SERVER_BUDGET` | `GET /v1/search` (API clients, browser fallback) | 6 | 300 | 20,000 | 0 | 100 | 12 | 400 KB |
 
 The browser budget is exactly the configuration evaluated on LitSearch (row C0), so moving retrieval did not change result quality: the evaluation runner calls the same `retrieve()` with `BROWSER_BUDGET` and its rankings are identical. `SERVER_BUDGET` is smaller because `GET /v1/search` still runs under the 10 ms limit; its cost is measured and reported, not gated.

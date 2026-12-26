@@ -26,7 +26,7 @@ import { plan as makePlan } from "@rpde/query-parser";
 import { AccumulatorPool } from "@rpde/search";
 import { dirSource, parseNpyF32 } from "./disk.js";
 import { loadStatic } from "./ltr.js";
-import { ltrOrder } from "./ltr-order.js";
+import { ltrOrder, servedPrior } from "./ltr-order.js";
 import { quickSearch } from "./quick.js";
 
 export interface JudgedQueryIn {
@@ -129,6 +129,7 @@ async function main(): Promise<void> {
   const hot = new HotSet(handle, source);
   await hot.prepare();
   const model = await hot.loadModel();
+  const prior = await servedPrior(hot);
   const lookup = model === null ? null : await loadStatic(handle, source);
   const pool = new AccumulatorPool();
   const out: PoolRow[] = [];
@@ -142,7 +143,7 @@ async function main(): Promise<void> {
       ["rrf", r.fusedNoDiv.map((e) => e.id)],
     ]);
     if (model !== null && lookup !== null) {
-      const order = ltrOrder(model, plan, r, handle.manifest.corpus.n_docs, lookup);
+      const order = ltrOrder(model, plan, r, handle.manifest.corpus.n_docs, lookup, prior);
       systems.set(
         "ltr",
         order.map((e) => e.id),

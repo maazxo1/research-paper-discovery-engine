@@ -12,6 +12,7 @@ import {
   writeIdMap,
   writeModel,
   writePack,
+  writePrior,
   writeSuggest,
 } from "../src/index.js";
 
@@ -112,6 +113,7 @@ export function sampleFiles(): Record<string, Uint8Array> {
         nRefsExternal: 12,
       },
     ]),
+    prior: writePrior(Uint8Array.from([0, 15, 7, 1, 12])),
     feature: writeFeatureChunk([
       {
         year: 2020,

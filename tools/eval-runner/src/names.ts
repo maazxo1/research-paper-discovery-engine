@@ -16,7 +16,7 @@ import { plan as makePlan } from "@rpde/query-parser";
 import { AccumulatorPool, BROWSER_BUDGET } from "@rpde/search";
 import { dirSource, parseNpyF32 } from "./disk.js";
 import { loadStatic } from "./ltr.js";
-import { ltrOrder } from "./ltr-order.js";
+import { ltrOrder, servedPrior } from "./ltr-order.js";
 import { quickSearch } from "./quick.js";
 
 interface Case {
@@ -83,6 +83,7 @@ async function main(): Promise<void> {
   const hot = new HotSet(handle, source);
   await hot.prepare();
   const model = await hot.loadModel();
+  const prior = await servedPrior(hot);
   if (model === null) throw new Error("the index has no learned ranker");
   const lookup = await loadStatic(handle, source);
   const pool = new AccumulatorPool();
@@ -98,7 +99,9 @@ async function main(): Promise<void> {
         ...BROWSER_BUDGET,
         nameGuesses,
       });
-      const ids = ltrOrder(model, plan, r, handle.manifest.corpus.n_docs, lookup).map((e) => e.id);
+      const ids = ltrOrder(model, plan, r, handle.manifest.corpus.n_docs, lookup, prior).map(
+        (e) => e.id,
+      );
       score.push(
         values.kind === "author"
           ? Number(ids.slice(0, 10).includes(c.expect as number))

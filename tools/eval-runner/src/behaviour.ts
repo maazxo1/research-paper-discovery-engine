@@ -23,7 +23,7 @@ import { plan as makePlan } from "@rpde/query-parser";
 import { AccumulatorPool, promoteExactTitle } from "@rpde/search";
 import { dirSource, parseNpyF32 } from "./disk.js";
 import { loadStatic } from "./ltr.js";
-import { ltrOrder } from "./ltr-order.js";
+import { ltrOrder, servedPrior } from "./ltr-order.js";
 import { quickSearch } from "./quick.js";
 
 export type CaseKind = "title" | "author";
@@ -131,6 +131,7 @@ async function main(): Promise<void> {
   await hot.prepare();
   // Score the order users get: the index's learned ranker when it ships one, else RRF.
   const model = await hot.loadModel();
+  const prior = await servedPrior(hot);
   const lookup = model === null ? null : await loadStatic(handle, source);
   const pool = new AccumulatorPool();
   const papers = new PaperReader(handle, source);
@@ -146,7 +147,7 @@ async function main(): Promise<void> {
     );
     const order =
       model !== null && lookup !== null
-        ? ltrOrder(model, makePlan(c.query), r, handle.manifest.corpus.n_docs, lookup)
+        ? ltrOrder(model, makePlan(c.query), r, handle.manifest.corpus.n_docs, lookup, prior)
         : r.fusedNoDiv;
     // As the page shows them: an exact title among the first page's rows goes first.
     const ids = order.map((e) => e.id);

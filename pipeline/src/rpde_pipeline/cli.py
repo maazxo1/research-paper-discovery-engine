@@ -20,6 +20,8 @@ rpde {sample,full} judge report         judge-vs-judge and judge-vs-human agreem
 rpde {sample,full} behaviour --site d   title and author lookups (doc 15 step 6)
 rpde {sample,full} judge gen sources|run|assemble|pool|filter|judge
                                         generated training queries (doc 15)
+rpde full judge known sources|graded    known-paper and graded queries for the 1M index
+rpde full boost dump|pool|tune|gate     the citation boost's strength (ADR-047)
 rpde {sample,full} judge calibrate prepare|run|report
                                         judges vs expert grades (CSFCube, TREC-COVID)
 rpde eval litsearch [--profile full]    LitSearch ablation rows → docs/results (doc 08 §4)
@@ -76,6 +78,7 @@ def main(argv: list[str] | None = None) -> int:
     _ltr_parser(fstages)
     _rerank_parser(fstages)
     _judge_parser(fstages)
+    _boost_parser(fstages)
     ev = sub.add_parser("eval", help="retrieval evaluation (Phase 2)")
     ev_sets = ev.add_subparsers(dest="set", required=True)
     lit = ev_sets.add_parser("litsearch", help="LitSearch ablation on a built index")
@@ -149,6 +152,8 @@ def main(argv: list[str] | None = None) -> int:
         print(behaviour.run(out, args.site or out / "site"))
     elif args.command in ("sample", "full") and args.stage == "ltr":
         return _ltr(args)
+    elif args.command == "full" and args.stage == "boost":
+        return _boost(args)
     elif args.command in ("sample", "full") and args.stage == "judge":
         return _judge(args)
     elif args.command in ("sample", "full") and args.stage == "rerank":
@@ -211,6 +216,42 @@ def _ltr_parser(stages: Any) -> None:
     jd.add_argument("--site", type=Path, help="built index (default: <profile>/site)")
     jd.add_argument("--rule", help="judge rule, overriding the calibration's choice")
     steps.add_parser("judged-train", help="train on judged labels; ship gate on judged-test")
+    fd = steps.add_parser("full-data", help="features of the full index's query sets (ADR-047)")
+    fd.add_argument("--site", type=Path, help="built index (default: <profile>/site)")
+    steps.add_parser("full-fit", help="train the candidates and pool their top papers")
+    steps.add_parser("full-tune", help="choose the model and boost on the tuning sets")
+    steps.add_parser("full-gate", help="the ship gate on the held-out sets, once")
+
+
+def _boost_parser(stages: Any) -> None:
+    b = stages.add_parser("boost", help="choose and gate the citation boost (ADR-047)")
+    b.add_argument("boost_step", choices=("dump", "pool", "tune", "gate", "pages", "sets"))
+    b.add_argument("--site", type=Path, help="built index (dump, pages; default the profile's)")
+    b.add_argument("--beta", type=float, help="strength to gate (gate)")
+    b.add_argument("--signal", choices=("cites", "pctl"), default="cites")
+    b.add_argument("--ratio", default="1", help="surname ratio to gate (gate)")
+
+
+def _boost(args: argparse.Namespace) -> int:
+    from rpde_pipeline.config import profile_dir
+    from rpde_pipeline.eval import boost
+
+    out = profile_dir(args.command)
+    if args.boost_step == "dump":
+        boost.dump(out, args.site or out / "site")
+    elif args.boost_step == "pool":
+        print(boost.write_pool(out), "pairs")
+    elif args.boost_step == "tune":
+        print(json.dumps(boost.tune(out)["chosen"], indent=1))
+    elif args.boost_step == "pages":
+        print(boost.add_pages(out, args.site or out / "site"), "new pairs to grade")
+    elif args.boost_step == "sets":
+        boost.rerank_sets(out)
+    else:
+        if args.beta is None:
+            raise SystemExit("boost gate needs --beta")
+        print(json.dumps(boost.gate(out, boost.Setting(args.beta, args.signal, args.ratio))))
+    return 0
 
 
 def _judge_parser(stages: Any) -> None:
@@ -228,6 +269,8 @@ def _judge_parser(stages: Any) -> None:
     gen.add_argument("--model", action="append", help="Ollama judge (judge step; default both)")
     gen.add_argument("--site", type=Path, help="built index to pool from (pool step)")
     gen.add_argument("--depth", type=int, default=20, help="pool depth per system")
+    known = steps.add_parser("known", help="test queries for the full index (ADR-047)")
+    known.add_argument("known_step", choices=("sources", "graded"))
     cal = steps.add_parser("calibrate", help="judges vs expert grades (CSFCube, TREC-COVID)")
     cal.add_argument("calibrate_step", choices=("prepare", "run", "report"))
     cal.add_argument("--model", action="append", help="Ollama model (default: both judges)")
@@ -253,6 +296,17 @@ def _judge(args: argparse.Namespace) -> int:
         print(json.dumps(run.report(out), indent=1))
     elif args.judge_step == "gen":
         return _gen(args, out)
+    elif args.judge_step == "known":
+        from rpde_pipeline.config import profile_dir as dir_of
+        from rpde_pipeline.judge import known
+
+        sample = dir_of("sample")
+        if out == sample:
+            raise SystemExit("judge known builds on the sample's queries: use `rpde full`")
+        if args.known_step == "sources":
+            print(known.make_sources(out, sample))
+        else:
+            print(json.dumps(known.graded(out, sample, JUDGES[0])))
     elif args.judge_step == "calibrate":
         from rpde_pipeline.config import RAW_CALIBRATION
         from rpde_pipeline.judge import calibrate
@@ -314,6 +368,18 @@ def _ltr(args: argparse.Namespace) -> int:
         else:
             r = judged.train_and_gate(out)
             print(json.dumps({"test_ndcg10": r["test_ndcg10"], "gate": r["gate"]}, indent=1))
+        return 0
+    if args.ltr_step.startswith("full-"):
+        from rpde_pipeline.ltr import full
+
+        if args.ltr_step == "full-data":
+            full.dump(out, args.site or out / "site")
+        elif args.ltr_step == "full-fit":
+            print(full.fit_all(out), "new pairs to grade")
+        elif args.ltr_step == "full-tune":
+            print(json.dumps(full.tune(out)["chosen"], indent=1))
+        else:
+            print(json.dumps(full.gate(out), indent=1))
         return 0
     from rpde_pipeline.ltr import run
 

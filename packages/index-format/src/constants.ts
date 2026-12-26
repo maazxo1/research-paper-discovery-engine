@@ -19,6 +19,7 @@ export const Kind = {
   lextail: 16,
   card: 17,
   feature: 18,
+  prior: 19,
 } as const;
 export type Kind = (typeof Kind)[keyof typeof Kind];
 
@@ -50,6 +51,7 @@ export const paths = {
   cluster: (v: number, c: number) => `idx/v${v}/vec/k${pad(c, 4)}.bin`,
   model: (v: number) => `idx/v${v}/model/ltr.bin`,
   feature: (v: number, chunk: number) => `idx/v${v}/feat/f${pad(chunk, 2)}.bin`,
+  prior: (v: number) => `idx/v${v}/feat/prior.bin`,
   pack: (v: number, pack: number) => `idx/v${v}/lex/h${pad(pack, 5)}.bin`,
   tail: (v: number, file: number) => `idx/v${v}/lex/t${pad(file, 4)}.bin`,
   card: (v: number, blk: number) => `idx/v${v}/card/c${pad(blk, 5)}.bin`,

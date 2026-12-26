@@ -13,6 +13,7 @@
     "smoke": "tsx src/smoke.ts",
     "ltr": "tsx src/ltr.ts",
     "pool": "tsx src/pool.ts",
+    "boost": "tsx src/boost.ts",
     "behaviour": "tsx src/behaviour.ts",
     "rerank": "tsx src/rerank.ts"
   },

@@ -47,6 +47,7 @@ path                                   content                                  
 /idx/v{N}/vec/centroids.bin            ~2,050 int8 centroids (1024-d) + ranges   1         ~2.1 MB   W
 /idx/v{N}/model/ltr.bin                GBDT model (flattened)                    1         <1 MB     W
 /idx/v{N}/feat/f{chunk:02}.bin         ranking features, 12 B/doc × 32,768       32        ~12 MB    W
+/idx/v{N}/feat/prior.bin               citation level, 4 bits/doc (§6.1)         1         ~0.5 MB   W
 -- Worker per-search reads
 /idx/v{N}/lex/h{pack:05}.bin           hashed packs: term directory + heads      ~3,900    ~250 MB   W
 /idx/v{N}/lex/t{file:04}.bin           long-list tails (~128 KB)                 ~1,200    ~150 MB   W
@@ -63,21 +64,23 @@ TOTAL index ≈ 14,000 files, ≈ 1.9 GB  (+ SPA ≈ 60 files)  → headroom ≈
 ```
 The builder **MUST** fail the build if the total file count exceeds **19,000** or any file exceeds **20 MiB** (safety margins under 20,000 and 25 MiB).
 
-### 2.1 Per-search read budget (normative, Worker)
+### 2.1 Per-search read budget (normative)
+This table is the **Worker's** budget, used by the server fallback (`SEARCH_READ_LIMITS`). The browser has no CPU limit, so it has its own, larger budget (ADR-048): **≤ 38 reads and ≤ 3 MB**, with cluster files within 1.5 MB. Which clusters it opens is described in [06](06-search-ranking.md) §3.2.
+
 | Wave | Reads | Bytes | When |
 |---|---|---|---|
 | A | ≤ 12 hashed packs + 8–12 cluster files, ≤ 20 reads | ≤ 1.3 MB | always, in parallel with the query embedding and the D1 delta batch |
 | B | ≤ 2 tail files | ≤ 256 KB | only when early termination shows a tail could still change the top 300 |
 | Hot set | ≤ 4 files | ≤ 2.5 MB | only in a cold isolate (§2.3) |
 
-The Worker always probes the best 8 clusters and adds probes 9–12 while wave A stays within 20 reads and the cluster files within 0.75 MB; it knows every cluster file's size from `first_doc` before reading (`clusterFileBytes`). A standard search therefore makes **≤ 22 asset reads** and **≤ 1.6 MB** in **≤ 2 dependent waves**, leaving room under the 50-subrequest cap for AI, D1 and DO calls. Measured with dummy files of these sizes (spike 02b): **4 ms CPU p50, 5 ms max** for waves A + B.
+The server fallback always probes the best 8 clusters and adds probes 9–12 while wave A stays within 20 reads and the cluster files within 0.75 MB; it knows every cluster file's size from `first_doc` before reading (`clusterFileBytes`). A standard search therefore makes **≤ 22 asset reads** and **≤ 1.6 MB** in **≤ 2 dependent waves**, leaving room under the 50-subrequest cap for AI, D1 and DO calls. Measured with dummy files of these sizes (spike 02b): **4 ms CPU p50, 5 ms max** for waves A + B.
 
 ### 2.2 Doc-id order
 Doc ids are assigned **cluster-major**: papers are sorted by IVF cluster, then by year descending. Papers that are similar end up in the same card, doc and graph blocks, so a results page touches few blocks, and each cluster file covers one contiguous id range (stored in `centroids.bin`).
 
 ### 2.3 Hot-set warm-up (normative)
 Loading the whole hot set (~15 MB at 1M papers) in one request would cost ~20–27 ms CPU (spike 02b). A new isolate therefore loads it in stages, each stage within one request's budget:
-1. First request: `centroids` and `ltr` (≤ 3 MB at 1M papers, ~0.2 MB for the 100k sample) plus the feature chunks of the current candidates, at most **2** chunks.
+1. First request: `ltr` and `prior` (~0.6 MB at 1M papers; the server fallback also loads `centroids`, ~2.4 MB) plus the feature chunks of the current candidates, at most **2** chunks.
 2. Each later request loads at most **4** more missing chunks that its candidates need.
 Until a chunk is loaded, its documents get **missing** feature values. The GBDT's default-direction handling scores them, and the response carries `degraded:["warming"]`. Measured: a cold request loading 4 chunks plus a full search read pattern costs 9–10 ms CPU.
 
@@ -127,6 +130,7 @@ Readers **MUST** reject unknown `magic` or a `format_version` greater than they 
               "ann_10_in_100": 0.84, "ann_100_in_100": 0.59 },
   "features": { "chunk_docs": 32768, "record_bytes": 12 },
   "ltr": { "model_version": "ltr-2026-12-26", "n_trees": 120, "features": ["…"] },
+  "prior": { "signal": "cites_log", "beta": 1 },   // optional: citation boost (§6.1)
   "files": { "count": 16012, "bytes": 2147483648, "sha256_tree": "…" }
 }
 ```
@@ -189,6 +193,9 @@ Chunk `c = doc_id >> 15` (32,768 docs). Payload = a packed array of **12-byte re
 | 11 | u8 | reserved (0) |
 
 The IVF cluster of a document is implied by its id range (§2.2, §8), so it is not stored. Filters are predicates over these records, with no per-document object allocation.
+
+### 6.1 Citation levels (`feat/prior.bin`, kind 19, Worker hot set)
+One 4-bit level per doc (two docs per byte, low nibble first): the feature named by the manifest's `prior.signal`, scaled from 0–255 to 0–15. The Worker loads the file whole, once per isolate. Feature chunks load a few at a time (§2.3), so a boost taken from them would lift some papers and not others on a new isolate, and the same search would give different orders. If the file cannot be read, no paper is boosted and the response carries `degraded:["prior"]`. An index without `prior` in its manifest has no boost.
 
 ## 7. Inverted index
 

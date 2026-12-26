@@ -7,6 +7,10 @@ import { FORMAT_VERSION } from "./constants.js";
  * `/idx/manifest.json` (doc 04 §4). The Worker loads it once per isolate and refuses to
  * serve when `format_version` or `tokenizer_version` do not match its own code.
  */
+/** Feature columns a citation level can come from. */
+export const PRIOR_SIGNALS = ["cites_log", "cite_pctl_age"] as const;
+export type PriorSignal = (typeof PRIOR_SIGNALS)[number];
+
 const posInt = z.int().check(z.positive());
 const count = z.int().check(z.nonnegative());
 const posNum = z.number().check(z.positive());
@@ -70,6 +74,8 @@ export const ManifestSchema = z.strictObject({
       features: z.array(z.string()),
     }),
   ),
+  /** The citation boost (`feat/prior.bin`, ADR-047); absent: no boost. */
+  prior: z.optional(z.object({ signal: z.enum(PRIOR_SIGNALS), beta: posNum })),
   files: z.object({
     count: count,
     bytes: count,

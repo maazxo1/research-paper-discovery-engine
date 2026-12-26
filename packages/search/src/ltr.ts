@@ -3,9 +3,18 @@
  * feature extractor needs, and the reorder of the fused pool by model score. Shared by the
  * Worker and the training dump, so both compute the same thing.
  */
+import type { LtrModel } from "@rpde/index-format";
 import type { Plan } from "@rpde/query-parser";
-import { idfMax, type QuerySignals } from "@rpde/ranking";
-import type { PoolEntry } from "./fuse.js";
+import {
+  boostScores,
+  featureMatrix,
+  idfMax,
+  predictBatch,
+  type QuerySignals,
+  type RetrievedLists,
+  type StaticLookup,
+} from "@rpde/ranking";
+import { DELTA_ID_BASE, type PoolEntry } from "./fuse.js";
 
 /** Query features over the terms actually searched: the plan's first `maxTerms`. */
 export function querySignals(
@@ -55,4 +64,53 @@ export function ltrReorder(
   const out = [...pool];
   for (const [j, slot] of slots.entries()) out[slot] = ranked[order[j] as number] as PoolEntry;
   return { pool: out, ranked, scores };
+}
+
+/** The citation boost (ADR-047): its strength, and a paper's level (0..15). */
+export interface CitationPrior {
+  readonly beta: number;
+  readonly level: (doc: number) => number;
+}
+
+export interface RankedPool {
+  readonly pool: PoolEntry[];
+  /** The index papers that were scored, in fused order. */
+  readonly ranked: readonly PoolEntry[];
+  /** Their final scores: the model's, or with a prior the boosted ones. */
+  readonly scores: Float64Array;
+  /** Their model scores. */
+  readonly model: Float64Array;
+}
+
+/**
+ * The served rank step: model scores over the fused pool's index papers, then the citation
+ * boost. The Worker and the evaluation call this one function, so the served order is the
+ * evaluated one. The boost applies to every candidate or, with `prior` null, to none: it is
+ * never computed from partly loaded data.
+ */
+export function rankPool(
+  pool: readonly PoolEntry[],
+  model: LtrModel,
+  q: QuerySignals,
+  signals: RetrievedLists,
+  lookup: StaticLookup,
+  prior: CitationPrior | null,
+): RankedPool {
+  let raw = new Float64Array(0);
+  const r = ltrReorder(
+    pool,
+    (e) => e.id < DELTA_ID_BASE,
+    (ranked) => {
+      const x = featureMatrix(q, signals, ranked, lookup, model.meta.asOfYear);
+      raw = new Float64Array(ranked.length);
+      predictBatch(model.forest, x, ranked.length, raw);
+      if (prior === null) return raw;
+      return boostScores(
+        raw,
+        ranked.map((e) => prior.level(e.id)),
+        prior.beta,
+      );
+    },
+  );
+  return { ...r, model: raw };
 }

@@ -43,6 +43,8 @@ export interface LexicalOptions {
   readonly excludeTerms?: readonly string[];
   /** Words to also search as surnames, when the index has them more often as names. */
   readonly nameGuesses?: readonly NameGuess[];
+  /** A word is a surname when (papers by such an author) > ratio x (papers using the word). */
+  readonly nameRatio?: number;
   /** Reused between requests in one isolate; one is created when absent. */
   readonly accumulator?: Accumulator;
 }
@@ -82,6 +84,9 @@ interface TermState {
 
 export const DEFAULT_K = 300;
 export const DEFAULT_WORK_BUDGET = 200_000;
+/** Papers with the word as an author, per paper with it in the text, that make it a surname
+ * (ADR-044; loosened from 1 by the tuning searches, ADR-047). */
+export const DEFAULT_NAME_RATIO = 0.25;
 const MAX_EXCLUDE_TERMS = 4;
 
 /** The pack paths a set of terms needs: the wave A read list, deduplicated. */
@@ -138,12 +143,14 @@ export async function searchLexical(
     df.set(t.term, hit?.entry.df ?? 0);
     if (hit !== null) open(t, hit);
   }
-  // A word is taken for a surname when more papers have it as an author than in their text
-  // (ADR-044): "vaswani" passes, "long" and "attention" do not.
+  // A word is taken for a surname when it is common enough among authors compared with the
+  // papers' text (ADR-044): "vaswani" passes, "attention" does not.
+  const nameRatio = opts.nameRatio ?? DEFAULT_NAME_RATIO;
   const names: string[] = [];
   for (const g of guesses) {
     const hit = lookup(g.term);
-    if (hit === null || df.has(g.term) || hit.entry.df <= (df.get(g.word) ?? Infinity)) continue;
+    if (hit === null || df.has(g.term) || hit.entry.df <= nameRatio * (df.get(g.word) ?? Infinity))
+      continue;
     open({ term: g.term, titleOnly: false }, hit);
     names.push(g.term);
   }

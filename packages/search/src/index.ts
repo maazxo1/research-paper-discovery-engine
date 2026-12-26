@@ -44,7 +44,13 @@ export {
   packPaths,
   searchLexical,
 } from "./lexical.js";
-export { ltrReorder, querySignals } from "./ltr.js";
+export {
+  type CitationPrior,
+  ltrReorder,
+  querySignals,
+  type RankedPool,
+  rankPool,
+} from "./ltr.js";
 export { RERANK_TOP, type RerankDecision, rerankDecide } from "./rerank-rule.js";
 export {
   BROWSER_BUDGET,
