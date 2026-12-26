@@ -28,7 +28,7 @@ from rpde_pipeline.config import RAW_LITSEARCH
 from rpde_pipeline.corpus import SCHEMA
 from rpde_pipeline.embed import EmbedderSpec
 from rpde_pipeline.features import FeatureTable
-from rpde_pipeline.similar import SimilarResult
+from rpde_pipeline.similar import SimilarPairs
 from rpde_pipeline.vectors import NPROBE, NPROBE_MAX, AnnQuality, Ivf
 
 log = logging.getLogger(__name__)
@@ -123,7 +123,7 @@ def export(
     ann: AnnQuality,
     out: Path,
     embedder: EmbedderSpec,
-    similar: SimilarResult | None = None,
+    similar: SimilarPairs | None = None,
 ) -> dict[str, Any]:
     """Writes the index builder's input. `corpus` needs COLUMNS."""
     out.mkdir(parents=True, exist_ok=True)

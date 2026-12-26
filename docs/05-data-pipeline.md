@@ -160,6 +160,7 @@ jobs:
       - name: Purge delta           # DELETE FROM delta_papers WHERE id <= :max_compacted
       - name: Push HF revision      # corpus + vectors + build-report
 ```
+- **Similar papers** are updated, not rebuilt, because the runner has no GPU: new papers are compared with the whole corpus once, starting from the `similar.npz` of the last build (ADR-041). New papers must be appended after the existing rows.
 - **Ordering guarantees:** the purge happens only after the deploy and smoke tests succeed. On failure nothing is purged, and the delta keeps serving.
 - **Rollback:** `wrangler rollback` to the previous version restores the old index, and the delta rows are still present until the next successful compaction.
 - **Secrets:** `CLOUDFLARE_API_TOKEN` (scoped: Workers deploy + D1 edit for one database), `HF_TOKEN`. Both are GitHub Actions secrets, with environment protection on `production`.

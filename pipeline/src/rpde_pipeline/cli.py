@@ -374,6 +374,7 @@ def _index(profile: str) -> int:
         ann.at_100_in_100,
     )
     sim = similar.compute_similar(n, *edges, x)
+    sim.save(out / "similar.npz")  # weekly updates start from it
     log.info("similar papers done")
     corpus = read_columns(out / "corpus.parquet", export.COLUMNS)
     meta = export.export(corpus, feats, edges, ivf, ann, out, EMBEDDER, sim)

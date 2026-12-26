@@ -54,6 +54,7 @@
 | 038 | Graph features, similar papers and export are columnar and blocked | Accepted |
 | 039 | The rerank blend weight is chosen on judged queries, and rerank ships only if it helps | Accepted |
 | 040 | Daily new papers from arXiv's query API, one small step per cron run | Accepted |
+| 041 | The weekly merge updates similar papers instead of rebuilding them | Accepted |
 
 ---
 
@@ -365,6 +366,18 @@
 - **Read cost:** the trial's searches read 88 to 333 D1 rows each with only 100 new papers, above ADR-022's average target of 60. ADR-022's match guard (150 estimated matches) still bounds it: at 500 rows a search the 5M daily limit allows about 10,000 searches, more than the query-embedding budget does. To be re-measured with a full week of papers.
 - **Open:** arXiv answered 429 to requests 14 seconds apart in the local trial. The job retries every run and spaces its requests by at least 2 minutes, but Cloudflare's outgoing addresses are shared, so the refusal rate has to be watched after the deploy.
 - **Rejected:** *GitHub Actions for the daily job* (no CPU limit and it could reuse the Python code, but scheduled workflows stop after 60 days without repository activity, and the budget lives in the Worker). *Resuming an OAI page part-way:* the response still has to be received up to that point.
+
+## ADR-041: The weekly merge updates similar papers instead of rebuilding them
+- **Status:** Accepted · 2026-12-26 (Phase 4, first part of the weekly merge; doc 05 §8.2; follows ADR-038). Code: `similar_update.py`. The merge that calls it is not built yet.
+- **Context:** A full build compares every paper with every other one. That needs a GPU at 1M papers, and GitHub's free runners have none. About 5,500 new papers arrive a week.
+- **Decision:**
+  1. A full build saves its state in `similar.npz`: the pairs, their unrounded scores, the blend weights and the byte scale.
+  2. An update makes one exact pass of the new papers over all vectors. New papers get their lists from the same candidates and blend as a full build.
+  3. In the same pass, an existing paper takes a new one into its list when text similarity alone beats its current last entry, or when the pair is among the new paper's own candidates (which carry the citation signals).
+  4. New scores use the saved scale, so stored bytes stay comparable between weeks.
+- **Evidence:** On the 98,821-paper sample with the newest 2,000 papers held out, all new papers' links equal a full rebuild's. For existing papers the update holds 98.7% of the rebuild's links (98.0% without any update) and finds 93.6% of the new papers the rebuild puts there. The update took 5 s; each full comparison took 96 s. At full size, the citation step (real citations) took 5 s and the pass for 5,500 papers (sample vectors repeated to 1,044,636 rows) 90 s on 8 CPU threads, at a peak of 5.3 GB committed memory. That run did not include merging the ~21M saved pairs.
+- **Limits:** Links between two existing papers do not change, even when a new paper cites both, and the weights and scale stay as fitted. A full rebuild on the GPU corrects this. The merge must append new papers and keep existing rows in place, or the saved state no longer matches.
+- **Rejected:** *searching the clustered index instead of all vectors* (faster, but approximate, and 90 s is affordable); *updating new papers only* (existing papers would never show newer work).
 
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).

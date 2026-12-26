@@ -18,15 +18,19 @@ reports MAP and nDCG@20 per signal on a disjoint test split.
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
+from pathlib import Path
 
 import numpy as np
 import numpy.typing as npt
 import scipy.sparse as sp
 from scipy.optimize import minimize
+
+from rpde_pipeline.durable import replace_durably
 
 log = logging.getLogger(__name__)
 
@@ -320,42 +324,96 @@ def _top_pairs(pairs: Pairs, s: F64, k: int) -> tuple[Pairs, F64]:
     return _subset(pairs, sel), s[sel]
 
 
-def _quantise(pairs: Pairs, s: F64) -> tuple[U8, U8]:
-    """(score u8, components u8), scaled over all stored pairs; components = cocite |
-    coupling << 2 | emb << 4 (2-bit buckets, doc 04 §9)."""
-    lo, hi = np.percentile(s, [1, 99.9]) if len(s) else (0.0, 1.0)
-    score = np.clip(np.round(255 * (s - lo) / max(hi - lo, 1e-9)), 0, 255).astype(np.uint8)
-    comp = np.zeros(len(s), np.uint8)
-    for col in range(3):
-        nz = pairs.x[:, col][pairs.x[:, col] > 0]
-        t = tuple(np.percentile(nz, [33.3, 66.7])) if len(nz) else (1.0, 1.0)
-        comp |= bucket2(pairs.x[:, col], (float(t[0]), float(t[1]))) << (2 * col)
-    return score, comp
+@dataclass(frozen=True)
+class Scale:
+    """How blended scores and signals become the stored bytes. Fitted over all pairs by a full
+    build and reused by weekly updates, so old and new bytes stay comparable."""
+
+    lo: float
+    hi: float
+    cuts: tuple[tuple[float, float], ...]  # low/medium and medium/high, per signal
+
+    @staticmethod
+    def fit(pairs: Pairs, s: F64) -> Scale:
+        lo, hi = np.percentile(s, [1, 99.9]) if len(s) else (0.0, 1.0)
+        cuts: list[tuple[float, float]] = []
+        for col in range(3):
+            nz = pairs.x[:, col][pairs.x[:, col] > 0]
+            t = np.percentile(nz, [33.3, 66.7]) if len(nz) else (1.0, 1.0)
+            cuts.append((float(t[0]), float(t[1])))
+        return Scale(float(lo), float(hi), tuple(cuts))
+
+    def apply(self, pairs: Pairs, s: F64) -> tuple[U8, U8]:
+        """(score u8, components u8); components = cocite | coupling << 2 | emb << 4 (2-bit
+        buckets, doc 04 §9)."""
+        span = max(self.hi - self.lo, 1e-9)
+        score = np.clip(np.round(255 * (s - self.lo) / span), 0, 255).astype(np.uint8)
+        comp = np.zeros(len(s), np.uint8)
+        for col, cut in enumerate(self.cuts):
+            comp |= bucket2(pairs.x[:, col], cut) << (2 * col)
+        return score, comp
 
 
-def select_similar(
-    blocks: Iterable[Pairs], blend: Blend, k: int = K_OUT
-) -> tuple[I32, I32, U8, U8]:
-    """Top-k pairs per paper by blended score, as (i, j, score u8, components u8). Blocks hold
-    whole papers in ascending order; only the selected pairs are kept."""
+def select_similar(blocks: Iterable[Pairs], blend: Blend, k: int = K_OUT) -> SimilarPairs:
+    """Top-k pairs per paper by blended score. Blocks hold whole papers in ascending order;
+    only the selected pairs are kept."""
     top = [_top_pairs(p, blend.score(p.x), k) for p in blocks]
     kept = Pairs(
         np.concatenate([p.i for p, _ in top]),
         np.concatenate([p.j for p, _ in top]),
         np.concatenate([p.x for p, _ in top]),
     )
-    score, comp = _quantise(kept, np.concatenate([s for _, s in top]))
-    return kept.i, kept.j, score, comp
+    raw = np.concatenate([s for _, s in top])
+    scale = Scale.fit(kept, raw)
+    score, comp = scale.apply(kept, raw)
+    return SimilarPairs(kept.i, kept.j, score, comp, raw.astype(np.float32), blend, scale)
 
 
 @dataclass(frozen=True)
-class SimilarResult:
+class SimilarPairs:
+    """Stored pairs: papers ascending, best first. `raw` (the blended score), `blend` and
+    `scale` are what a weekly update needs to add papers (similar_update.py)."""
+
     i: I32
     j: I32
     score: U8
     components: U8
+    raw: F32
     blend: Blend
-    report: dict[str, dict[str, float]]
+    scale: Scale
+    report: dict[str, dict[str, float]] = field(default_factory=dict)  # held-out test of the blend
+
+    def save(self, path: Path) -> None:
+        tmp = path.with_name(path.name + ".tmp")
+        with tmp.open("wb") as f:
+            np.savez(
+                f,
+                i=self.i,
+                j=self.j,
+                score=self.score,
+                components=self.components,
+                raw=self.raw,
+                blend=np.array([*self.blend.w, self.blend.b]),
+                scale=np.array([self.scale.lo, self.scale.hi, *np.ravel(self.scale.cuts)]),
+                report=np.array(json.dumps(self.report)),
+            )
+        replace_durably(tmp, path)
+
+    @staticmethod
+    def load(path: Path) -> SimilarPairs:
+        with np.load(path) as z:
+            w = [float(v) for v in z["blend"]]
+            s = [float(v) for v in z["scale"]]
+            return SimilarPairs(
+                z["i"],
+                z["j"],
+                z["score"],
+                z["components"],
+                z["raw"],
+                Blend((w[0], w[1], w[2]), w[3]),
+                Scale(s[0], s[1], ((s[2], s[3]), (s[4], s[5]), (s[6], s[7]))),
+                json.loads(str(z["report"])),
+            )
 
 
 def _observed(pairs: Pairs, n: int, src: I64, dst: I64) -> npt.NDArray[np.bool_]:
@@ -388,7 +446,7 @@ def _candidates(
 
 def compute_similar(
     n: int, src: I64, dst: I64, vectors: F32, n_holdout: int = 5_000
-) -> SimilarResult:
+) -> SimilarPairs:
     """Fit the blend on held-out citations, then build SIM for every paper on the full graph.
     `vectors` may be a float16 memory map."""
     emb = dense_topk(vectors)
@@ -418,8 +476,7 @@ def compute_similar(
         _candidates(n, np.arange(lo, min(lo + PAPER_BLOCK, n)), cocite, coupling, emb, score_emb)
         for lo in range(0, n, PAPER_BLOCK)
     )
-    si, sj, ss, sc = select_similar(blocks, blend)
-    return SimilarResult(si, sj, ss, sc, blend, report)
+    return replace(select_similar(blocks, blend), report=report)
 
 
 def _subset(p: Pairs, sel: npt.NDArray[np.bool_] | I64) -> Pairs:

@@ -119,7 +119,8 @@ def test_select_similar_caps_per_paper_and_packs_buckets() -> None:
     j = np.tile(np.arange(30, dtype=np.int32), 2) + 10
     x = rng.random((n_pairs, 3)).astype(np.float32)
     x[0, 0] = 0
-    si, _sj, score, comp = select_similar([Pairs(i, j, x)], Blend((1, 1, 1), 0), k=20)
+    top = select_similar([Pairs(i, j, x)], Blend((1, 1, 1), 0), k=20)
+    si, score, comp = top.i, top.score, top.components
     assert np.bincount(si).tolist() == [20, 20]
     assert score.dtype == np.uint8 and comp.max() < 64
     assert np.all(bucket2(np.array([0, 0.1, 0.5, 0.9], np.float32), (0.3, 0.6)) == [0, 1, 2, 3])
