@@ -18,9 +18,9 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { HotSet, openIndex } from "@rpde/index-access";
+import { HotSet, openIndex, PaperReader } from "@rpde/index-access";
 import { plan as makePlan } from "@rpde/query-parser";
-import { AccumulatorPool } from "@rpde/search";
+import { AccumulatorPool, promoteExactTitle } from "@rpde/search";
 import { dirSource, parseNpyF32 } from "./disk.js";
 import { loadStatic } from "./ltr.js";
 import { ltrOrder } from "./ltr-order.js";
@@ -52,6 +52,9 @@ export interface KindReport {
   /** Up to 10 failing cases, for the report. */
   readonly failures: readonly { qid: number; query: string; rank: number | null }[];
 }
+
+/** Results per page in the web app. */
+const PAGE_SIZE = 20;
 
 /** 1-based rank of `doc` in `ids`, or null. */
 export function rankOf(ids: readonly number[], doc: number): number | null {
@@ -130,6 +133,7 @@ async function main(): Promise<void> {
   const model = await hot.loadModel();
   const lookup = model === null ? null : await loadStatic(handle, source);
   const pool = new AccumulatorPool();
+  const papers = new PaperReader(handle, source);
   const ranks: (number | null)[] = [];
   for (const [i, c] of cases.entries()) {
     const r = await quickSearch(
@@ -144,12 +148,12 @@ async function main(): Promise<void> {
       model !== null && lookup !== null
         ? ltrOrder(model, makePlan(c.query), r, handle.manifest.corpus.n_docs, lookup)
         : r.fusedNoDiv;
-    ranks.push(
-      rankOf(
-        order.map((e) => e.id),
-        c.expect,
-      ),
-    );
+    // As the page shows them: an exact title among the first page's rows goes first.
+    const ids = order.map((e) => e.id);
+    const page = ids.slice(0, PAGE_SIZE);
+    const { cards } = await papers.cardsOf(page);
+    const shown = promoteExactTitle(c.query, page, (d) => cards.get(d)?.title ?? null);
+    ranks.push(rankOf([...shown, ...ids.slice(PAGE_SIZE)], c.expect));
   }
   const ranker = model === null ? null : model.meta.modelVersion;
   const report = { lexicalOnly, ranker, kinds: evaluate(cases, ranks) };

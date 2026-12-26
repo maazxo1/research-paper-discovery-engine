@@ -5,6 +5,8 @@ export {
   MAX_CLAUSES,
   MAX_FTS_TOKENS,
   MAX_LEX_TERMS,
+  MAX_NAME_QUERY_WORDS,
+  type NameGuess,
   type Plan,
   plan,
   type QueryClass,

@@ -27,7 +27,7 @@ import {
   TailFileReader,
   type TermEntry,
 } from "@rpde/index-format";
-import type { LexTerm } from "@rpde/query-parser";
+import type { LexTerm, NameGuess } from "@rpde/query-parser";
 import { Accumulator } from "./accumulator.js";
 
 export interface LexicalOptions {
@@ -41,6 +41,8 @@ export interface LexicalOptions {
   readonly accept?: (doc: number) => boolean;
   /** Terms whose documents are excluded (negations). Read in wave A with the others. */
   readonly excludeTerms?: readonly string[];
+  /** Words to also search as surnames, when the index has them more often as names. */
+  readonly nameGuesses?: readonly NameGuess[];
   /** Reused between requests in one isolate; one is created when absent. */
   readonly accumulator?: Accumulator;
 }
@@ -51,6 +53,8 @@ export interface LexicalResult {
   readonly scores: Float64Array;
   /** Query terms found in each result's title (same order as `ids`). */
   readonly titleHits: Uint8Array;
+  /** The name guesses used, as author terms. */
+  readonly names: readonly string[];
   /** Document frequency of each query term in the base index (0 when absent). */
   readonly df: ReadonlyMap<string, number>;
   readonly stats: {
@@ -101,7 +105,8 @@ export async function searchLexical(
 
   // ---- wave A ------------------------------------------------------------------------
   const nPacks = handle.manifest.lexical.n_packs;
-  const all = [...terms.map((t) => t.term), ...exclude];
+  const guesses = opts.nameGuesses ?? [];
+  const all = [...terms.map((t) => t.term), ...guesses.map((g) => g.term), ...exclude];
   const packIds = [...new Set(all.map((t) => termPack(t, nPacks)))];
   const packs = new Map<number, PackReader>();
   await Promise.all(
@@ -118,19 +123,29 @@ export async function searchLexical(
 
   const df = new Map<string, number>();
   const states: TermState[] = [];
-  for (const t of terms) {
-    const hit = lookup(t.term);
-    df.set(t.term, hit?.entry.df ?? 0);
-    if (hit === null) continue;
-    const cursor = new PostingCursor(hit.pack.head(hit.entry));
+  const open = (t: LexTerm, hit: { pack: PackReader; entry: TermEntry }): void => {
     states.push({
       term: t.term,
       titleOnly: t.titleOnly,
       entry: hit.entry,
-      cursor,
+      cursor: new PostingCursor(hit.pack.head(hit.entry)),
       next: hit.entry.maxImpact,
       tailRead: false,
     });
+  };
+  for (const t of terms) {
+    const hit = lookup(t.term);
+    df.set(t.term, hit?.entry.df ?? 0);
+    if (hit !== null) open(t, hit);
+  }
+  // A word is taken for a surname when more papers have it as an author than in their text
+  // (ADR-044): "vaswani" passes, "long" and "attention" do not.
+  const names: string[] = [];
+  for (const g of guesses) {
+    const hit = lookup(g.term);
+    if (hit === null || df.has(g.term) || hit.entry.df <= (df.get(g.word) ?? Infinity)) continue;
+    open({ term: g.term, titleOnly: false }, hit);
+    names.push(g.term);
   }
   const excluded = new Set<number>();
   const addAll = (list: Uint8Array): void => {
@@ -258,6 +273,7 @@ export async function searchLexical(
     ids: final.ids,
     scores: final.scores,
     titleHits: final.titleHits,
+    names,
     df,
     stats: {
       postings,

@@ -10,6 +10,7 @@
 import { writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { browserSearchApi } from "../src/lib/browser-search.js";
+import { displayOrder } from "../src/lib/display-order.js";
 import { browserIndexSource, createIndexClient } from "../src/lib/index-client.js";
 import { runSearch } from "../src/lib/search-query.js";
 import {
@@ -42,7 +43,7 @@ async function main(): Promise<void> {
       const r = await runSearch(api, getClient, { q: c.q });
       return {
         case: c,
-        titles: r.hits.map((h) => h.paper?.title ?? ""),
+        titles: displayOrder(r.hits, null, { q: c.q }).map((h) => h.paper?.title ?? ""),
         degraded: r.response.degraded,
         ms: performance.now() - t0,
         error: null,

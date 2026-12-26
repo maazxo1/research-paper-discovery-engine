@@ -133,6 +133,27 @@ describe("plan", () => {
     expect(p.weights).toEqual({ lexical: 1, dense: 0.6 });
   });
 
+  it("offers plain words of short keyword queries as surname guesses", () => {
+    expect(plan("Vaswani attention").nameGuesses).toEqual([
+      { term: "a:vaswani", word: plan("Vaswani").lexTerms[0]?.term },
+      { term: "a:attention", word: "attent" },
+    ]);
+    // Guesses never count as search terms: the ranker's query features stay as trained.
+    expect(plan("Vaswani attention").lexTerms.some((t) => t.term.startsWith("a:"))).toBe(false);
+    for (const q of [
+      "attention", // one word
+      "how does attention work", // a question
+      "deep learning for very long document image segmentation", // too long
+      "author:vaswani attention", // the author is given
+      '"smith waterman"', // a phrase
+      "",
+    ]) {
+      expect(plan(q).nameGuesses, q).toEqual([]);
+    }
+    const terms = plan("smith -jones of 2020 gpt4").nameGuesses.map((g) => g.term);
+    expect(terms).toEqual(["a:smith"]);
+  });
+
   it("fills the term slots with every word before any bigram", () => {
     // 13 distinct content words: 12 slots, all words, the shortest word dropped, no bigrams.
     const q =

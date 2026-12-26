@@ -10,6 +10,8 @@ import { type Clause, parse, type Query } from "./ast.js";
 export const MAX_LEX_TERMS = 12;
 export const MAX_FTS_TOKENS = 16;
 export const MAX_CLAUSES = 32;
+/** Name guesses are made only for queries of at most this many plain words (ADR-044). */
+export const MAX_NAME_QUERY_WORDS = 6;
 
 export type QueryClass = "navigational" | "keyword" | "natural" | "author";
 
@@ -17,6 +19,14 @@ export interface LexTerm {
   readonly term: string;
   /** Only postings with the title bit count (`title:` clauses). */
   readonly titleOnly: boolean;
+}
+
+/** A plain word that may be a surname ("vaswani attention"). */
+export interface NameGuess {
+  /** The author term, `a:vaswani`. */
+  readonly term: string;
+  /** The same word as a text term, to compare how often each occurs. */
+  readonly word: string;
 }
 
 export interface Filters {
@@ -30,6 +40,12 @@ export interface Plan {
   readonly class: QueryClass;
   /** Positive lexical terms, most informative first, at most MAX_LEX_TERMS. */
   readonly lexTerms: readonly LexTerm[];
+  /**
+   * Plain words of a short keyword query as possible surnames, in query order. The lexical
+   * engine uses one only when the index has it as an author more often than as a word, so
+   * they are not part of `lexTerms` (nor of the ranker's query features).
+   */
+  readonly nameGuesses: readonly NameGuess[];
   /** A document containing any of these is excluded. */
   readonly excludeTerms: readonly string[];
   readonly filters: Filters;
@@ -96,6 +112,18 @@ const isFiller = (w: string): boolean => STOPWORDS.has(w) || QUESTION_WORDS.has(
 const ftsQuote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
 const rawWords = (s: string): string[] =>
   [...s.normalize("NFC").matchAll(RAW_WORDS)].map((m) => m[0]);
+
+function nameGuesses(words: readonly string[], cls: QueryClass): NameGuess[] {
+  if (cls !== "keyword" || words.length < 2 || words.length > MAX_NAME_QUERY_WORDS) return [];
+  const out = new Map<string, NameGuess>();
+  for (const w of words) {
+    if (!/^\p{L}[\p{L}'’-]+$/u.test(w) || isFiller(w.toLowerCase())) continue;
+    const term = authorTerm(w);
+    const word = analyze(w)[0]?.term;
+    if (term !== null && word !== undefined) out.set(term, { term, word });
+  }
+  return [...out.values()];
+}
 
 export function plan(input: string | Query): Plan {
   const ast = typeof input === "string" ? parse(input) : input;
@@ -288,6 +316,10 @@ export function plan(input: string | Query): Plan {
     ast,
     class: cls,
     lexTerms,
+    nameGuesses: nameGuesses(
+      hasAuthorVenue ? [] : positive.flatMap((c) => (c.kind === "term" ? [c.text] : [])),
+      cls,
+    ),
     excludeTerms: [...exclude],
     filters: {
       ...(yearMin !== undefined ? { yearMin } : {}),

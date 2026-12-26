@@ -14,9 +14,10 @@ import {
 import { CitationRule } from "../components/CitationRule.js";
 import { ReorderableList } from "../components/ReorderableList.js";
 import { useIndexClient, useSearchApi } from "../context.js";
+import { displayOrder } from "../lib/display-order.js";
 import { highlight } from "../lib/highlight.js";
 import { indexQuery } from "../lib/index-client.js";
-import { applyRefined, type Refined, refineQuery, rerankItems } from "../lib/rerank.js";
+import { type Refined, refineQuery, rerankItems } from "../lib/rerank.js";
 import {
   degradedNotes,
   MAX_PAGE,
@@ -136,7 +137,7 @@ function Results({
   stale: boolean;
 }) {
   const { response, terms } = result;
-  const hits = refined === null ? result.hits : applyRefined(result.hits, refined);
+  const hits = displayOrder(result.hits, refined, state);
   const notes = degradedNotes(response.degraded, response.partial);
   const pages = Math.min(MAX_PAGE, Math.ceil(response.pool / response.size));
   const hasFilters =

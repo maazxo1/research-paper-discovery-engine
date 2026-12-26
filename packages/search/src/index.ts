@@ -55,3 +55,4 @@ export {
   retrieve,
   SERVER_BUDGET,
 } from "./retrieve.js";
+export { MIN_TITLE_WORDS, promoteExactTitle, titleKey } from "./title-match.js";

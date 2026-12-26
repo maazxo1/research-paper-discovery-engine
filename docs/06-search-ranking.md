@@ -37,6 +37,7 @@ year    := YYYY | YYYY '..' YYYY | '>' YYYY | '<' YYYY
 ```
 The parser produces an **AST** and then a **plan**:
 - `lexTerms`: tokens via `@rpde/tokenizer`, including bigrams and `a:` / `v:` fielded terms. Negations become exclusion sets.
+- `nameGuesses`: in keyword queries of 2–6 plain words, each word as a possible surname (`a:vaswani`). The lexical engine uses a guess only when more papers have the word as an author than in their text, so "vaswani" counts and "attention" does not. At most 4, within the 12 terms, in the browser only (ADR-044).
 - `filters`: a predicate over columns (year, field, subfield, flags), evaluated on columnar chunks.
 - `graphFilters`: `cites:X` / `citedby:X`, resolved through graph blocks.
 - `denseText`: the free text without operators.
@@ -47,10 +48,12 @@ Property-based tests (fast-check) guarantee that the parser never throws, that t
 ### 2.2 Classification (deterministic rules, no LLM on the hot path)
 | Class | Detector | Effect |
 |---|---|---|
-| Navigational | DOI / arXiv / OpenAlex ID regex, or ≥ 8 tokens that exactly match a title (bigram-heavy) | ID map lookup → rank 1 |
-| Keyword | ≤ 4 content tokens, acronyms, quotes | RRF weights lexical 1.0 / dense 0.6 |
+| Navigational | A pasted DOI / arXiv / OpenAlex ID, or `doi:` / `arxiv:` / `oa:` | ID map lookup → rank 1 |
+| Keyword | Everything else (fewer than 6 content words) | RRF weights lexical 1.0 / dense 0.6 |
 | Natural-language question | ≥ 6 tokens or interrogative / "how", "methods for" | lexical 0.5 / dense 1.0 |
-| Author/venue-centric | `a:`/`v:` hits from the suggest data | Convert to filters + boost |
+| Author/venue-centric | Only `author:` / `venue:` clauses | lexical 1.0 / dense 0.3 |
+
+A typed title needs no class: when a whole title of at least 3 words equals the query (ignoring case, accents and punctuation), the web app shows that paper first, also after reranking (`promoteExactTitle`, ADR-044). It looks only at the 20 papers of the first page, whose titles are already loaded. `GET /v1/search` returns ids without reading titles, so API clients do not get this step.
 
 LLM query rewriting is used **only in Deep/Ask** (neuron budget).
 

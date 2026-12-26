@@ -56,6 +56,8 @@
 | 040 | Daily new papers from arXiv's query API, one small step per cron run | Accepted |
 | 041 | The weekly merge updates similar papers instead of rebuilding them | Accepted |
 | 042 | The weekly merge appends to the corpus and keeps its state in private GitHub releases | Accepted |
+| 043 | Deep Search runs in the browser | Proposed |
+| 044 | Exact titles first; surnames recognised in plain queries | Accepted |
 
 ---
 
@@ -402,6 +404,24 @@
 - **Evidence:** on 450 expert-graded pairs, Clef-Flash orders papers better than the site's reranker (AUC 0.847 against 0.704) and the local Qwen3-8B judge (0.770), at 1.5 neurons per paper and 0.4 s for ten ([spike 09](spikes/spike-09-deep-search-models.md)). Citation expansion lifts R@100 from 0.806 to 0.836 (row F).
 - **Consequences:** + no Durable Object class, WebSockets or login needed; 26–47 runs a day. − A run ends when its tab closes. − Whether several searches beat one on our engine is not known yet.
 - **Rejected:** *grading with GLM* (better agreement on exact grades, but twice the price, slower, and it orders papers less well); *a Durable Object that only coordinates* (state on the server for a run of under a minute).
+
+## ADR-044: Exact titles first; surnames recognised in plain queries
+- **Status:** Accepted · 2026-12-26
+- **Context:** Two things searchers expect did not always work. A survey named after a paper could outrank the paper itself ("Deep Residual Learning for Image Recognition"). A surname typed without `author:` was matched only against titles and abstracts, so "Vaswani attention" missed the paper.
+- **Decision:** (1) The web app moves a result whose whole title equals the query to the top of the first page, before and after reranking. (2) Short keyword queries also try each word as a surname, using the author terms already in the index. A word counts as a surname only when more papers have it as an author than in their text.
+- **Evidence** (sample index, learned ranker, before the cross-encoder):
+
+| Check | Before | After |
+|---|---|---|
+| Author cases, tuning set (400): paper in top 10 | 89.8% | **98.5%** (35 better, 0 worse) |
+| Judged dev queries (129), nDCG@10 | 0.811 | 0.813 (p = 0.53) |
+| Author cases, held out (200) | 88.0% | **98.0%** |
+| Exact titles, held out (200): paper first | 98.5% | **100%** |
+| Judged test queries (112), nDCG@10 | 0.815 | 0.816 (p = 0.20) |
+
+  The judged scores skip papers nobody graded, because the pool was built without surname matching. Counting those as irrelevant, dev is 0.811 → 0.809 (p = 0.31). The author cases are generated ("surname + two topic words"), so they show the feature works, not how often people search this way. The cross-encoder never sees author names; on 120 tuning cases it did not undo the gain (top 10: 97.5% → 99.2%).
+- **Consequences:** + no index change and no extra read for titles. − Surname guesses cost about 2.6 reads and 150 KiB on a three-word query; the limit of 22 reads holds. − The server fallback gets neither: it has no CPU to spare. − A title below the first page is not promoted. The ranker was not retrained.
+- **Rejected:** *title keys in the ID map* (finds a title wherever it ranks, but adds a read to every search and about 40% to those files, for no case we measured); *always adding surname terms* (common words that are also names, such as "long", would pull in unrelated papers).
 
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).

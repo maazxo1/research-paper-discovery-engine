@@ -26,6 +26,8 @@ import { type LexicalResult, packPaths, searchLexical } from "./lexical.js";
 export interface RetrievalBudget {
   /** Lexical terms used, in the plan's order (most informative first). */
   readonly maxTerms: number;
+  /** Words also tried as surnames (each may cost a pack read; terms and guesses ≤ `maxTerms`). */
+  readonly nameGuesses: number;
   /** Lexical candidates returned. */
   readonly lexK: number;
   /** Postings scored before the lexical engine stops. */
@@ -43,6 +45,7 @@ export interface RetrievalBudget {
 /** The evaluated production row (C0): what the web app runs in the browser. */
 export const BROWSER_BUDGET: RetrievalBudget = {
   maxTerms: 12,
+  nameGuesses: 4,
   lexK: 300,
   workBudget: 200_000,
   maxTails: 2,
@@ -67,6 +70,7 @@ export const BROWSER_FILTERED_BUDGET: RetrievalBudget = {
  */
 export const SERVER_BUDGET: RetrievalBudget = {
   maxTerms: 6,
+  nameGuesses: 0,
   lexK: 300,
   workBudget: 20_000,
   maxTails: 0,
@@ -131,10 +135,18 @@ export async function retrieve(
     };
 
   const terms = plan.lexTerms.slice(0, b.maxTerms);
+  const guesses = plan.nameGuesses.slice(
+    0,
+    Math.max(0, Math.min(b.nameGuesses, b.maxTerms - terms.length)),
+  );
   const packCount =
     terms.length === 0
       ? 0
-      : packPaths(handle, [...terms.map((t) => t.term), ...plan.excludeTerms]).length;
+      : packPaths(handle, [
+          ...terms.map((t) => t.term),
+          ...guesses.map((g) => g.term),
+          ...plan.excludeTerms,
+        ]).length;
 
   const lexP: Promise<LexicalResult | null> =
     terms.length === 0
@@ -144,6 +156,7 @@ export async function retrieve(
           workBudget: b.workBudget,
           maxTails: b.maxTails,
           excludeTerms: plan.excludeTerms,
+          nameGuesses: guesses,
           ...(opts.accept ? { accept: opts.accept } : {}),
           ...(opts.accumulator ? { accumulator: opts.accumulator } : {}),
         }).catch(soft("lexical"));
