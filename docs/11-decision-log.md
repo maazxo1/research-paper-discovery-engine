@@ -78,6 +78,7 @@
 | 062 | The D1 clean-up can be repeated; the index ships only files the app reads | Accepted |
 | 063 | Excluded phrases in all their spellings, checked again on the page | Accepted |
 | 064 | Page structure: a visible search box, a figure of real citations, labelled footer groups | Accepted |
+| 065 | Second live trial: new page structure, saved papers and search fixes | Accepted, trial pending |
 
 ---
 
@@ -787,3 +788,13 @@
   4. *`/help`:* states what each operator does. `title:`, `author:` and `venue:` raise matching papers and do not filter; only `-`, `year:` and `type:` leave papers out.
   5. *Footer:* labelled groups, the paper count, index version and build date.
 - **Consequence:** the figure is fixed in the code (`Lineage.tsx`). If a later index loses one of the nine papers, its link breaks.
+
+## ADR-065: Second live trial: new page structure, saved papers and search fixes
+
+- **Status:** Accepted, 2026-12-27, approved by the project owner. Written before the run.
+- **Context:** saved papers, the exclusion and title fixes (ADR-063) and the page structure (ADR-064) are finished but not live. The Worker code changed too, so the version has to be measured, and a version cannot be measured fairly without visitors (ADR-055).
+- **Decision:** version `1c92aee4` (commit `cddba4f`, new papers off) serves all visitors on 28 December from 05:05 local time, just after the daily allowances reset: 400 paced searches, then 7 minutes at about 100 searches a minute, with a rerank at most every 2.1 seconds.
+  1. *It stays* if no request was stopped or failed, no search failed, and embed, rank and rerank each have a median of at most 5 ms and a p90 of at most 9 ms. These are rules 1 and 2 of ADR-055, unchanged.
+  2. *It goes back* to `2117bb44` at the first failed request, at any broken limit, if the measurement itself fails, or if the ten demo steps do not pass on it afterwards in two attempts.
+  3. If an endpoint has fewer than 300 reported requests but no limit is broken, the version stays and the report says which endpoint is short.
+- **Not included:** migration 0006. Only the weekly clean-up needs it, and that is not switched on.
