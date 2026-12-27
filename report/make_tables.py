@@ -252,7 +252,7 @@ def serving_tables(m: dict[str, str]) -> None:
         "TrialRankMedian": str(trial["cpu"][SEARCH[1]]["p50"]),
         "DeploySearches": num(live[6]["searches"] + live[7]["searches"]),
     }
-    r = load("load-local")
+    r = load("load-live")
     later, embed, rank = r["later_search_ms"], *(r["server_ms"][p] for p in SEARCH[:2])
     m |= {
         "LoadSearches": num(r["searches"]),

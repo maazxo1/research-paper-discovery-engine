@@ -162,7 +162,7 @@ The vector index itself (docs per cluster, code width) is in doc 04 §8.1, and r
 
 ## 7. Serving and load tests
 - **Local:** `tools/bench` runs the search handler in workerd (`wrangler dev`) over 1,000 replayed queries and records work units and CPU time.
-- **Load (ADR-060):** `pnpm --filter @rpde/web load` sends 2 searches a second for 10 minutes, whatever the server does. Local result in `load-local.json`; the live run needs the owner's yes.
+- **Load (ADR-060):** `pnpm --filter @rpde/web load` sends 2 searches a second for 10 minutes, whatever the server does. Results in `load-local.json` and `load-live.json`: no failure in 1,200 searches each; new query vectors miss the 600 ms limit in both.
 - **Outage drill:** `apps/worker/test/outage.test.ts` takes Workers AI, D1, the budget object and the rate limiter down, one at a time and together. Search and paper pages still answer.
 - **Budget simulation:** replay a synthetic day (40k searches, 20 deep runs, 1.5k new papers) against the BudgetDO logic in tests, and assert that no bucket overruns and the degradation order is correct.
 

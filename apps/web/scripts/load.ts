@@ -6,11 +6,14 @@
  *   pnpm --filter @rpde/web load --base http://127.0.0.1:8804 --in ../../out/full \
  *     [--rate 2] [--seconds 600] [--visit 3] [--out ../../docs/results/load-local.json]
  *
+ * `--files <site dir>` reads the index from disk and sends only the server requests: from one
+ * home connection the downloads would fill the line and hide the server.
+ *
  * One address may send 300 requests a minute and a search takes two, so 2 a second is the most
  * one computer can test. The live site needs the owner's yes first.
  */
-import { writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { readFile, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { loadProbeQueries } from "@rpde/eval-runner/queries";
 import { browserSearchApi } from "../src/lib/browser-search.js";
@@ -26,6 +29,7 @@ const { values } = parseArgs({
     seconds: { type: "string", default: "600" },
     visit: { type: "string", default: "3" },
     out: { type: "string" },
+    files: { type: "string" },
   },
 });
 if (!values.base) throw new Error("--base is required");
@@ -36,13 +40,18 @@ const starts = schedule(rate, Number(values.seconds));
 const queries = await loadProbeQueries(resolve(values.in), starts.length);
 if (queries.length === 0) throw new Error("no queries");
 
-let getClient = createIndexClient(browserIndexSource(base));
+const files = values.files === undefined ? null : resolve(values.files);
+const source =
+  files === null
+    ? browserIndexSource(base)
+    : { get: async (path: string) => new Uint8Array(await readFile(join(files, path))) };
+let getClient = createIndexClient(source);
 const t0 = performance.now();
 const now = () => performance.now() - t0;
 
 async function search(i: number, due: number): Promise<Shot> {
   const first = i % visit === 0;
-  if (first) getClient = createIndexClient(browserIndexSource(base));
+  if (first) getClient = createIndexClient(source);
   const client = getClient;
   const calls: { path: string; ok: boolean; ms: number }[] = [];
   const api = browserSearchApi({
@@ -88,6 +97,7 @@ for (const [i, due] of starts.entries()) {
 const shots = await Promise.all(running);
 const report = {
   base: base.includes("127.0.0.1") ? "local" : "live",
+  index_files: files === null ? "downloaded" : "read from disk",
   when: new Date().toISOString(),
   rate,
   seconds: Number(values.seconds),
