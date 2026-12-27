@@ -36,7 +36,7 @@ field   := author | title | abstract | venue | topic | year | doi | arxiv | oa |
 year    := YYYY | YYYY '..' YYYY | '>' YYYY | '<' YYYY
 ```
 The parser produces an **AST** and then a **plan**:
-- `lexTerms`: tokens via `@rpde/tokenizer`, including bigrams and `a:` / `v:` fielded terms. Negations become exclusion sets.
+- `lexTerms`: tokens via `@rpde/tokenizer`, including bigrams and `a:` / `v:` fielded terms. Negations become exclusion sets. They hold for the vector results too (`retrieve.ts`). A phrase misses hyphenated forms: `-"deep learning"` keeps "deep learning-based".
 - `nameGuesses`: in keyword queries of 2–6 plain words, each word as a possible surname (`a:vaswani`). The lexical engine uses a guess only when more papers have the word as an author than in their text, so "vaswani" counts and "attention" does not. At most 4, within the 12 terms, in the browser only (ADR-044).
 - `filters`: a predicate over columns (year, field, subfield, flags), evaluated on the feature columns ([04](04-storage-and-index-format.md) §6).
 - `graphFilters`: `cites:X` / `citedby:X`, resolved through graph blocks.

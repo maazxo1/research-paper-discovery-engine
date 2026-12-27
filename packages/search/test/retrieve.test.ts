@@ -51,6 +51,22 @@ describe("retrieve", () => {
     expect(r.errors).toEqual([]);
   });
 
+  it("keeps papers with a negated word out of the vector results too", async () => {
+    const run = (q: string) =>
+      retrieve(fx.source, fx.handle, plan(q), {
+        budget: BROWSER_BUDGET,
+        vector: Promise.resolve(vectorFor(3)),
+        centroids: async () => hot.centroids,
+      });
+    const all = await run("language models");
+    const r = await run("language models -cache");
+    const excluded = r.lex?.excluded ?? new Set();
+    const kept = [...(all.dense?.ids ?? [])].filter((d) => !excluded.has(d));
+    expect(kept.length).toBeLessThan(all.dense?.ids.length ?? 0);
+    expect([...(r.dense?.ids ?? [])]).toEqual(kept);
+    expect(r.dense?.scores.length).toBe(kept.length);
+  });
+
   it("stays within each budget's reads and candidate counts", async () => {
     const budgets: RetrievalBudget[] = [BROWSER_BUDGET, BROWSER_FILTERED_BUDGET, SERVER_BUDGET];
     // The Worker pays CPU for every byte it receives, so its fallback keeps the tight limits.

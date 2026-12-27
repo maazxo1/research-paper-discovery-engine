@@ -59,6 +59,8 @@ export interface LexicalResult {
   readonly names: readonly string[];
   /** Document frequency of each query term in the base index (0 when absent). */
   readonly df: ReadonlyMap<string, number>;
+  /** Papers with a negated term: no other engine may bring them back. */
+  readonly excluded: ReadonlySet<number>;
   readonly stats: {
     readonly postings: number;
     readonly segments: number;
@@ -282,6 +284,7 @@ export async function searchLexical(
     titleHits: final.titleHits,
     names,
     df,
+    excluded,
     stats: {
       postings,
       segments,
