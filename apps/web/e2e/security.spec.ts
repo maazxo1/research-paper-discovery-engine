@@ -9,7 +9,14 @@ test("pages run under the content security policy without a violation", async ({
       seen.push(`${e.violatedDirective} ${e.blockedURI} ${e.sample}`),
     );
   });
-  for (const path of ["/", "/search?q=language+models", "/about/data", "/status", "/deep"]) {
+  for (const path of [
+    "/",
+    "/search?q=language+models",
+    "/about/data",
+    "/status",
+    "/deep",
+    "/library",
+  ]) {
     const res = await page.goto(path);
     const policy = res?.headers()["content-security-policy"] ?? "";
     expect(policy, path).toMatch(/script-src 'self' 'sha256-[\w+/=]{44}';/);

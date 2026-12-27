@@ -62,6 +62,15 @@ const search = createRoute({
   component: SearchRoute,
 });
 
+// The visitor's saved papers (ADR-057): its own chunk.
+const library = createRoute({
+  getParentRoute: () => root,
+  path: "/library",
+  validateSearch: (raw: Record<string, unknown>): { c?: string } =>
+    typeof raw.c === "string" && raw.c !== "" ? { c: raw.c.slice(0, 64) } : {},
+  component: lazyRouteComponent(() => import("./routes/Library.js"), "LibraryRoute"),
+});
+
 // Deep Search (doc 16): its own chunk, for the few searches that need it.
 const deep = createRoute({
   getParentRoute: () => root,
@@ -71,7 +80,17 @@ const deep = createRoute({
   component: lazyRouteComponent(() => import("./routes/Deep.js"), "DeepRoute"),
 });
 
-const routeTree = root.addChildren([home, search, deep, paper, read, graph, dataSources, status]);
+const routeTree = root.addChildren([
+  home,
+  search,
+  deep,
+  library,
+  paper,
+  read,
+  graph,
+  dataSources,
+  status,
+]);
 
 export function makeRouter(history?: RouterHistory) {
   return createRouter({

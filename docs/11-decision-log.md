@@ -70,6 +70,7 @@
 | 054 | Common words are looked up only in the new papers near the query | Accepted |
 | 055 | The CPU pass rule follows Cloudflare's own, and versions are compared side by side | Accepted (comparison at 0% found unfair) |
 | 056 | Daily new papers stay out of searches; they arrive with the weekly update | Accepted |
+| 057 | Libraries live in the browser first; suggestions combine similar-paper lists | Accepted |
 
 ---
 
@@ -640,6 +641,18 @@
 - **Decision:** `2117bb44` (1M papers, daily papers off) stays live and closes Phase 3. The switch is `0` in `wrangler.jsonc`. The daily job keeps collecting and embedding papers; the weekly update of Phase 4 merges them into the index (ADR-042).
 - **Not chosen now:** scoring in the browser. On the dev PC it removes about 30% of the ranking time (1.50 → 1.08 ms over a process's first 20 requests), but the rerank ticket is signed over those scores and needs a new design. It is the next step if same-day papers are wanted, or if ranking needs more room.
 - **Consequences:** + the live site stays as measured (rank median 2 to 3 ms). − a new paper is searchable after days instead of hours, and not before the weekly update runs (NFR-8). − the code on `main` is newer than the live version: the next deploy needs the CPU trial of ADR-055 with daily papers off.
+
+## ADR-057: Libraries live in the browser first; suggestions combine similar-paper lists
+- **Status:** Accepted · 2026-12-27. Changes FR-24 and FR-25 and the library feed of doc 06 §11.
+- **Context:** Saving papers should not need an account, cost Worker requests or D1 rows, or put personal data on a server. Sign-in comes later and must be able to take over what is there.
+- **Decision:**
+  1. The library is kept in IndexedDB: up to 1,000 papers, 50 collections, a note per paper. `apps/web/src/lib/library/`: `library.ts` (pure operations that return the records to write), `store.ts` (storage, other tabs, blocked storage), `export.ts`, `suggest.ts`.
+  2. Each record has `updatedAt`, which always increases, and a removed record leaves a marker without content for 90 days. That is what a sync needs: the latest change wins, and a removal is not undone by another device.
+  3. What a paper's row shows is stored with it, so the library opens without reading the index. The full author list and identifiers are read when a paper is saved from a result row (one id-map and one doc block), or at the latest by an export.
+  4. **Suggestions** add up the similar-paper lists of the 20 papers saved last, and name the saved paper each comes from. Each paper placed for the same saved paper lowers the next one's score by 20%, so that one topic does not fill the list (without it, one of four topics took 8 of 12 places). The planned mean vector is dropped: one average blurs separate interests ([kNN-Embed](https://arxiv.org/pdf/2205.06205)). No AI and no Worker request.
+  5. Export as BibTeX and RIS. The index has no publication type, so conference or journal is read off the venue's name.
+- **Consequences:** + private, free, and works when the Worker's quota is used up. − a browser may delete the data, and it does not follow the visitor; the page says so. − a guessed publication type can be wrong. − a paper retracted after it was saved is not marked in the list, only on its own page.
+- **Left out:** public libraries (they need moderation) and saved-search feeds.
 
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).

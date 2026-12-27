@@ -60,8 +60,8 @@ Full-text indexing beyond a small optional subset, non-English UI, user-uploaded
 | ID | Requirement | Priority |
 |---|---|---|
 | FR-23 | Sign in with GitHub | Should |
-| FR-24 | Libraries (collections) with notes, optionally public | Should |
-| FR-25 | Personalised feed from library papers | Should |
+| FR-24 | Libraries (collections) with notes, in the browser without an account (ADR-057); synced after sign-in (planned) | Should |
+| FR-25 | Suggestions from library papers (ADR-057) | Should |
 | FR-26 | Saved searches with a private Atom/RSS feed of new matching papers | Could |
 | FR-27 | Account export and deletion | Must (if accounts exist) |
 | FR-28 | Bring-your-own LLM key for unlimited Deep/Ask runs (kept only in the browser) | Could |

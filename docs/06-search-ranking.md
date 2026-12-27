@@ -185,7 +185,7 @@ The rank step issues a rerank token only while at least one rerank's worth (1 ne
 
 ## 11. Recommendations, feeds, alerts
 - **Similar papers:** from the graph-block SIM section (static, served to the browser).
-- **Library feed** (planned with libraries): user vector = recency-weighted mean of the library papers' int8 vectors, read from cluster files via the `cluster` column. It probes the IVF, filters to the last 12 months, excludes papers already in the library, then applies LTR. No neurons needed.
+- **Library suggestions** (ADR-057): the similar-paper lists of the 20 papers saved last are added up in the browser, without saved and retracted papers; the 12 best are shown with the saved paper they come from. No AI and no Worker request.
 - **Alerts as RSS/Atom:** `/v1/feeds/{feed_token}.xml` runs the saved search restricted to the **delta + last version's new docs**, and is cacheable for 6 h.
 
 ## 12. Explainability
