@@ -62,7 +62,12 @@
 | 046 | Papers over 1,024 tokens are embedded at full length | Accepted |
 | 047 | A citation boost after the ranker | Boost rejected; the ranker retrained on 1M papers is accepted |
 | 048 | The browser opens as many clusters as a search needs, up to 24 | Accepted |
-| 049 | The Worker loads every paper's features at once | Accepted; live CPU to be confirmed |
+| 049 | The Worker loads every paper's features at once | Accepted (loaded at start-up since 052) |
+| 050 | Searches read only the ids of new papers, and new papers have their own switch | Accepted |
+| 051 | The Worker warms its ranking code while it starts | Accepted (inputs replaced by 053) |
+| 052 | The files every isolate needs are packed into the Worker | Accepted |
+| 053 | The warm-up runs whole searches, on the real index | Accepted |
+| 054 | Common words are looked up only in the new papers near the query | Accepted |
 
 ---
 
@@ -507,7 +512,7 @@
 - **Sources:** [SPANN](https://arxiv.org/abs/2111.08566) (query-aware pruning of clusters), [SOAR](https://arxiv.org/html/2404.00774v1).
 
 ## ADR-049: The Worker loads every paper's features at once
-- **Status:** Accepted · 2026-12-26. The CPU cost on Cloudflare is confirmed at the 1M deploy.
+- **Status:** Accepted · 2026-12-26. Loading on a request proved too expensive live; since ADR-052 the features are loaded at start-up, and the live gate passes (ADR-053).
 - **Context:** Features were stored as 32 chunks of 12-byte records, and a new isolate loaded 2 chunks on its first request and 4 on each later one. Papers in a missing chunk skipped the filters. On the 98,821-paper sample there were only 4 chunks, so this hardly showed. On 1M papers one search's candidates lie in about 19 of 32 chunks: a new isolate would show papers from the wrong years, miss retracted ones and count facets wrongly for its first several searches. A site with few visitors runs mostly on new isolates.
 - **Decision:** Store columns, not records. `feat/core.bin` holds the four columns that filters, facets and the ranker use, 4 bytes per paper (4.2 MB). `feat/impact.bin` holds the two columns that only two sort orders use. A file is loaded whole or not at all. The embed request, which precedes every rank request, starts the load.
 - **Not shipped:** `pagerank_p`, `cite_pctl_age`, `venue_prior`, and for ranking also `velocity` and `citerank_p`. The current ranker does not use the citation ones, and rankers trained from now on see all five as missing. This also replaces the separate citation-level file of ADR-047.
@@ -565,7 +570,7 @@
 ## ADR-053: The warm-up runs whole searches, on the real index
 - **Status:** Accepted · 2026-12-27 (replaces the made-up model and data of ADR-051). It passed the live gate.
 - **Context:** With ADR-050 to 052 live, embed took 1 ms at the median and rank 3–4 ms, with a p99 of 6 ms in one run and 11 ms in the next. Timed on the dev PC as complete requests in a fresh process, the first rank request still cost 13 ms, the second 5 ms, and later ones 1.6 ms. ADR-051 had warmed the ranking functions one by one, but not the code around them: request handling, middleware, body reading, building the response and signing the rerank token.
-- **Decision:** `warmUp` sends 24 made-up searches through the app's own `fetch`, on the index and ranker packed into the Worker (ADR-052). They differ in query class, filters, page size and `explain`. Global scope forbids I/O and random values, so the request is a plain object, there is no reranking key in the environment, and token signing is run by itself with a fixed nonce. Half of the searches include new papers, answered by a stand-in for D1. Without packed files (tests, local development) nothing is warmed.
+- **Decision:** `warmUp` sends 24 made-up searches (embed, then rank) through the app's own `fetch`, on the index and ranker packed into the Worker (ADR-052). They differ in query class, filters, page size and `explain`. Global scope forbids I/O and random values, so the request is a plain object, there is no reranking key in the environment, and token signing is run by itself with a fixed nonce. Half of the searches include new papers, answered by a stand-in for D1. Without packed files (tests, local development) nothing is warmed.
 - **Evidence** (dev PC, median of 9–12 fresh processes, whole request in Node):
 
 | Warm-up | Start-up | 1st request | 2nd | 3rd | 60th |
@@ -584,6 +589,7 @@
 | 2 | 600 | 0 / 2 / 4 (449) | 2 / 5 / 6 (102) | not run | 0 |
 
   **Passed.** Both runs count together, because ADR-052's version had passed one run and failed the next: 197 rank samples, none above 8 ms.
+- **With new papers** (424 in D1, 600 searches): embed 1 / **9** / 12 (434), rank 3 / 6 / 10 (186), rerank 1 / 2 / 4 (206), 0 failed. It passes, with nothing to spare on embed, whose work grows with the new papers: each isolate decodes and scores their codes. So the codes are now decoded by the runtime (`Uint8Array.fromBase64`) and the start-up searches run the embed route as well. With 6,144 new papers on the dev PC, the first embed request of a process went from 6.3 to 2.9 ms and the second from 7.4 to 4.3 ms.
 - **Consequences:** + no ranking code changed, so results are the same. + a change to the route is warmed without touching the warm-up. − the start-up searches must not reach anything global scope forbids; a test checks random values, timers and warnings. − start-up grows by about 45 ms of its 1 second.
 
 ## ADR-054: Common words are looked up only in the new papers near the query

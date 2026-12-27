@@ -190,7 +190,7 @@ async function storeInD1(env: Env, key: string, v: Float32Array, now: number): P
   }
 }
 
-/** Tests only: empty the isolate cache. */
+/** Empties the isolate cache: for tests, and after the start-up searches. */
 export function clearEmbedMemory(): void {
   memory.clear();
 }

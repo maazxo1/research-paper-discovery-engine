@@ -212,5 +212,34 @@
   },
   "failures": {},
   "errors": {}
+ },
+ {
+  "version": "424 new papers in searches",
+  "searches": 600,
+  "endpoints": {
+   "embed": {
+    "n": 434,
+    "p50": 1,
+    "p90": 2,
+    "p99": 9,
+    "max": 12
+   },
+   "rank": {
+    "n": 186,
+    "p50": 3,
+    "p90": 5,
+    "p99": 6,
+    "max": 10
+   },
+   "rerank": {
+    "n": 206,
+    "p50": 1,
+    "p90": 2,
+    "p99": 2,
+    "max": 4
+   }
+  },
+  "failures": {},
+  "errors": {}
  }
 ]

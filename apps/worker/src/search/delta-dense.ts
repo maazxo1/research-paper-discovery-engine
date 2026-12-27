@@ -6,7 +6,6 @@
  * Cost control: the pack list is re-read at most every 10 minutes, one request loads at most
  * two packs (newest first), and only the newest MAX_PACKS are searched.
  */
-import { decodeBase64 } from "@rpde/codecs";
 import { CODE_BYTES } from "@rpde/index-format";
 import { TopK } from "@rpde/ranking";
 import { CodeScorer, DELTA_ID_BASE } from "@rpde/search";
@@ -37,7 +36,7 @@ let packs = new Map<number, Pack>();
 let list: { readonly packs: readonly { chunk: number; n: number }[]; readonly at: number } | null =
   null;
 
-/** Tests only. */
+/** For tests, and after the start-up searches (their packs are made up). */
 export function resetDeltaDense(): void {
   packs = new Map();
   list = null;
@@ -69,7 +68,8 @@ async function refresh(db: D1Database, now: number): Promise<void> {
     .all<{ chunk: number; recs: string }>();
   for (const r of results) {
     if (r.recs.length % RECORD_CHARS !== 0) throw new Error(`delta pack ${r.chunk}: bad length`);
-    const recs = decodeBase64(r.recs);
+    // The runtime's own decoder: ours took milliseconds for a full pack, on a cold isolate.
+    const recs = Uint8Array.fromBase64(r.recs);
     packs.set(r.chunk, { n: recs.length / RECORD_BYTES, recs });
   }
 }
