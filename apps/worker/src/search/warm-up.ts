@@ -8,13 +8,18 @@
  * searches use. Global scope allows no I/O, timers, clock or random values, and that shapes
  * the inputs: the request is a plain object, because reading a real body counts as I/O; the
  * environment has no reranking key, because a token needs a random nonce (signing is run on
- * its own); and nothing here reaches a cache that searches read.
+ * its own); and nothing made up stays in a cache that searches read.
+ *
+ * Half of the searches also include new papers, answered by a stand-in for D1.
  */
-import { encodeVectorB64 } from "@rpde/codecs";
+import { decodeBase64, encodeBase64, encodeVectorB64 } from "@rpde/codecs";
+import { CODE_BYTES } from "@rpde/index-format";
+import { CodeScorer, DELTA_ID_BASE } from "@rpde/search";
 import { EMBED_DIM } from "../embedder.js";
+import { resetDeltaCount } from "./delta.js";
 import { hmacKey, signToken } from "./rerank-token.js";
 
-export const WARM_UP_ROUNDS = 20;
+export const WARM_UP_ROUNDS = 24;
 
 /** Different query classes, filters and page sizes, so no path is compiled for one case only. */
 const SEARCHES: readonly { readonly q: string; readonly more?: string }[] = [
@@ -33,8 +38,40 @@ export interface WarmUpTarget {
   readonly nDocs: number;
 }
 
+const NEW_PAPERS = Array.from({ length: 20 }, (_, i) => DELTA_ID_BASE + 7 * i);
+
+/** Answers the queries of `delta.ts` with rows of the real shape. */
+function madeUpDb(): D1Database {
+  const cards = NEW_PAPERS.map((id, i) => ({
+    id,
+    title: `A made-up paper about graphs, number ${i}`,
+    opening: "We study how papers are found. ".repeat(10),
+    authors_json: '["Ada Example","Alan Sample","Grace Instance","Edsger Case"]',
+    venue_name: "arXiv",
+    year: 2026,
+    flags: 9,
+    doi: i % 2 === 0 ? null : `10.0000/example.${i}`,
+    arxiv_id: `2612.${10_000 + i}`,
+    openalex_id: null,
+  }));
+  const ids = NEW_PAPERS.map((id, i) => ({ id, field: 17, subfield: 1702, full: i % 2 }));
+  return {
+    prepare: (sql: string) => {
+      const query = {
+        bind: () => query,
+        first: async () => ({ v: 400 }),
+        all: async () => ({
+          results: sql.includes("authors_json") ? cards : ids,
+          meta: { rows_read: 40 },
+        }),
+      };
+      return query;
+    },
+  } as unknown as D1Database;
+}
+
 /** A rank request body as the browser sends it: about 300 keyword and 100 vector candidates. */
-function requestBody(t: WarmUpTarget, q: string, round: number): string {
+function requestBody(t: WarmUpTarget, q: string, round: number, withNew: boolean): string {
   let x = round + 1;
   const ids = (n: number): number[] => {
     const out = new Set<number>();
@@ -53,6 +90,9 @@ function requestBody(t: WarmUpTarget, q: string, round: number): string {
     lex_scores: lex.map((_, i) => 30.25 - i / 16),
     lex_title_hits: lex.map((_, i) => i % 4),
     dense_scores: dense.map((_, i) => 0.8125 - i / 512),
+    ...(withNew
+      ? { delta_dense: { ids: NEW_PAPERS, scores: NEW_PAPERS.map((_, i) => 0.75 - i / 256) } }
+      : {}),
     df: Object.fromEntries(
       q
         .toLowerCase()
@@ -69,7 +109,8 @@ function requestBody(t: WarmUpTarget, q: string, round: number): string {
 
 /** Returns how many searches were answered in full, for the test and the start-up log. */
 export async function warmUp(t: WarmUpTarget, rounds = WARM_UP_ROUNDS): Promise<number> {
-  const env = { RATE_LIMIT: { limit: async () => ({ success: true }) } } as unknown as Env;
+  const base = { RATE_LIMIT: { limit: async () => ({ success: true }) } } as unknown as Env;
+  const withNewPapers: Env = { ...base, DB: madeUpDb(), DELTA_SEARCH_ENABLED: "1" };
   const ctx = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
   const headers = new Headers({
     "content-type": "application/json",
@@ -78,20 +119,27 @@ export async function warmUp(t: WarmUpTarget, rounds = WARM_UP_ROUNDS): Promise<
   });
   const key = await hmacKey("start-up");
   const vector = Float32Array.from({ length: EMBED_DIM }, (_, i) => ((i % 64) - 32) / 1024);
+  const codes = encodeBase64(Uint8Array.from({ length: 64 * CODE_BYTES }, (_, i) => i * 37));
   let answered = 0;
   for (let round = 0; round < rounds; round++) {
     const { q, more = "" } = SEARCHES[round % SEARCHES.length] as (typeof SEARCHES)[number];
-    const body = requestBody(t, q, round);
+    const withNew = Math.floor(round / SEARCHES.length) % 2 === 1;
+    const body = requestBody(t, q, round, withNew);
     const req = {
       url: `https://start-up.invalid/v1/search/rank?q=${encodeURIComponent(q)}${more}`,
       method: "POST",
       headers,
       text: async () => body,
     } as unknown as Request;
-    if ((await t.fetch(req, env, ctx)).status === 200) answered++;
+    if ((await t.fetch(req, withNew ? withNewPapers : base, ctx)).status === 200) answered++;
     const top = (JSON.parse(body) as { lex: number[] }).lex.slice(0, 20);
     await signToken(key, { q, ids: top, s: top.map((_, i) => 1 - i / 32), v: 1, exp: 0, n: "" });
+    // The embed route's own computation.
     encodeVectorB64(vector);
+    const scorer = new CodeScorer(vector);
+    const recs = decodeBase64(codes);
+    for (let at = 0; at < recs.length; at += CODE_BYTES) scorer.score(recs, at);
   }
+  resetDeltaCount();
   return answered;
 }

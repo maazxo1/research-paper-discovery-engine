@@ -10,7 +10,7 @@
   "scripts": {
     "dev": "wrangler dev --assets public --var ENVIRONMENT:development",
     "deploy:site": "node scripts/deploy.mjs",
-    "types": "wrangler types",
+    "types": "wrangler types --strict-vars=false",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

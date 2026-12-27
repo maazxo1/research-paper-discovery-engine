@@ -74,7 +74,7 @@ async function deltaCount(db: D1Database): Promise<number> {
   return count.n;
 }
 
-/** Tests only. */
+/** For tests, and after the start-up searches (their count is made up). */
 export function resetDeltaCount(): void {
   count = null;
 }

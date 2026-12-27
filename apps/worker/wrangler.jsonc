@@ -38,5 +38,6 @@
   // Daily new papers (ADR-040): one small step per run; idle runs cost one D1 row.
   "triggers": { "crons": ["*/2 * * * *"] },
   // `pnpm dev` overrides this with "development".
-  "vars": { "ENVIRONMENT": "production" }
+  // DELTA_SEARCH_ENABLED: searches include the daily new papers (ADR-050).
+  "vars": { "ENVIRONMENT": "production", "DELTA_SEARCH_ENABLED": "1" }
 }

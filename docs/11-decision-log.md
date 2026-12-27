@@ -563,9 +563,9 @@
 - **Rejected:** *fewer features per paper* (the four columns are all used by filters, facets or the ranker); *a cron that keeps isolates warm* (Cloudflare chooses where isolates run).
 
 ## ADR-053: The warm-up runs whole searches, on the real index
-- **Status:** Accepted · 2026-12-27 (replaces the made-up model and data of ADR-051). The live gate decides whether it is enough.
+- **Status:** Accepted · 2026-12-27 (replaces the made-up model and data of ADR-051). It passed the live gate.
 - **Context:** With ADR-050 to 052 live, embed took 1 ms at the median and rank 3–4 ms, with a p99 of 6 ms in one run and 11 ms in the next. Timed on the dev PC as complete requests in a fresh process, the first rank request still cost 13 ms, the second 5 ms, and later ones 1.6 ms. ADR-051 had warmed the ranking functions one by one, but not the code around them: request handling, middleware, body reading, building the response and signing the rerank token.
-- **Decision:** `warmUp` sends 20 made-up searches through the app's own `fetch`, on the index and ranker packed into the Worker (ADR-052). They differ in query class, filters, page size and `explain`. Global scope forbids I/O and random values, so the request is a plain object, there is no reranking key in the environment, and token signing is run by itself with a fixed nonce. Without packed files (tests, local development) nothing is warmed.
+- **Decision:** `warmUp` sends 24 made-up searches through the app's own `fetch`, on the index and ranker packed into the Worker (ADR-052). They differ in query class, filters, page size and `explain`. Global scope forbids I/O and random values, so the request is a plain object, there is no reranking key in the environment, and token signing is run by itself with a fixed nonce. Half of the searches include new papers, answered by a stand-in for D1. Without packed files (tests, local development) nothing is warmed.
 - **Evidence** (dev PC, median of 9–12 fresh processes, whole request in Node):
 
 | Warm-up | Start-up | 1st request | 2nd | 3rd | 60th |
@@ -576,6 +576,14 @@
 | 40 | 117 ms | 5.8 ms | 2.0 ms | 1.9 ms | 1.6 ms |
 | 100 | 180 ms | 5.3 ms | 2.2 ms | 1.8 ms | 1.5 ms |
 
+- **Live results** (27 December, new papers off, 20 rounds; CPU in ms, limit p99 ≤ 9; [data](results/index-1m-live-cpu.json)):
+
+| Run | Searches | embed p50 / p99 / max (n) | rank p50 / p99 / max (n) | rerank p50 / p99 / max (n) | Failed |
+|---|---|---|---|---|---|
+| 1 | 400 | 1 / 4 / 7 (287) | 3 / 8 / 8 (95) | 1 / 3 / 4 (143) | 0 |
+| 2 | 600 | 0 / 2 / 4 (449) | 2 / 5 / 6 (102) | not run | 0 |
+
+  **Passed.** Both runs count together, because ADR-052's version had passed one run and failed the next: 197 rank samples, none above 8 ms.
 - **Consequences:** + no ranking code changed, so results are the same. + a change to the route is warmed without touching the warm-up. − the start-up searches must not reach anything global scope forbids; a test checks random values, timers and warnings. − start-up grows by about 45 ms of its 1 second.
 
 ### Superseded records (summary)

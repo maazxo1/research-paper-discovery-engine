@@ -6,8 +6,6 @@ interface RpdeSecrets {
   /** "1" stops the daily harvest / the embedding of new papers (doc 09). */
   INGEST_PAUSED?: string;
   EMBED_PAUSED?: string;
-  /** "1" includes the daily new papers in searches (ADR-050). Unset: they are only collected. */
-  DELTA_SEARCH_ENABLED?: string;
   /** "1" switches Deep Search on (doc 16). Unset: its endpoints answer 404, no link is shown. */
   DEEP_ENABLED?: string;
   /** Bearer token of `GET /v1/admin/status`, 32+ characters. Unset: the endpoint is off. */

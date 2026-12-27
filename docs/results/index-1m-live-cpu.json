@@ -161,5 +161,56 @@
   },
   "failures": {},
   "errors": {}
+ },
+ {
+  "version": "+ whole-search warm-up (ADR-053)",
+  "searches": 400,
+  "endpoints": {
+   "embed": {
+    "n": 287,
+    "p50": 1,
+    "p90": 1,
+    "p99": 4,
+    "max": 7
+   },
+   "rank": {
+    "n": 95,
+    "p50": 3,
+    "p90": 4,
+    "p99": 8,
+    "max": 8
+   },
+   "rerank": {
+    "n": 143,
+    "p50": 1,
+    "p90": 2,
+    "p99": 3,
+    "max": 4
+   }
+  },
+  "failures": {},
+  "errors": {}
+ },
+ {
+  "version": "same version, more samples (2)",
+  "searches": 600,
+  "endpoints": {
+   "embed": {
+    "n": 449,
+    "p50": 0,
+    "p90": 1,
+    "p99": 2,
+    "max": 4
+   },
+   "rank": {
+    "n": 102,
+    "p50": 2,
+    "p90": 4,
+    "p99": 5,
+    "max": 6
+   }
+  },
+  "failures": {},
+  "errors": {}
  }
 ]

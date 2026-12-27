@@ -16,8 +16,12 @@ export const LAG_DAYS = 7;
 export const FIRST_SWEEP_DAYS = 28;
 /** arXiv announces new papers around 00:00-01:00 UTC. */
 export const SWEEP_HOUR_UTC = 2;
-/** After this many failures in a row (two hours of runs) on one page, move past it. */
-export const MAX_FAILS = 60;
+/**
+ * After this many failures in a row on one page (12 to 24 hours of runs), move past it. A page
+ * that cannot be read must not stop the job for ever, but arXiv is also down for hours at
+ * times, and skipping then would lose papers.
+ */
+export const MAX_FAILS = 360;
 const DAY_MS = 86_400_000;
 const SOURCE = "arxiv";
 
