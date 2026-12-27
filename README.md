@@ -34,7 +34,7 @@ RPDE is a course project for advanced databases, with one hard rule: **it may ne
 <td><img src="docs/assets/icon-retracted.svg" width="52" alt=""></td>
 <td><b>Flags retracted papers</b><br>They are hidden from results by default, and their pages say why to be careful.</td>
 <td><img src="docs/assets/icon-library.svg" width="52" alt=""></td>
-<td><b>Keeps a library</b><br>Collections, notes, BibTeX and RIS export, all stored in the browser. Built, not on the live site yet.</td>
+<td><b>Keeps a library</b><br>Collections, notes, BibTeX and RIS export, all stored in the browser. No account needed.</td>
 </tr>
 </table>
 
@@ -153,8 +153,8 @@ The full index is not in this repository: it contains publishers' abstracts, whi
 
 | | |
 |---|---|
-| **Live** | Search over 1,044,636 papers, reranking, paper pages, citation maps, retraction flags |
-| **Built, not live** | Library, weekly merge, and Deep Search, which has to beat normal search in a test before it is switched on |
+| **Live** | Search over 1,044,636 papers, reranking, paper pages, citation maps, retraction flags, and a library kept in the browser |
+| **Built, not live** | Weekly merge, and Deep Search, which has to beat normal search in a test before it is switched on |
 | **Next** | Deep Search's test, then the first automatic weekly update |
 
 ## Data and thanks
