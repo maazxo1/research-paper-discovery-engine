@@ -81,22 +81,34 @@ test("every page and state passes the automatic checks, whatever their weight", 
   }
 });
 
-test("nothing is cut off or scrolls sideways at 400% zoom", async ({ page }) => {
-  // WCAG 1.4.10: 1280 pixels at 400% are 320.
-  await page.setViewportSize({ width: 320, height: 640 });
-  for (const { name, open } of await states()) {
-    await open(page);
-    const wide = await page.evaluate(() => {
-      const w = document.documentElement.clientWidth;
-      if (document.documentElement.scrollWidth <= w) return [];
-      return [...document.querySelectorAll("body *")]
-        .filter((e) => e.getBoundingClientRect().right > w + 1)
-        .slice(0, 3)
-        .map((e) => `${e.tagName} ${e.className} ${e.textContent?.slice(0, 40)}`);
-    });
-    expect.soft(wide, name).toEqual([]);
-  }
-});
+for (const fonts of ["web fonts", "fallback fonts"]) {
+  test(`nothing is cut off or scrolls sideways at 400% zoom (${fonts})`, async ({ page }) => {
+    // Until the web fonts arrive, or if they never do, text is set in whatever the computer has.
+    // A wide font stands in for the worst case, so the test does not depend on this one's fonts.
+    if (fonts === "fallback fonts") {
+      await page.route(/\.woff2?$/, (r) => r.abort());
+      await page.route(/\.css$/, async (r) => {
+        const response = await r.fetch();
+        const body = (await response.text()).replaceAll(/"?Segoe UI"?/g, "Verdana");
+        await r.fulfill({ response, body });
+      });
+    }
+    // WCAG 1.4.10: 1280 pixels at 400% are 320.
+    await page.setViewportSize({ width: 320, height: 640 });
+    for (const { name, open } of await states()) {
+      await open(page);
+      const wide = await page.evaluate(() => {
+        const w = document.documentElement.clientWidth;
+        if (document.documentElement.scrollWidth <= w) return [];
+        return [...document.querySelectorAll("body *")]
+          .filter((e) => e.getBoundingClientRect().right > w + 1)
+          .slice(0, 3)
+          .map((e) => `${e.tagName} ${e.className} ${e.textContent?.slice(0, 40)}`);
+      });
+      expect.soft(wide, name).toEqual([]);
+    }
+  });
+}
 
 test("every keyboard stop is visible, marked, named and large enough", async ({ page }) => {
   test.slow();

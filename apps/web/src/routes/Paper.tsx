@@ -42,7 +42,7 @@ export function PaperPage({ paper }: { paper: PaperView }) {
   const read = fullText({ oaUrl: paper.oaUrl, arxiv: paper.ids.arxiv, doi: paper.ids.doi });
   const arxivUrl = paper.ids.arxiv ? `https://arxiv.org/abs/${paper.ids.arxiv}` : null;
   return (
-    <article className="grid gap-x-12 gap-y-10 lg:grid-cols-[13rem_1fr]">
+    <article className="grid grid-cols-1 gap-x-12 gap-y-10 lg:grid-cols-[13rem_1fr]">
       <aside
         className="rise order-2 min-w-0 lg:order-1"
         style={stagger(2)}
@@ -161,7 +161,7 @@ export function PaperPage({ paper }: { paper: PaperView }) {
 
         <SimilarPapers list={paper.similar} />
 
-        <div className="mt-16 grid gap-12 xl:grid-cols-2">
+        <div className="mt-16 grid grid-cols-1 gap-12 xl:grid-cols-2">
           <Neighbours
             id="references"
             title="References"
@@ -200,7 +200,7 @@ function SimilarPapers({ list }: { list: SimilarList }) {
       <p className="mt-2 text-xs text-ink-faint">
         From shared citations and similar text, learned from held-out citations
       </p>
-      <ol className="mt-3 grid gap-x-12 divide-y divide-rule/70 xl:grid-cols-2 xl:divide-y-0">
+      <ol className="mt-3 grid grid-cols-1 gap-x-12 divide-y divide-rule/70 xl:grid-cols-2 xl:divide-y-0">
         {list.items.map((p) => (
           <NeighbourItem key={p.key} paper={p} reasons={p.reasons} />
         ))}
@@ -273,11 +273,11 @@ function NeighbourItem({
 }) {
   return (
     <li className="group flex items-start gap-4 py-3">
-      <div className="min-w-0 flex-1">
+      <div className="w-0 min-w-0 flex-1 wrap-anywhere">
         <Link
           to="/p/$"
           params={{ _splat: paper.key }}
-          className="display text-[1.0625rem] leading-snug font-medium decoration-rule underline-offset-4 group-hover:text-accent-deep group-hover:underline"
+          className="display wrap-anywhere text-[1.0625rem] leading-snug font-medium decoration-rule underline-offset-4 group-hover:text-accent-deep group-hover:underline"
         >
           {paper.title || "Untitled"}
         </Link>
