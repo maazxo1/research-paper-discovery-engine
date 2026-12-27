@@ -1,6 +1,7 @@
 /** Saves a paper to the library, or removes it. */
 import { useState } from "react";
 import { useIndexClient } from "../context.js";
+import { displayTitle } from "../lib/display-text.js";
 import { isSaved, LibraryError, type PaperInfo, removePaper } from "../lib/library/library.js";
 import { save, useLibrary, useLibraryStore } from "../lib/library/use-library.js";
 
@@ -35,7 +36,7 @@ export function SaveButton({
       <button
         type="button"
         aria-pressed={saved}
-        aria-label={`Save to library: ${info().title || "Untitled"}`}
+        aria-label={`Save to library: ${displayTitle(info().title)}`}
         onClick={() => void toggle()}
         className={
           variant === "page"

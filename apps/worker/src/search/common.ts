@@ -3,7 +3,13 @@
  * parse the query and build the filter. Plus the `server-timing` helper and structured logs.
  */
 import { IndexUnavailableError } from "@rpde/index-access";
-import { MAX_LEX_TERMS, plan as makePlan, type Plan } from "@rpde/query-parser";
+import {
+  dropsWords,
+  MAX_LEX_TERMS,
+  plan as makePlan,
+  type Plan,
+  termCapWarning,
+} from "@rpde/query-parser";
 import type { Context } from "hono";
 import { ProblemError } from "../http/problem.js";
 import { getIndex, type IndexState } from "../index-state.js";
@@ -57,10 +63,10 @@ export function prepareSearch(url: URL, maxTerms: number): Prepared {
   const params = parsed.params;
   const plan = makePlan(params.q);
   const { filter, warnings } = buildFilter(plan, params);
-  const capped = `only ${MAX_LEX_TERMS} search terms are used`;
+  const capped = termCapWarning(MAX_LEX_TERMS);
   warnings.push(...plan.warnings.filter((w) => w !== capped));
-  if (plan.warnings.includes(capped) || plan.lexTerms.length > maxTerms) {
-    warnings.push(`only ${Math.min(maxTerms, MAX_LEX_TERMS)} search terms are used`);
+  if (plan.warnings.includes(capped) || dropsWords(plan.lexTerms, maxTerms)) {
+    warnings.push(termCapWarning(Math.min(maxTerms, MAX_LEX_TERMS)));
   }
   if (plan.cites.length > 0 || plan.citedBy.length > 0) {
     warnings.push("cites: and citedby: are only supported in Deep Search");

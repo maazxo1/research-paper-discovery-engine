@@ -5,6 +5,7 @@ import { type FormEvent, useEffect, useState } from "react";
 import { CitationRule } from "../components/CitationRule.js";
 import { SaveButton } from "../components/SaveButton.js";
 import { useIndexClient } from "../context.js";
+import { displayTitle, displayVenue } from "../lib/display-text.js";
 import { toBibtex, toRis } from "../lib/library/export.js";
 import {
   addCollection,
@@ -97,7 +98,7 @@ export function LibraryRoute() {
         {problem && <p className="text-warn">{problem}</p>}
         {removed && !problem && (
           <p className="flex flex-wrap items-center gap-x-3">
-            Removed “{removed.info.title || "Untitled"}”.
+            Removed “{displayTitle(removed.info.title)}”.
             <button
               type="button"
               className="link min-h-6 cursor-pointer font-medium"
@@ -292,11 +293,11 @@ function PaperRow({
   update: Update;
   onRemove: () => void;
 }) {
-  const title = p.info.title || "Untitled";
+  const title = displayTitle(p.info.title);
   return (
     <li className="py-5">
       <p className="smallcaps flex flex-wrap gap-x-3 text-ink-faint">
-        {p.info.venue && <span>{p.info.venue}</span>}
+        {p.info.venue && <span>{displayVenue(p.info.venue)}</span>}
         {p.info.year && <span className="font-mono tracking-normal">{p.info.year}</span>}
         {p.info.openAccess && <span className="text-accent">Open access</span>}
         {p.info.retracted && <strong className="text-warn">Retracted</strong>}
@@ -361,13 +362,13 @@ function Note({ paper, update }: { paper: SavedPaper; update: Update }) {
         onClick={() => setOpen(true)}
         className="link mt-2 min-h-6 cursor-pointer text-sm"
       >
-        Add a note<span className="sr-only"> to {paper.info.title}</span>
+        Add a note<span className="sr-only"> to {displayTitle(paper.info.title)}</span>
       </button>
     );
   }
   return (
     <label className="mt-3 block max-w-[68ch]">
-      <span className="sr-only">Note on {paper.info.title}</span>
+      <span className="sr-only">Note on {displayTitle(paper.info.title)}</span>
       <textarea
         // biome-ignore lint/a11y/noAutofocus: opened by the reader to write in
         autoFocus={paper.note === ""}
@@ -436,7 +437,7 @@ function Suggestions({ all }: { all: readonly SavedPaper[] }) {
   const client = useIndexClient();
   // Fixed while the page is open: saving a suggestion must not reshuffle the list under it.
   const [keys] = useState(() => all.map((p) => p.key));
-  const titles = new Map(all.map((p) => [p.key, p.info.title]));
+  const titles = new Map(all.map((p) => [p.key, displayTitle(p.info.title)]));
   const q = useQuery({
     queryKey: ["suggestions", keys],
     queryFn: async () => suggestPapers((await client()).papers, keys),
@@ -465,12 +466,12 @@ function Suggestions({ all }: { all: readonly SavedPaper[] }) {
                 params={{ _splat: paper.key }}
                 className="display text-[1.0625rem] leading-snug font-medium underline-offset-4 hover:text-accent-deep hover:underline"
               >
-                {paper.title || "Untitled"}
+                {displayTitle(paper.title)}
               </Link>
               <p className="mt-1 text-xs text-ink-faint">
                 {paper.authors[0] ?? "Unknown"}
                 {paper.nAuthors > 1 ? " et al." : ""}
-                {paper.venue ? ` · ${paper.venue}` : ""}
+                {paper.venue ? ` · ${displayVenue(paper.venue)}` : ""}
                 {paper.year ? ` · ${paper.year}` : ""}
               </p>
               <p className="mt-1 text-xs text-ink-soft">

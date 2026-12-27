@@ -1,7 +1,16 @@
 import { DatabaseSync } from "node:sqlite";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { FIELDS, MAX_LEX_TERMS, parse, plan, print } from "../src/index.js";
+import {
+  containsGroup,
+  FIELDS,
+  MAX_EXCLUDE_TERMS,
+  MAX_LEX_TERMS,
+  parse,
+  plan,
+  print,
+  termCapWarning,
+} from "../src/index.js";
 
 // Strings with the characters that matter to the grammar, plus arbitrary Unicode.
 const grammarChar = fc.constantFrom(
@@ -162,7 +171,11 @@ describe("plan", () => {
     const terms = p.lexTerms.map((t) => t.term);
     expect(terms).toHaveLength(MAX_LEX_TERMS);
     expect(terms.some((t) => t.includes(" "))).toBe(false);
-    expect(p.warnings).toContain(`only ${MAX_LEX_TERMS} search terms are used`);
+    expect(p.warnings).toContain(termCapWarning(MAX_LEX_TERMS));
+    // Seven words and their pairs are over the cap, but no word is lost: nothing to report.
+    const fits = plan("contrastive pretraining objectives improve multilingual sentence retrieval");
+    expect(fits.lexTerms).toHaveLength(MAX_LEX_TERMS);
+    expect(fits.warnings).toEqual([]);
     // A short query keeps all its words and adds bigrams after them.
     const short = plan("graph neural networks").lexTerms.map((t) => t.term);
     expect(short.slice(0, 3).every((t) => !t.includes(" "))).toBe(true);
@@ -196,7 +209,7 @@ describe("plan", () => {
     );
     expect(p.filters).toEqual({ yearMin: 2017, yearMax: 2019, type: "preprint" });
     expect(p.cites).toEqual(["arxiv:1706.03762"]);
-    expect(p.excludeTerms).toEqual(["recurr network"]);
+    expect(p.excludeGroups[0]).toEqual(["recurr network"]);
     expect(p.denseText).toBe("attention");
     expect(p.fts).toBe('(authors : "vaswani" OR title : "attention") NOT ("recurrent networks")');
   });
@@ -227,9 +240,55 @@ describe("plan", () => {
   });
 
   it("negation excludes words, and phrases as phrases", () => {
-    expect(plan("transformers -vision").excludeTerms).toEqual(["vision"]);
-    expect(plan('transformers -"computer vision"').excludeTerms).toEqual(["comput vision"]);
+    expect(plan("transformers -vision").excludeGroups).toEqual([["vision"]]);
+    expect(plan('transformers -"computer vision"').excludeGroups).toEqual([
+      ["comput vision"],
+      ["comput visionbas"],
+      ["computervis"],
+    ]);
     expect(plan("-only").fts).toBeNull();
+  });
+
+  it("a negated phrase needs all its parts, and stopwords inside it do not void it", () => {
+    const first = (q: string) => plan(q).excludeGroups[0];
+    expect(first('x -"graph neural network"')).toEqual(["graph neural", "neural network"]);
+    expect(first('x -"internet of things"')).toEqual(["internet", "thing"]);
+    expect(plan("x -self-supervised")).toMatchObject({
+      excludeGroups: [["selfsupervis"], ["self supervis"]],
+      fts: '("x") NOT ("self supervised")',
+    });
+    expect(first('x -venue:"neural information"')).toEqual(["v:neural", "v:information"]);
+    const common = plan('x -"the model"');
+    expect(common.excludeGroups).toEqual([]);
+    expect(common.warnings[0]).toMatch(/only common words/);
+  });
+
+  it("caps excluded terms, keeping every phrase before any other spelling", () => {
+    const phrases = ["deep learning", "neural networks", "language models", "computer vision"];
+    const p = plan(`x ${phrases.map((t) => `-"${t}"`).join(" ")}`);
+    expect(p.excludeGroups.slice(0, 4).map((g) => g[0])).toEqual([
+      "deep learn",
+      "neural network",
+      "languag model",
+      "comput vision",
+    ]);
+    expect(new Set(p.excludeGroups.flat()).size).toBeLessThanOrEqual(MAX_EXCLUDE_TERMS);
+    expect(p.warnings).toEqual([]);
+    const nine = plan(
+      `x ${"abcdefghi"
+        .split("")
+        .map((c) => `-${c}lpha`)
+        .join(" ")}`,
+    );
+    expect(nine.warnings[0]).toContain(`first ${MAX_EXCLUDE_TERMS}`);
+  });
+
+  it("finds an excluded phrase in a text in each of its spellings", () => {
+    const { excludeGroups } = plan('x -"deep learning"');
+    for (const t of ["Deep Learning for X", "a deep learning-based method", "Deep-learning tools"])
+      expect(containsGroup(t, excludeGroups), t).toBe(true);
+    expect(containsGroup("Learning deep features", excludeGroups)).toBe(false);
+    expect(containsGroup("anything", [])).toBe(false);
   });
 
   it("caps lexical terms, keeping fielded and phrase terms first", () => {
@@ -238,6 +297,6 @@ describe("plan", () => {
     );
     expect(p.lexTerms).toHaveLength(MAX_LEX_TERMS);
     expect(p.lexTerms[0]?.term).toBe("a:lecun");
-    expect(p.warnings.some((w) => w.includes("search terms"))).toBe(true);
+    expect(p.warnings.some((w) => w.includes("terms are used"))).toBe(true);
   });
 });

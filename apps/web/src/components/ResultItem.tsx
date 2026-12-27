@@ -1,6 +1,7 @@
 /** One row of a result list, shared by the search page and Deep Search. */
 import { Link } from "@tanstack/react-router";
 import { type CSSProperties, memo } from "react";
+import { displayTitle, displayVenue } from "../lib/display-text.js";
 import { highlight } from "../lib/highlight.js";
 import { infoOfSummary } from "../lib/library/use-library.js";
 import type { Hit } from "../lib/search-query.js";
@@ -95,7 +96,7 @@ export const ResultItem = memo(function ResultItem({
 }: ResultItemProps) {
   if (hit.loading) return <LoadingItem hit={hit} i={i} />;
   const p = hit.paper;
-  const title = p ? p.title || "Untitled" : "Details unavailable";
+  const title = p ? displayTitle(p.title) : "Details unavailable";
   const heading = <Marked text={title} terms={terms} />;
   return (
     <li
@@ -112,7 +113,7 @@ export const ResultItem = memo(function ResultItem({
       <div className="min-w-0">
         <p className="smallcaps flex flex-wrap gap-x-3 gap-y-1 text-ink-faint">
           {grade && <span className="text-accent-deep">{grade}</span>}
-          {p?.venue && <span className="truncate">{p.venue}</span>}
+          {p?.venue && <span className="truncate">{displayVenue(p.venue)}</span>}
           {p?.year && <span className="font-mono tracking-normal">{p.year}</span>}
           {p?.openAccess && <span className="text-accent">Open access</span>}
           {p?.preprint && <span>Preprint</span>}

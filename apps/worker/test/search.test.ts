@@ -1,4 +1,5 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
+import { termCapWarning } from "@rpde/query-parser";
 import { DELTA_ID_BASE, SERVER_BUDGET } from "@rpde/search";
 import { beforeEach, describe, expect, it } from "vitest";
 import { reportedNeurons } from "../src/ai/call.js";
@@ -303,8 +304,8 @@ describe("GET /v1/search", () => {
     const long = "graph neural networks for molecular property prediction with attention";
     const { body } = await search(`q=${q(long)}&mode=quick`, lexicalOnly);
     expect(body.query.terms).toHaveLength(SERVER_BUDGET.maxTerms);
-    expect(body.query.warnings).toContain(`only ${SERVER_BUDGET.maxTerms} search terms are used`);
-    expect(body.query.warnings.filter((w) => w.includes("search terms"))).toHaveLength(1);
+    expect(body.query.warnings).toContain(termCapWarning(SERVER_BUDGET.maxTerms));
+    expect(body.query.warnings.filter((w) => w.includes("terms are used"))).toHaveLength(1);
   });
 
   it("standard mode orders by the learned model and explains it", async () => {

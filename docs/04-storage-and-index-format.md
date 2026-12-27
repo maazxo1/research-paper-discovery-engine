@@ -251,7 +251,7 @@ The rest of a long list, in the same segment encoding, packed several terms per 
 
 The early-termination test only applies once the top 300 is full. After an early stop or a skipped tail, the top-300 **set** is exact but scores inside it may be partial (anytime ranking); the fusion uses ranks, and the LTR stage reorders the set.
 
-**Negations (`-term`, at most 4)** are exact, not best-effort: the head postings of a negated term are read in wave A, and its tail, if any, is read right after wave A and before the merge, taking the first share of the 2-tail quota. If the quota cannot cover every negated tail, the response carries `degraded: ["partial-exclusion"]`. Only a negated term long enough to have a tail adds that round trip.
+**Negations (at most 8 terms, ADR-063):** the head postings of a negated term are read in wave A, and its tail, if any, right after wave A and before the merge, taking the first share of the 2-tail quota. They are complete only for terms in up to 20,000 papers: of a more common term the index holds the 20,000 strongest postings (static pruning). If a tail is not read or a list is pruned, the response carries `degraded: ["partial-exclusion"]`. Only a negated term long enough to have a tail adds that round trip.
 
 ## 8. IVF vector index
 Amended by ADR-027 after the Phase 1 sample build measured the original layout (§8.1).

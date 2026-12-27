@@ -133,7 +133,15 @@ function Results({
 }) {
   const { response, terms } = result;
   const hits = displayOrder(result.hits, refined, state);
+  const leftOut = result.hits.filter((h) => h.excluded).length;
   const notes = degradedNotes(response.degraded, response.partial);
+  if (leftOut > 0) {
+    notes.push(
+      leftOut === 1
+        ? "1 paper on this page mentions a term you excluded and is not shown."
+        : `${leftOut} papers on this page mention a term you excluded and are not shown.`,
+    );
+  }
   const pages = Math.min(MAX_PAGE, Math.ceil(response.pool / response.size));
   const hasFilters =
     state.year_min !== undefined ||

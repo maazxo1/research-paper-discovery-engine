@@ -169,7 +169,7 @@ export async function retrieve(
       : packPaths(handle, [
           ...terms.map((t) => t.term),
           ...guesses.map((g) => g.term),
-          ...plan.excludeTerms,
+          ...plan.excludeGroups.flat(),
         ]).length;
 
   const lexP: Promise<LexicalResult | null> =
@@ -179,7 +179,7 @@ export async function retrieve(
           k: b.lexK,
           workBudget: b.workBudget,
           maxTails: b.maxTails,
-          excludeTerms: plan.excludeTerms,
+          excludeGroups: plan.excludeGroups,
           nameGuesses: guesses,
           ...(b.nameRatio === undefined ? {} : { nameRatio: b.nameRatio }),
           ...(opts.accept ? { accept: opts.accept } : {}),

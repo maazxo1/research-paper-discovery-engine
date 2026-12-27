@@ -7,6 +7,7 @@
  */
 import { type PaperSummary, summarize } from "@rpde/index-access";
 import type { Card } from "@rpde/index-format";
+import { containsGroup, plan, type TermGroup } from "@rpde/query-parser";
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import type { IndexClient } from "./index-client.js";
 import {
@@ -31,6 +32,8 @@ export interface Hit {
   /** The card block is still being read: the row is a placeholder. */
   readonly loading: boolean;
   readonly snippet: string;
+  /** Its title or snippet has an excluded word or phrase: not shown (`displayOrder`). */
+  readonly excluded?: boolean;
   readonly explain?: Explain;
 }
 
@@ -55,6 +58,7 @@ export async function runSearch(
   // first, so query parsing and the first index reads do not lengthen that event's task.
   await yieldToMain();
   if (signal?.aborted) throw signal.reason ?? new DOMException("aborted", "AbortError");
+  const exclude = plan(state.q).excludeGroups;
   // Once the full answer is in, nothing from the early keyword-only answer may replace it.
   let final = false;
   const show = (r: SearchResult) => {
@@ -66,9 +70,14 @@ export async function runSearch(
       : (response: SearchResponse) => {
           void getClient()
             .then((client) =>
-              toResult(response, client, (r) => {
-                if (!final) show(r);
-              }),
+              toResult(
+                response,
+                client,
+                (r) => {
+                  if (!final) show(r);
+                },
+                exclude,
+              ),
             )
             .then((r) => {
               if (!final) show(r);
@@ -81,7 +90,7 @@ export async function runSearch(
     getClient(),
   ]);
   final = true;
-  return toResult(response, client, onPartial === undefined ? undefined : show);
+  return toResult(response, client, onPartial === undefined ? undefined : show, exclude);
 }
 
 /**
@@ -93,24 +102,29 @@ export async function toResult(
   response: SearchResponse,
   client: IndexClient,
   onProgress?: (r: SearchResult) => void,
+  /** Papers whose title or snippet contains one of these are marked as excluded. */
+  exclude: readonly TermGroup[] = [],
 ): Promise<SearchResult> {
   // Ids past the index (a response from a newer index version) have no card: skip them,
   // so one stale id cannot fail the whole block read.
   const nDocs = client.handle.manifest.corpus.n_docs;
   const baseDocs = response.results.filter((r) => !r.is_new && r.doc < nDocs).map((r) => r.doc);
-  if (baseDocs.length === 0) return buildResult(response, new Map(), false, null);
+  const build = (
+    cards: ReadonlyMap<number, Card>,
+    partialRead: boolean,
+    reading: ReadonlySet<number> | null,
+  ) => buildResult(response, cards, partialRead, reading, exclude);
+  if (baseDocs.length === 0) return build(new Map(), false, null);
   const reading = new Set(baseDocs);
-  onProgress?.(buildResult(response, new Map(), false, reading));
+  onProgress?.(build(new Map(), false, reading));
   try {
     const got = await client.papers.cardsOf(
       baseDocs,
-      onProgress === undefined
-        ? undefined
-        : (cards) => onProgress(buildResult(response, cards, false, reading)),
+      onProgress === undefined ? undefined : (cards) => onProgress(build(cards, false, reading)),
     );
-    return buildResult(response, got.cards, got.partial, null);
+    return build(got.cards, got.partial, null);
   } catch {
-    return buildResult(response, new Map(), true, null);
+    return build(new Map(), true, null);
   }
 }
 
@@ -120,9 +134,12 @@ function buildResult(
   partialRead: boolean,
   /** The docs whose cards are being read now; null once reading is over. */
   reading: ReadonlySet<number> | null,
+  exclude: readonly TermGroup[],
 ): SearchResult {
   let missingCards = partialRead;
   let stillLoading = false;
+  const excluded = (title: string, snippet: string) =>
+    containsGroup(title, exclude) || containsGroup(snippet, exclude) ? { excluded: true } : {};
   const first = (response.page - 1) * response.size;
   const hits = response.results.map((r, i): Hit => {
     const base = {
@@ -139,6 +156,7 @@ function buildResult(
         key: null,
         url: c?.url ?? null,
         snippet: c?.snippet ?? "",
+        ...(c ? excluded(c.title, c.snippet) : {}),
         paper: c
           ? {
               title: c.title,
@@ -162,7 +180,15 @@ function buildResult(
       return { ...base, key: null, url: null, snippet: "", paper: null, loading };
     }
     const { key, ...paper } = summarize(card);
-    return { ...base, key, url: null, snippet: card.snippet, paper, loading: false };
+    return {
+      ...base,
+      key,
+      url: null,
+      snippet: card.snippet,
+      paper,
+      loading: false,
+      ...excluded(card.title, card.snippet),
+    };
   });
   return {
     response,

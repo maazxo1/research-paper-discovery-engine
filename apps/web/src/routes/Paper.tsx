@@ -11,6 +11,7 @@ import { type CSSProperties, useEffect } from "react";
 import { CitationRule, formatCount } from "../components/CitationRule.js";
 import { SaveButton } from "../components/SaveButton.js";
 import { useIndexClient } from "../context.js";
+import { displayTitle, displayVenue } from "../lib/display-text.js";
 import { doiUrl, fullText } from "../lib/full-text.js";
 import { paperQuery } from "../lib/index-client.js";
 import { infoOfView } from "../lib/library/use-library.js";
@@ -23,7 +24,9 @@ export function PaperRoute() {
   const q = useQuery(paperQuery(client, key));
 
   useEffect(() => {
-    document.title = q.data ? `${q.data.title} · RPDE` : "RPDE · Research Paper Discovery Engine";
+    document.title = q.data
+      ? `${displayTitle(q.data.title)} · RPDE`
+      : "RPDE · Research Paper Discovery Engine";
   }, [q.data]);
 
   if (q.isPending) return <PaperSkeleton />;
@@ -50,7 +53,7 @@ export function PaperPage({ paper }: { paper: PaperView }) {
       >
         <dl className="space-y-5 border-t border-ink pt-4 text-sm">
           <Fact label="Published">{paper.pubDate ?? paper.year ?? "Unknown"}</Fact>
-          {paper.venueName && <Fact label="Venue">{paper.venueName}</Fact>}
+          {paper.venueName && <Fact label="Venue">{displayVenue(paper.venueName)}</Fact>}
           <Fact label="Cited by">
             <span className="font-mono">{paper.cites.toLocaleString("en")}</span>
             <span className="block text-xs text-ink-faint">
@@ -102,7 +105,7 @@ export function PaperPage({ paper }: { paper: PaperView }) {
           className="smallcaps rise flex flex-wrap items-center gap-x-3 gap-y-1 text-ink-faint"
           style={stagger(0)}
         >
-          {paper.venue && <span>{paper.venue}</span>}
+          {paper.venue && <span>{displayVenue(paper.venue)}</span>}
           {paper.year && <span className="font-mono tracking-normal">{paper.year}</span>}
           {paper.openAccess && <span className="text-accent">Open access</span>}
           {paper.preprint && <span>Preprint</span>}
@@ -111,7 +114,7 @@ export function PaperPage({ paper }: { paper: PaperView }) {
           className="display rise mt-3 text-4xl leading-[1.08] font-medium tracking-tight text-balance sm:text-5xl"
           style={stagger(1)}
         >
-          {paper.title || "Untitled"}
+          {displayTitle(paper.title)}
         </h1>
         <p className="rise mt-5 text-base leading-relaxed text-ink-soft" style={stagger(2)}>
           {authorsLine(paper.authorList, paper.nAuthors)}
@@ -279,12 +282,12 @@ function NeighbourItem({
           params={{ _splat: paper.key }}
           className="display wrap-anywhere text-[1.0625rem] leading-snug font-medium decoration-rule underline-offset-4 group-hover:text-accent-deep group-hover:underline"
         >
-          {paper.title || "Untitled"}
+          {displayTitle(paper.title)}
         </Link>
         <p className="mt-1 truncate text-xs text-ink-faint">
           {paper.authors[0] ?? "Unknown"}
           {paper.nAuthors > 1 ? " et al." : ""}
-          {paper.venue ? ` · ${paper.venue}` : ""}
+          {paper.venue ? ` · ${displayVenue(paper.venue)}` : ""}
           {paper.year ? ` · ${paper.year}` : ""}
           {paper.retracted && <span className="ml-2 font-semibold text-warn">Retracted</span>}
         </p>

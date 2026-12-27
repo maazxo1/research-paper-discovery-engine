@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { useIndexClient } from "../context.js";
+import { displayTitle } from "../lib/display-text.js";
 import { fullTextQuery } from "../lib/index-client.js";
 import { Failure, NotFound } from "./Paper.js";
 
@@ -28,7 +29,7 @@ export function ReadRoute() {
     <section className="max-w-2xl" aria-busy={!none}>
       <p className="smallcaps text-accent">{none ? "No full text" : "Opening the full paper"}</p>
       <h1 className="display mt-3 text-3xl leading-tight font-medium text-balance">
-        {q.data?.title ?? "One moment…"}
+        {q.data ? displayTitle(q.data.title) : "One moment…"}
       </h1>
       <p className="mt-4 leading-relaxed text-ink-soft">
         {none ? (

@@ -76,6 +76,7 @@
 | 060 | Live load test at a fixed rate; the query-vector limit is missed and stays | Accepted |
 | 061 | The weekly merge fits GitHub's machine at 1M papers | Accepted |
 | 062 | The D1 clean-up can be repeated; the index ships only files the app reads | Accepted |
+| 063 | Excluded phrases in all their spellings, checked again on the page | Accepted |
 
 ---
 
@@ -751,3 +752,24 @@
 - **Effect:** in the sample index, the autocomplete files are gone and every other file is identical. At 1M papers this leaves about 4,200 free files instead of 3,160, or about 310,000 more papers instead of 235,000: some 55 weeks of arXiv papers alone, or 29 with 5,000 journal papers a week.
 - **Not done:** 1,024 papers per file would free about 3,000 files more, but a paper page would then load 729 KB instead of 365 KB (`storage-blocks.json`). It is kept for when the limit gets close.
 - **Consequence:** the change reaches visitors with the next index build. The live v5 still has the files.
+
+## ADR-063: Excluded phrases in all their spellings, checked again on the page
+
+- **Status:** Accepted, 2026-12-27.
+- **Context:** `-"deep learning"` still showed papers about "deep learning-based" methods, because a hyphenated word is one word to the index. Reading the code turned up three more faults. `-"graph neural network"` removed every paper with "neural network". `-"internet of things"` removed nothing, because the stopword leaves no word pair. `-self-supervised` removed every paper with "self". And doc 04 called exclusions exact, which is false for common phrases: the index keeps the 20,000 strongest postings of a term.
+- **Measured** by scanning the text of all 1,044,636 papers. "-based" is 93% of the hyphenated endings of five common phrases (first 400,000 papers).
+
+| Excluded | Papers with it | Caught by the index, old spelling only | Now |
+|---|---|---|---|
+| "deep learning" | 79,798 | 25% | 39% |
+| "neural networks" | 118,937 | 17% | 19% |
+| "graph neural network" | 8,135 | (removed all of "neural network") | 28% |
+| "internet of things" | 29,969 | 0% | 34% |
+| self-supervised | 9,475 | (removed all of "self") | 99.9% |
+
+- **Decision:**
+  1. *Groups of terms* (`packages/query-parser/src/exclude.ts`). A paper is excluded when it has every term of a group. A phrase gives its plain form, its "-based" form and, for two words, the hyphenated one. The words and pairs that a phrase needs must all be present.
+  2. *The page checks what it shows.* Rows whose title or snippet contain an excluded phrase are left out, and a line says how many. This covers what a pruned list misses, using text that is already loaded. A page can therefore have fewer than 20 rows.
+  3. *It says when it cannot be sure.* A pruned list now sets `partial-exclusion`.
+- **Not covered:** a paper with a very common phrase only deep in its abstract can still appear. The API (`GET /v1/search`) returns no card text for papers in the index, so its callers do not get the second check. A word pair in fewer than 10 papers is not in the index, so only the second check applies.
+- **Also in this change:** titles typed in capitals and venues typed in lower case are shown in normal case (`apps/web/src/lib/display-text.ts`): 13,000 titles and 16,000 papers' venues. The stored text, exact-title matching and exported titles do not change. The spelling of acronyms comes from the corpus itself (`tools/word-forms/build.py`). An acronym that it does not list and that has a vowel is shown as a word ("BiBERT" becomes "Bibert").

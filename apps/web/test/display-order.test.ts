@@ -40,6 +40,14 @@ describe("displayOrder", () => {
     expect(docs(displayOrder(hits, { order: [3, 1, 2] }, { q }))).toEqual([2, 3, 1]);
   });
 
+  it("leaves out papers that show an excluded phrase, after the cross-encoder had them all", () => {
+    const marked = hits.map((h) => (h.doc === 1 ? { ...h, excluded: true } : h));
+    const out = displayOrder(marked, { order: [3, 1, 2] }, { q: "learning" });
+    expect(docs(out)).toEqual([3, 2]);
+    expect(out.map((h) => h.rank)).toEqual([1, 2]);
+    expect(docs(displayOrder(marked, null, { q: "learning", page: 2 }))).toEqual([2, 3]);
+  });
+
   it("leaves other sort orders, later pages and rows still loading alone", () => {
     expect(displayOrder(hits, null, { q, sort: "recent" })).toBe(hits);
     expect(displayOrder(hits, null, { q, page: 2 })).toBe(hits);

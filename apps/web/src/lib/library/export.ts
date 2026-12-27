@@ -1,4 +1,5 @@
 /** BibTeX and RIS files from saved papers. Pure text; the page offers it as a download. */
+import { displayVenue } from "../display-text.js";
 import type { SavedPaper } from "./library.js";
 
 /** The index does not store a publication type, so it is read off the venue's name. */
@@ -91,8 +92,8 @@ export function toBibtex(papers: readonly SavedPaper[]): string {
       const fields: (readonly [string, string | null])[] = [
         ["title", `{${tex(info.title)}}`],
         ["author", names.length > 0 ? names.join(" and ") : null],
-        ["booktitle", kind === "conference" ? tex(info.venue) : null],
-        ["journal", kind === "journal" ? tex(info.venue) : null],
+        ["booktitle", kind === "conference" ? tex(displayVenue(info.venue)) : null],
+        ["journal", kind === "journal" ? tex(displayVenue(info.venue)) : null],
         ["year", info.year === null ? null : String(info.year)],
         ["doi", info.ids?.doi ? verbatim(info.ids.doi) : null],
         ["eprint", info.ids?.arxiv ? verbatim(info.ids.arxiv) : null],
@@ -122,7 +123,7 @@ export function toRis(papers: readonly SavedPaper[]): string {
         ["TY", { conference: "CONF", journal: "JOUR", other: "GEN" }[kind]],
         ["TI", oneLine(info.title)],
         ...info.authors.map((a) => ["AU", risName(a)] as const),
-        ["T2", oneLine(info.venue) || null],
+        ["T2", oneLine(displayVenue(info.venue)) || null],
         ["PY", info.year === null ? null : String(info.year)],
         ["DA", date === null ? null : date.replaceAll("-", "/")],
         ["DO", info.ids?.doi ? oneLine(info.ids.doi) : null],

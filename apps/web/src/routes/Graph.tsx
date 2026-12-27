@@ -12,6 +12,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useIndexClient } from "../context.js";
+import { displayTitle } from "../lib/display-text.js";
 import {
   layoutEgo,
   MARGIN,
@@ -44,7 +45,9 @@ export function GraphRoute() {
   const center = q.data?.nodes[0]?.paper;
 
   useEffect(() => {
-    document.title = center ? `Citation map: ${center.title} · RPDE` : "Citation map · RPDE";
+    document.title = center
+      ? `Citation map: ${displayTitle(center.title)} · RPDE`
+      : "Citation map · RPDE";
   }, [center]);
 
   if (q.isPending) return <MapSkeleton />;
@@ -76,7 +79,7 @@ function CitationMap({ graph, paperKey }: { graph: EgoGraph; paperKey: string })
       <p className="smallcaps text-accent">Citation map</p>
       <h1 className="display mt-2 max-w-[40ch] text-3xl leading-tight font-medium text-balance">
         <Link to="/p/$" params={{ _splat: paperKey }} className="hover:text-accent-deep">
-          {center?.paper?.title ?? "Untitled"}
+          {displayTitle(center?.paper?.title ?? "")}
         </Link>
       </h1>
       <p className="mt-3 max-w-[70ch] text-sm leading-relaxed text-ink-soft">
@@ -197,7 +200,7 @@ function RoleList({
               <span className="w-10 shrink-0 font-mono text-xs text-ink-faint">
                 {n.paper?.year ?? "—"}
               </span>
-              <span className="min-w-0">{n.paper?.title || "Untitled"}</span>
+              <span className="min-w-0">{displayTitle(n.paper?.title ?? "")}</span>
             </Link>
           </li>
         ))}
@@ -298,7 +301,9 @@ function MapCanvas({
               : { top: hotNode.y + hotNode.r + 10 }),
           }}
         >
-          <span className="display block text-sm font-medium">{hotNode.paper.title}</span>
+          <span className="display block text-sm font-medium">
+            {displayTitle(hotNode.paper.title)}
+          </span>
           <span className="mt-1 block text-ink-faint">
             {hotNode.paper.year ?? "Undated"} · {hotNode.paper.cites.toLocaleString("en")} citations
             · {hotNode.roles.map((r) => ROLE_LABEL[r]).join(", ")}

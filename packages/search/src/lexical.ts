@@ -9,9 +9,9 @@
  *   wave B  read at most 2 tails, highest tail_max_impact first, only if they could still
  *           change the top k
  *
- * Negated terms (`-term`) are exact: their tails are read right after wave A, before the merge,
- * and take the first share of the tail quota. When the quota cannot cover them, the result
- * says `partialExclusion` so the API can report it. That extra round trip happens only for a
+ * Negated terms (`-term`) take the first share of the tail quota: their tails are read right
+ * after wave A, before the merge. When the quota cannot cover them, or the index holds only
+ * part of a very common term's postings, the result says `partialExclusion`. That extra round trip happens only for a
  * negated term long enough to have a tail.
  *
  * Scores are sums of quantised BM25F impacts (global IDF, one index). After an early stop or a
@@ -27,7 +27,7 @@ import {
   TailFileReader,
   type TermEntry,
 } from "@rpde/index-format";
-import type { LexTerm, NameGuess } from "@rpde/query-parser";
+import type { LexTerm, NameGuess, TermGroup } from "@rpde/query-parser";
 import { Accumulator } from "./accumulator.js";
 
 export interface LexicalOptions {
@@ -39,8 +39,8 @@ export interface LexicalOptions {
   readonly checkEvery?: number;
   /** Documents rejected here never enter the top k (filters, exclusions). */
   readonly accept?: (doc: number) => boolean;
-  /** Terms whose documents are excluded (negations). Read in wave A with the others. */
-  readonly excludeTerms?: readonly string[];
+  /** A document with every term of any one group is excluded (negations). Read in wave A. */
+  readonly excludeGroups?: readonly TermGroup[];
   /** Words to also search as surnames, when the index has them more often as names. */
   readonly nameGuesses?: readonly NameGuess[];
   /** A word is a surname when (papers by such an author) > ratio x (papers using the word). */
@@ -69,7 +69,7 @@ export interface LexicalResult {
     readonly earlyStop: boolean;
     readonly budgetExhausted: boolean;
     readonly overflowed: boolean;
-    /** A negated term's tail could not be read within the tail quota. */
+    /** Some papers with a negated term are unknown: an unread tail, or a pruned list. */
     readonly partialExclusion: boolean;
   };
 }
@@ -89,7 +89,6 @@ export const DEFAULT_WORK_BUDGET = 200_000;
 /** Papers with the word as an author, per paper with it in the text, that make it a surname
  * (ADR-044; loosened from 1 by the tuning searches, ADR-047). */
 export const DEFAULT_NAME_RATIO = 0.25;
-const MAX_EXCLUDE_TERMS = 4;
 
 /** The pack paths a set of terms needs: the wave A read list, deduplicated. */
 export function packPaths(handle: IndexHandle, terms: readonly string[]): string[] {
@@ -106,7 +105,8 @@ export async function searchLexical(
   const k = opts.k ?? DEFAULT_K;
   const budget = opts.workBudget ?? DEFAULT_WORK_BUDGET;
   const maxTails = opts.maxTails ?? 2;
-  const exclude = (opts.excludeTerms ?? []).slice(0, MAX_EXCLUDE_TERMS);
+  const groups = opts.excludeGroups ?? [];
+  const exclude = [...new Set(groups.flat())];
   const acc = opts.accumulator ?? new Accumulator(18);
   acc.reset();
 
@@ -156,30 +156,41 @@ export async function searchLexical(
     open({ term: g.term, titleOnly: false }, hit);
     names.push(g.term);
   }
-  const excluded = new Set<number>();
-  const addAll = (list: Uint8Array): void => {
+  const docsOf = new Map<string, Set<number>>();
+  const addAll = (term: string, list: Uint8Array): void => {
+    const docs = docsOf.get(term) ?? new Set<number>();
+    docsOf.set(term, docs);
     const c = new PostingCursor(list);
-    while (c.next()) for (let i = 0; i < c.count; i++) excluded.add(c.docs[i] as number);
+    while (c.next()) for (let i = 0; i < c.count; i++) docs.add(c.docs[i] as number);
   };
-  const excludeTails: TermEntry[] = [];
+  const excludeTails: { term: string; entry: TermEntry }[] = [];
   for (const term of exclude) {
     const hit = lookup(term);
     if (hit === null) continue;
-    addAll(hit.pack.head(hit.entry));
-    if (hit.entry.tailFile !== NO_TAIL) excludeTails.push(hit.entry);
+    addAll(term, hit.pack.head(hit.entry));
+    if (hit.entry.tailFile !== NO_TAIL) excludeTails.push({ term, entry: hit.entry });
   }
   let tailReads = 0;
   const readableExcl = excludeTails.slice(0, maxTails);
-  const partialExclusion = readableExcl.length < excludeTails.length;
+  let partialExclusion = readableExcl.length < excludeTails.length;
   const exclBytes = await Promise.all(
-    readableExcl.map((e) => source.get(paths.tail(handle.v, e.tailFile))),
+    readableExcl.map((e) => source.get(paths.tail(handle.v, e.entry.tailFile))),
   );
   exclBytes.forEach((bytes, i) => {
-    const e = readableExcl[i] as TermEntry;
+    const { term, entry } = readableExcl[i] as { term: string; entry: TermEntry };
     if (bytes === null) return;
     tailReads++;
-    addAll(new TailFileReader(bytes).list(e.tailOff, e.tailLen));
+    addAll(term, new TailFileReader(bytes).list(entry.tailOff, entry.tailLen));
   });
+  // The index keeps only the strongest postings of a very common term (static pruning).
+  for (const [term, docs] of docsOf) {
+    if (docs.size < (lookup(term)?.entry.df ?? 0)) partialExclusion = true;
+  }
+  const excluded = new Set<number>();
+  for (const group of groups) {
+    const [first, ...rest] = group.map((t) => docsOf.get(t));
+    for (const d of first ?? []) if (rest.every((s) => s?.has(d))) excluded.add(d);
+  }
   const tailQuota = maxTails - readableExcl.length;
   const userAccept = opts.accept;
   const accept: ((doc: number) => boolean) | undefined =

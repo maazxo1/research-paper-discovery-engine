@@ -5,6 +5,7 @@
 import { parsePaperKey } from "@rpde/index-format";
 import { analyze, authorTerm, STOPWORDS, venueTerms } from "@rpde/tokenizer";
 import { type Clause, parse, type Query } from "./ast.js";
+import { capGroups, excludeGroups, MAX_EXCLUDE_TERMS, type TermGroup } from "./exclude.js";
 
 /** Lexical term cap per query: the read budget has 12 pack reads (doc 06 §9). */
 export const MAX_LEX_TERMS = 12;
@@ -46,8 +47,8 @@ export interface Plan {
    * they are not part of `lexTerms` (nor of the ranker's query features).
    */
   readonly nameGuesses: readonly NameGuess[];
-  /** A document containing any of these is excluded. */
-  readonly excludeTerms: readonly string[];
+  /** A document containing every term of any one group is excluded (`exclude.ts`). */
+  readonly excludeGroups: readonly TermGroup[];
   readonly filters: Filters;
   /** Paper keys from `cites:` / `citedby:` (resolved through the id map and graph blocks). */
   readonly cites: readonly string[];
@@ -140,7 +141,7 @@ export function plan(input: string | Query): Plan {
     // A term asked for both anywhere and in the title counts anywhere.
     if (prev === undefined || (prev.titleOnly && !titleOnly)) lex.set(term, { term, titleOnly });
   };
-  const exclude = new Set<string>();
+  const exclude: TermGroup[][] = [];
   const dense: string[] = [];
   const ftsPos: string[] = [];
   const ftsNeg: string[] = [];
@@ -154,15 +155,17 @@ export function plan(input: string | Query): Plan {
   let hasFreeText = false;
   let hasAuthorVenue = false;
 
-  const textTerms = (text: string, titleOnly: boolean, neg: boolean) => {
+  const textTerms = (text: string, titleOnly: boolean) => {
     for (const t of analyze(text)) {
-      if (neg) {
-        // Negating a phrase excludes the phrase (its bigrams), not each of its words.
-        if (t.kind === "bigram" || !text.trim().includes(" ")) exclude.add(t.term);
-      } else {
-        addLex(t.term, titleOnly);
-        if (t.kind === "word" || t.kind === "acronym" || t.kind === "compound") nContentWords++;
-      }
+      addLex(t.term, titleOnly);
+      if (t.kind === "word" || t.kind === "acronym" || t.kind === "compound") nContentWords++;
+    }
+  };
+  const excludeText = (text: string) => {
+    const groups = excludeGroups(text);
+    if (groups.length > 0) exclude.push(groups);
+    else if (rawWords(text).length > 0) {
+      warnings.push(`-"${text}" has only common words and is ignored`);
     }
   };
   const ftsText = (text: string, column: string | null, phrase: boolean): string[] => {
@@ -176,15 +179,17 @@ export function plan(input: string | Query): Plan {
   // Adjacent plain words are analysed together, so they form bigrams ("graph neural").
   let run: string[] = [];
   const flush = () => {
-    if (run.length > 0) textTerms(run.join(" "), false, false);
+    if (run.length > 0) textTerms(run.join(" "), false);
     run = [];
   };
   for (const c of clauses) {
     if (c.kind === "term" && !c.neg) run.push(c.text);
     else flush();
     if (c.kind === "term" || c.kind === "phrase") {
-      if (c.neg || c.kind === "phrase") textTerms(c.text, false, c.neg);
-      (c.neg ? ftsNeg : ftsPos).push(...ftsText(c.text, null, c.kind === "phrase"));
+      if (c.neg) excludeText(c.text);
+      else if (c.kind === "phrase") textTerms(c.text, false);
+      // A negated `self-supervised` is one phrase, not two words to exclude.
+      (c.neg ? ftsNeg : ftsPos).push(...ftsText(c.text, null, c.neg || c.kind === "phrase"));
       if (!c.neg && rawWords(c.text).length > 0) {
         dense.push(c.text);
         hasFreeText = true;
@@ -197,8 +202,11 @@ export function plan(input: string | Query): Plan {
       case "abstract":
       case "topic": {
         // Abstract-only matching is not in the impact index; abstract: and topic: search all text.
-        textTerms(value, field === "title" && !neg, neg);
-        (neg ? ftsNeg : ftsPos).push(...ftsText(value, field === "topic" ? null : field, c.quoted));
+        if (neg) excludeText(value);
+        else textTerms(value, field === "title");
+        (neg ? ftsNeg : ftsPos).push(
+          ...ftsText(value, field === "topic" ? null : field, neg || c.quoted),
+        );
         if (!neg) {
           dense.push(value);
           hasFreeText = true;
@@ -211,7 +219,7 @@ export function plan(input: string | Query): Plan {
           warnings.push(`author:${value} has no usable name`);
           break;
         }
-        if (neg) exclude.add(t);
+        if (neg) exclude.push([[t]]);
         else {
           addLex(t, false);
           hasAuthorVenue = true;
@@ -222,10 +230,9 @@ export function plan(input: string | Query): Plan {
       case "venue": {
         const ts = venueTerms(value);
         if (ts.length === 0) warnings.push(`venue:${value} has no usable words`);
-        for (const t of ts) {
-          if (neg) exclude.add(t);
-          else addLex(t, false);
-        }
+        // A venue is excluded by its whole name, not by each word of it.
+        if (neg && ts.length > 0) exclude.push([ts]);
+        if (!neg) for (const t of ts) addLex(t, false);
         if (!neg && ts.length > 0) hasAuthorVenue = true;
         break;
       }
@@ -300,8 +307,13 @@ export function plan(input: string | Query): Plan {
   const ranked = [...lex.values()].sort(
     (a, b) => score(b) - score(a) || (a.term < b.term ? -1 : 1),
   );
-  if (ranked.length > MAX_LEX_TERMS) warnings.push(`only ${MAX_LEX_TERMS} search terms are used`);
+  if (dropsWords(ranked, MAX_LEX_TERMS)) warnings.push(termCapWarning(MAX_LEX_TERMS));
   const lexTerms = ranked.slice(0, MAX_LEX_TERMS);
+
+  const excluded = capGroups(exclude);
+  if (excluded.dropped) {
+    warnings.push(`only the first ${MAX_EXCLUDE_TERMS} excluded terms are used`);
+  }
 
   const pos = ftsPos.slice(0, MAX_FTS_TOKENS);
   const neg = ftsNeg.slice(0, MAX_FTS_TOKENS);
@@ -320,7 +332,7 @@ export function plan(input: string | Query): Plan {
       hasAuthorVenue ? [] : positive.flatMap((c) => (c.kind === "term" ? [c.text] : [])),
       cls,
     ),
-    excludeTerms: [...exclude],
+    excludeGroups: excluded.groups,
     filters: {
       ...(yearMin !== undefined ? { yearMin } : {}),
       ...(yearMax !== undefined ? { yearMax } : {}),
@@ -336,6 +348,16 @@ export function plan(input: string | Query): Plan {
     warnings,
   };
 }
+
+/**
+ * Whether cutting the ranked terms to `max` loses a word. Losing only bigrams is not worth a
+ * message: every word the visitor typed is still searched.
+ */
+export const dropsWords = (ranked: readonly LexTerm[], max: number): boolean =>
+  ranked.slice(max).some((t) => !t.term.includes(" "));
+
+export const termCapWarning = (max: number): string =>
+  `this search is long, so only its ${max} most specific terms are used`;
 
 /**
  * Which terms fill the MAX_LEX_TERMS slots (each may cost a pack read). Explicit clauses

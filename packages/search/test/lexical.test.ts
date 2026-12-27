@@ -140,7 +140,7 @@ describe("searchLexical", () => {
     const got = await searchLexical(fx.source, fx.handle, p.lexTerms, {
       k: 600,
       maxTails: 99,
-      excludeTerms: p.excludeTerms,
+      excludeGroups: p.excludeGroups,
       accept: (d) => (fx.corpus.docs[d]?.year ?? 0) >= 2020,
     });
     const cache = new Set((await fullList("cach")).map((x) => x.doc));
@@ -150,6 +150,26 @@ describe("searchLexical", () => {
       expect(cache.has(d)).toBe(false);
       expect(fx.corpus.docs[d]?.year).toBeGreaterThanOrEqual(2020);
     }
+  });
+
+  it("excludes a paper only when it has every term of a group", async () => {
+    const run = (excludeGroups: string[][]) =>
+      searchLexical(fx.source, fx.handle, plan("language models").lexTerms, {
+        k: 600,
+        maxTails: 99,
+        excludeGroups,
+      });
+    const docs = async (t: string) => new Set((await fullList(t)).map((x) => x.doc));
+    const [a, b] = [await docs("cach"), await docs("attent")];
+    const both = [...a].filter((d) => b.has(d)).sort((x, y) => x - y);
+    const sorted = (s: ReadonlySet<number>) => [...s].sort((x, y) => x - y);
+    expect(both.length).toBeGreaterThan(0);
+    expect(both.length).toBeLessThan(a.size);
+    expect(sorted((await run([["cach", "attent"]])).excluded)).toEqual(both);
+    expect(sorted((await run([["cach"], ["attent"]])).excluded)).toEqual(
+      sorted(new Set([...a, ...b])),
+    );
+    expect((await run([["cach", "zzzqqq"]])).excluded.size).toBe(0);
   });
 
   it("reports df, including 0 for unknown terms", async () => {
