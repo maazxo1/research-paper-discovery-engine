@@ -16,6 +16,9 @@
  * `--compare <live>,<candidate>` judges a candidate version by the rule of ADR-055 instead: both
  * versions must be in the current deployment (the candidate at 0% of traffic), searches
  * alternate between them, and the result is written to docs/results/cpu-compare.json only.
+ * `--trial <version>` judges the version that serves all visitors, without a second one, and ends
+ * at the first failure; `--steady-ms` then adds searches at a steady high rate. Exit code 1: a limit was
+ * broken, roll back. 2: no limit broken, but too few requests reported. Result: cpu-trial.json.
  * Use `--gap-ms`: the tail drops events above about one a second.
  *
  * `--rerank` also sends the refinement request the page sends after its first results, with the
@@ -48,6 +51,8 @@ export const CPU_P99_GATE_MS = 9;
 const ENDPOINTS = ["/v1/search/embed", "/v1/search/rank", "/v1/search/rerank"] as const;
 /** Just over 2 s: under the Worker's 30 refinements a minute (RERANKS_PER_MINUTE). */
 const RERANK_EVERY_MS = 2100;
+/** Pause between searches of the steady part of a trial. */
+const STEADY_GAP_MS = 150;
 type Endpoint = (typeof ENDPOINTS)[number];
 
 interface Call {
@@ -95,6 +100,8 @@ async function main(): Promise<void> {
       /** Seconds between two refinements (visitors have 1,000 a day). */
       "rerank-every-ms": { type: "string", default: String(RERANK_EVERY_MS) },
       compare: { type: "string" },
+      trial: { type: "string" },
+      "steady-ms": { type: "string", default: "0" },
       worker: { type: "string", default: "rpde" },
       /** "Show ranking details", which the page has off by default. */
       details: { type: "boolean", default: false },
@@ -105,7 +112,8 @@ async function main(): Promise<void> {
   const passes = Number(values.passes);
   const gap = Number(values["gap-ms"]);
   const work = await loadProbeQueries(resolve(values.in), Number(values.n));
-  const versions = values.compare?.split(",") ?? [];
+  const trial = values.trial;
+  const versions = values.compare?.split(",") ?? (trial === undefined ? [] : [trial]);
   if (values.compare !== undefined && versions.length !== 2) {
     throw new Error("--compare needs two version ids: <live>,<candidate>");
   }
@@ -120,7 +128,7 @@ async function main(): Promise<void> {
     const path = String(input);
     const t0 = performance.now();
     const headers = new Headers(init?.headers);
-    if (version !== null) {
+    if (version !== null && trial === undefined) {
       headers.set("cloudflare-workers-version-overrides", `${values.worker}="${version}"`);
     }
     const res = await fetch(base + path, { ...init, headers });
@@ -171,10 +179,17 @@ async function main(): Promise<void> {
   await sleep(8000); // let the tail session connect before the first request
   const samples: Sample[] = [];
   let lastRerank = Number.NEGATIVE_INFINITY;
-  for (let pass = 1; pass <= passes; pass++) {
+  const steadyMs = Number(values["steady-ms"]);
+  let steadyEnd = Number.POSITIVE_INFINITY;
+  let failed = false;
+  for (let pass = 1; !failed && (pass <= passes || performance.now() < steadyEnd); pass++) {
+    const steady = pass > passes;
+    if (steady && steadyMs <= 0) break;
+    if (steady && steadyEnd === Number.POSITIVE_INFINITY) steadyEnd = performance.now() + steadyMs;
     for (const [i, w] of work.entries()) {
+      if (failed || (steady && performance.now() >= steadyEnd)) break;
       // Every query goes to both versions over two passes, and neighbours in time to different ones.
-      version = versions[(i + pass) % 2] ?? null;
+      version = versions[(i + pass) % versions.length] ?? null;
       calls = [];
       fallback = false;
       const query = toApiQuery({ q: w.q, ...(values.details ? { explain: true } : {}) });
@@ -215,9 +230,12 @@ async function main(): Promise<void> {
         error,
         rerank: refined,
       });
-      if (gap > 0) await sleep(gap);
+      failed = trial !== undefined && (error !== null || calls.some((c) => c.failure !== null));
+      if (failed) console.log(`stopped at a failure: ${w.q}: ${error} ${JSON.stringify(calls)}`);
+      // Steady: about 100 searches a minute, under the limit of 300 requests a minute per visitor.
+      if (gap > 0) await sleep(steady ? STEADY_GAP_MS : gap);
     }
-    console.log(`pass ${pass}: ${work.length} searches`);
+    console.log(`pass ${pass}${steady ? " (steady)" : ""}: ${samples.length} searches so far`);
   }
   await sleep(10_000); // tail events arrive a few seconds after the response
   stopTail(tail.proc);
@@ -225,6 +243,15 @@ async function main(): Promise<void> {
   if (values.compare !== undefined) {
     const [live, candidate] = versions as [string, string];
     await compare(live, candidate, samples, tail.events);
+    return;
+  }
+  if (trial !== undefined) {
+    const run = versionRun(trial, samples, tail.events);
+    const gate = cpuGate(run, null);
+    const out = { when: new Date().toISOString(), candidate: run, gate };
+    await writeFile(join(REPO, "docs/results/cpu-trial.json"), `${JSON.stringify(out, null, 1)}\n`);
+    printRuns([["trial", run]], gate);
+    process.exitCode = gate.pass ? 0 : gate.broken ? 1 : 2;
     return;
   }
   const summary = summarize(base, samples, tail.events, passes, gap, values.rerank, values.details);
@@ -276,8 +303,22 @@ async function compare(
   const gate = cpuGate(candidate, live);
   const out = { when: new Date().toISOString(), live, candidate, gate };
   await writeFile(join(REPO, "docs/results/cpu-compare.json"), `${JSON.stringify(out, null, 1)}\n`);
-  for (const v of [live, candidate]) {
-    console.log(`${v === live ? "live     " : "candidate"} ${v.id}  ${v.searches} searches`);
+  printRuns(
+    [
+      ["live", live],
+      ["candidate", candidate],
+    ],
+    gate,
+  );
+  if (!gate.pass) process.exitCode = 1;
+}
+
+function printRuns(
+  runs: readonly (readonly [string, ReturnType<typeof versionRun>])[],
+  gate: ReturnType<typeof cpuGate>,
+): void {
+  for (const [name, v] of runs) {
+    console.log(`${name.padEnd(9)} ${v.id}  ${v.searches} searches`);
     for (const [p, d] of Object.entries(v.cpu)) {
       console.log(`  ${p}: ${fmt(d, " ms")} of ${v.requests[p]} requests`);
     }
@@ -288,7 +329,6 @@ async function compare(
   for (const c of gate.checks) {
     console.log(`${c.pass ? "pass" : "FAIL"}  ${c.name}: ${c.value} (${c.limit})`);
   }
-  if (!gate.pass) process.exitCode = 1;
 }
 
 type Summary = ReturnType<typeof summarize>;

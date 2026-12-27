@@ -31,6 +31,16 @@ describe("the CPU pass rule (ADR-055)", () => {
     expect(cpuGate(run(cpu(400, 3), { stopped: 1 }), live).pass).toBe(false);
     expect(cpuGate(run(cpu(400, 3), { failedSearches: 1 }), live).pass).toBe(false);
   });
+  it("judges a trial at full traffic without a second version", () => {
+    expect(cpuGate(run(cpu(300, 5)), null)).toMatchObject({ pass: true, broken: false });
+    expect(cpuGate(run(cpu(300, 6)), null)).toMatchObject({ pass: false, broken: true });
+    expect(cpuGate(run(cpu(300, 3, 40, 10)), null)).toMatchObject({ pass: false, broken: true });
+    expect(cpuGate(run([]), null)).toMatchObject({ pass: false, broken: true });
+  });
+  it("tells too little data from a broken limit", () => {
+    expect(cpuGate(run(cpu(100, 3)), null)).toMatchObject({ pass: false, broken: false });
+    expect(cpuGate(run(cpu(100, 3), { stopped: 1 }), null)).toMatchObject({ broken: true });
+  });
   it("refuses too few reported requests, of either version", () => {
     expect(cpuGate(run(cpu(299, 3)), run(cpu(400, 3))).pass).toBe(false);
     expect(cpuGate(run(cpu(400, 3)), run(cpu(10, 3))).pass).toBe(false);
