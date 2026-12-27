@@ -9,6 +9,7 @@
   },
   "scripts": {
     "dev": "wrangler dev --assets public --var ENVIRONMENT:development",
+    "dev:sample": "tsx ../web/e2e/prepare-site.ts && wrangler d1 migrations apply rpde-db --local && wrangler dev --assets ../web/e2e/.site --local --var ENVIRONMENT:development",
     "deploy:site": "node scripts/deploy.mjs",
     "types": "wrangler types --strict-vars=false",
     "typecheck": "tsc --noEmit",
