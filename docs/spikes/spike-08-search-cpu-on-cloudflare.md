@@ -10,7 +10,7 @@ The Phase 2 exit check (`docs/results/cloudflare-exit-check.md`) failed: Worker 
 
 Every failure was Cloudflare **error 1102 (Worker exceeded resource limits)**, returned as `503` with the plain-text body `error code: 1102`. `wrangler tail` reports the matching outcome `exceededCpu`. Failures cluster in the second pass. That fits a spiral: an isolate that goes over the limit is killed, the next search lands on a fresh isolate, which must load the manifest, centroids and feature chunks as well, so it also goes over.
 
-## Step 1: fix what profiling found on this PC (commit `1e91cdc`)
+## Step 1: fix what profiling found on this PC (commit `6ed0b13`)
 
 `tools/eval-runner/src/profile.ts` times each stage of the served path over the real index, held in memory:
 
