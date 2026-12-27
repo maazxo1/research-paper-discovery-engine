@@ -586,5 +586,13 @@
   **Passed.** Both runs count together, because ADR-052's version had passed one run and failed the next: 197 rank samples, none above 8 ms.
 - **Consequences:** + no ranking code changed, so results are the same. + a change to the route is warmed without touching the warm-up. − the start-up searches must not reach anything global scope forbids; a test checks random values, timers and warnings. − start-up grows by about 45 ms of its 1 second.
 
+## ADR-054: Common words are looked up only in the new papers near the query
+- **Status:** Accepted · 2026-12-27 (amends the match guard of ADR-022 and ADR-040).
+- **Context:** The match guard skips the keyword search over new papers when the query's words are too common, to protect the 5M rows D1 may read a day. With 424 new papers live, it already skipped 3 of 6 searches for the exact title of a new paper, which then came 4th, 8th and 18th. With a full week of 6,000 papers it would skip nearly every search.
+- **Measured on the live database:** the any-word query read 1,202 rows for "large language model agents" and 1,141 for "video generation diffusion models", about three per match. Requiring every word read 36 and 18.
+- **Decision:** above the guard, only the 20 new papers nearest to the query vector are checked for every word of the query. The reads no longer depend on the size of the delta. Such a paper joins the keyword list only if it also has a place in the merged vector list: in a common query, having every word is weak evidence, and nothing here has been tested for letting many new papers onto the first page.
+- **Consequences:** + a new paper's exact title finds it by words and by meaning. + the guard no longer turns the feature off as papers arrive. − for common words, a new paper that vector search does not find stays out. − without a query vector (budget used up, `GET /v1/search`) the step is still skipped.
+- **Rejected:** *every word, over all new papers* (cheap now, but reads grow with the delta, and a common query could fill a page with new papers); *a higher guard* (at 1,200 rows a search, 4,000 searches use up the day).
+
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).

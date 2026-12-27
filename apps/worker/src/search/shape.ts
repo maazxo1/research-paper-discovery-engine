@@ -88,12 +88,21 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
   const { idx, params: p, plan, filter, candidates: c, degraded } = s;
   const { handle, hot } = idx;
 
+  // New papers by meaning. Their scores compare with the base candidates' only when the
+  // browser sent those scores (older pages do not).
+  const denseScores = c.signals?.dense?.scores;
+  const near =
+    c.dense !== null && c.deltaDense !== null && denseScores !== undefined ? c.deltaDense : null;
+
   const { db } = s;
   const deltaP: Promise<DeltaResult | null> =
     db === null
       ? Promise.resolve(null)
       : s
-          .time("delta", searchDelta(db, plan, c.df, handle.manifest.corpus.n_docs, filter))
+          .time(
+            "delta",
+            searchDelta(db, plan, c.df, handle.manifest.corpus.n_docs, filter, near?.ids),
+          )
           .then((d) => {
             if (d.skipped === "guard") degraded.add("delta_lexical");
             return d;
@@ -103,12 +112,6 @@ export async function rankAndShape(s: ShapeInput): Promise<Record<string, unknow
             degraded.add("delta");
             return null;
           });
-
-  // New papers by meaning. Their scores compare with the base candidates' only when the
-  // browser sent those scores (older pages do not).
-  const denseScores = c.signals?.dense?.scores;
-  const near =
-    c.dense !== null && c.deltaDense !== null && denseScores !== undefined ? c.deltaDense : null;
   const nearP: Promise<DeltaResult | null> =
     near === null || db === null
       ? Promise.resolve(null)

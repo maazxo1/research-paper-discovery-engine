@@ -2,6 +2,7 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { decodeBase64, decodeVectorB64 } from "@rpde/codecs";
 import { idKey, writeIdMap } from "@rpde/index-format";
+import { plan as makePlan } from "@rpde/query-parser";
 import { DELTA_ID_BASE } from "@rpde/search";
 import { beforeEach, describe, expect, it } from "vitest";
 import { budget } from "../src/budget.js";
@@ -12,8 +13,9 @@ import { resetIndexState } from "../src/index-state.js";
 import { type ArxivPaper, cleanText, PAGE_SIZE, pageUrl, parseFeed } from "../src/ingest/arxiv.js";
 import { LAG_DAYS, lastStart, MAX_FAILS, nextSweep } from "../src/ingest/harvest.js";
 import { type TickDeps, tick } from "../src/ingest/scheduled.js";
-import { resetDeltaCount } from "../src/search/delta.js";
+import { resetDeltaCount, searchDelta } from "../src/search/delta.js";
 import { mergeByScore, resetDeltaDense, searchDeltaDense } from "../src/search/delta-dense.js";
+import type { DocFilter } from "../src/search/filters.js";
 import REAL_PAGE from "./fixtures/arxiv-page.xml?raw";
 
 const DAY = 86_400_000;
@@ -382,6 +384,38 @@ describe("new papers in vector search", () => {
     };
     expect(await found("what is quorbatic retrieval")).toEqual(["Quorbatic lattices"]);
     expect((await found("quorbatic")).length).toBe(2);
+  });
+
+  it("checks only the vector side's papers when the query's words are very common", async () => {
+    await watermarkAt(NOW - DAY);
+    const list = [
+      { arxivId: "2612.00001", title: "Quorbatic lattices", abstract: "On retrieval." },
+      { arxivId: "2612.00002", title: "Quorbatic kitchens", abstract: "On cooking." },
+      { arxivId: "2612.00003", title: "Quorbatic retrieval", abstract: "Again." },
+    ];
+    await runUntilIdle(fake(serve(list)));
+    const plan = makePlan("quorbatic retrieval");
+    const common = new Map([["quorbat", 900_000]]);
+    const [first, second, third] = [1, 2, 3].map((i) => DELTA_ID_BASE + i) as [
+      number,
+      number,
+      number,
+    ];
+    const search = (near: number[], f: DocFilter = { excludeRetracted: true }) =>
+      searchDelta(env.DB, plan, common, 10_000, f, near);
+
+    // Both words are needed, and the third paper, which has them, was not near the query.
+    const r = await search([first, second]);
+    expect(r).toMatchObject({ ids: [first], full: new Set() });
+    expect(r.rowsRead).toBeLessThan(20);
+    // The title counts for more than the abstract.
+    expect((await search([first, second, third])).ids).toEqual([third, first]);
+    expect((await search([first], { excludeRetracted: true, yearMax: 2020 })).ids).toEqual([]);
+    expect((await search([])).skipped).toBe("guard");
+    // A rarer query still searches every new paper.
+    const rare = await searchDelta(env.DB, plan, new Map(), 10_000, { excludeRetracted: true });
+    expect(rare.ids).toHaveLength(3);
+    expect(rare.full).toEqual(new Set([first, third]));
   });
 
   it("reads the text of new papers only for the page shown, and does without on failure", async () => {

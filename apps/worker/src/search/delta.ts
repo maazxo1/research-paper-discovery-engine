@@ -5,8 +5,10 @@
  * Receiving 50 abstracts per search cost more CPU on Cloudflare than ranking did (ADR-050).
  * Read-budget controls:
  * - no query at all while the delta is empty (the count is one row, cached per isolate);
- * - the match guard: estimated matches = Σ df_base(t) / N_base × N_delta; above 150 the query is
- *   skipped (`degraded: ["delta_lexical"]`);
+ * - the match guard: estimated matches = Σ df_base(t) / N_base × N_delta. Above 150, only the new
+ *   papers the vector side found are checked for the query's words (ADR-054). That reads a few
+ *   dozen rows however large the delta is; without such papers the query is skipped
+ *   (`degraded: ["delta_lexical"]`);
  * - `rows_read` of every query is logged for the daily budget alert.
  */
 import type { Plan } from "@rpde/query-parser";
@@ -125,6 +127,8 @@ export async function searchDelta(
   df: ReadonlyMap<string, number>,
   nBase: number,
   f: DocFilter,
+  /** New papers near the query vector (`delta-dense.ts`). */
+  near: readonly number[] = [],
 ): Promise<DeltaResult> {
   const none = (skipped: NonNullable<DeltaResult["skipped"]>): DeltaResult => ({
     ids: [],
@@ -135,7 +139,23 @@ export async function searchDelta(
   if (plan.fts === null) return none("no-terms");
   const nDelta = await deltaCount(db);
   if (nDelta === 0) return none("empty");
-  if (estimateMatches(df, nBase, nDelta) > MATCH_GUARD) return none("guard");
+  if (estimateMatches(df, nBase, nDelta) > MATCH_GUARD) {
+    if (near.length === 0) return none("guard");
+    // Every word of a common query is weak evidence: `full` stays empty, so these papers also
+    // need a place in the merged vector list.
+    return readIds(
+      db,
+      `SELECT p.id, p.field, p.subfield
+       FROM json_each(?1) j
+       JOIN delta_fts ON delta_fts.rowid = j.value
+       JOIN delta_papers p ON p.id = j.value
+       WHERE delta_fts MATCH ?7 AND ${FILTER_SQL}
+       ORDER BY bm25(delta_fts, 3.0, 1.0, 0.5)`,
+      JSON.stringify(near),
+      f,
+      [plan.ftsAll],
+    );
+  }
 
   return readIds(
     db,

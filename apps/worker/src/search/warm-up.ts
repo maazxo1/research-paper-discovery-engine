@@ -72,6 +72,8 @@ function madeUpDb(): D1Database {
 
 /** A rank request body as the browser sends it: about 300 keyword and 100 vector candidates. */
 function requestBody(t: WarmUpTarget, q: string, round: number, withNew: boolean): string {
+  // Rare and common words: they take different ways through the new papers (ADR-054).
+  const share = round % 2 === 0 ? 0.001 : 0.4;
   let x = round + 1;
   const ids = (n: number): number[] => {
     const out = new Set<number>();
@@ -97,7 +99,7 @@ function requestBody(t: WarmUpTarget, q: string, round: number, withNew: boolean
       q
         .toLowerCase()
         .split(" ")
-        .map((w, i) => [w, 900 * (i + 1)]),
+        .map((w, i) => [w, Math.round(share * t.nDocs) + i]),
     ),
     pins: [],
     degraded: [],
