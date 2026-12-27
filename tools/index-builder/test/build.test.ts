@@ -24,8 +24,6 @@ import {
   parsePaperKey,
   paths,
   readCentroids,
-  readSuggest,
-  suggestPrefix,
   TailFileReader,
 } from "@rpde/index-format";
 import { analyze, authorTerm, TOKENIZER_VERSION, venueTerms } from "@rpde/tokenizer";
@@ -350,22 +348,9 @@ describe("stores", () => {
     expect(recent.count).toBeLessThanOrEqual(expected);
   });
 
-  it("suggest: every titled paper is in its prefix partition, heaviest first", () => {
-    const index = JSON.parse(new TextDecoder().decode(file("idx/v3/suggest/index.json"))) as {
-      prefixes: string[];
-    };
-    const seen = new Set<number>();
-    for (const p of index.prefixes) {
-      const list = readSuggest(file(paths.suggest(3, p)), { verify: true });
-      for (let i = 0; i < list.length; i++) {
-        const s = list[i];
-        if (s === undefined) continue;
-        expect(suggestPrefix(s.label)).toBe(p);
-        if (i > 0) expect(s.weight).toBeLessThanOrEqual(list[i - 1]?.weight ?? 0);
-        seen.add(s.ref);
-      }
-    }
-    expect(seen.size).toBe(input.docs.length);
+  it("ships no file that the app does not read (ADR-062)", () => {
+    const dirs = new Set(out.files.map((f) => f.path.split("/")[2]));
+    expect(dirs.has("suggest")).toBe(false);
   });
 
   it("vector files slice the cluster-major arrays exactly", () => {

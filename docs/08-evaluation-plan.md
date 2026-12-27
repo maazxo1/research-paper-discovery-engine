@@ -71,21 +71,99 @@ Two kinds of claims need evidence:
 Candidates available both on Workers AI and as open weights: `bge-m3`, `qwen3-embedding-0.6b`, `embeddinggemma-300m`. Protocol: a 100k-paper sub-corpus containing all LitSearch gold papers, dense exact retrieval. Report R@20 / nDCG@10, neurons per 1k queries, dimension (index size), and local-GPU embedding throughput. **Selection: quality first, then index size, then neurons.** The decision is recorded as ADR-009 / ADR-030: Qwen3-Embedding-0.6B, R@20 0.692 vs 0.613 for bge-m3 (p_Holm 0.0002) at the same index size ([results](results/embedder-bakeoff.md)). Because the bake-off ran on the LitSearch queries, LitSearch numbers after the switch are not strictly held out; the report says so.
 
 ## 6. Storage-engine experiments
-| Experiment | Variables | Output |
+Run on 2026-12-27 with `pnpm --filter @rpde/eval-runner storage <name>` (`tools/eval-runner/src/storage.ts`); one file each in `docs/results/storage-*.json`. Quality is LitSearch, 597 questions. Differences are in nDCG@10 against the first or served row, with a 95% paired bootstrap interval. Experiments that need another index use the 98,821-paper sample ("sample"); those that only read the served index in another way use all 1,044,636 papers ("full"). LitSearch is test data (§2), so these rows explain the design; no setting was changed because of them.
+
+| Experiment | Finding | Served setting |
 |---|---|---|
-| Postings compression | varint vs BP128, segment sizes | bits/posting, decode ns/posting (Node + workerd) |
-| Impact quantisation | 6/8/10-bit | nDCG delta vs float, size |
-| Static pruning | prune df threshold {5k, 20k, 50k, ∞}, keep {5k, 20k} | nDCG vs size vs work units |
-| Early termination | work-unit budget {50k … 400k} | nDCG vs CPU curve |
-| IVF | docs per cluster {244, 488, 976}, nprobe {8 … 32}, probe space {PCA-128, PCA-256, full}, code {1-bit, 2-bit} | 10@100, 100@100 and LitSearch gold R@20 vs CPU vs bytes (Pareto plot; first results in doc 04 §8.1) |
-| Doc-ID ordering | random vs topic-clustered | postings size, block fetches per query |
-| Block size | 256/512/1024 docs | fetch count vs bytes per paper page |
-| Read path (ADR-025) | pack size {32, 64, 96 KB}, head cap {4, 8, 16 KB}, nprobe {6, 8, 10} | Worker reads, bytes and Cloudflare `cpuTime` per search vs nDCG@10 (re-runs the spike 02 harness on the real index) |
-| Hot-set load | the whole feature file, prefetched by the embed request (ADR-049) | cold-isolate `cpuTime` of embed and rank, failed requests |
+| Postings compression (`postings-compression.json`) | BP128 saves almost nothing over varints, because impact order cuts lists into short segments | BP128 |
+| Impact precision | 6 bits rank as well as floating point and save 19% of posting bytes | 8 bits |
+| Static pruning | Keeping 20,000 postings of common words costs nothing measurable and scores 26% fewer postings; keeping 1,000 clearly hurts | 20,000 |
+| Early stop | Quality falls below 100,000 postings a search. The capped heads and two tails never reach 100,000, so the browser's limit of 200,000 is only a safety net | 200,000 |
+| Paper order | Topic order hardly shrinks postings (1%), but a result page opens 3 times fewer card files | topic |
+| Block size | 256 papers would halve a paper page's download, but bring the index to about 22,000 files, over the limit of 20,000 | 512 |
+| Pack size | 32 KB packs give identical results for half the download, but about 30,700 files at 1M papers, also over the limit | 96 KB |
+| Head size | 4 KB scores 43% fewer postings without a measurable nDCG loss, but R@20 falls by 0.03; 16 KB gains nothing measurable | 8 KB |
+| Clusters opened | Quality rises steeply up to 16 and slowly after (32 adds 0.009 for half as much again to download); the distance rule matches a fixed 16 with slightly fewer bytes | up to 24 by distance (ADR-048) |
+
+**What limits this design is the number of files, not bytes.** Workers Free allows 20,000 files a version, and the index has 15,849. Smaller packs and blocks would both make pages lighter. 64 KB packs would just fit (about 18,700 files) and leave no room to grow. Merging small files into larger ones read by byte range may be a way out. It is future work, and whether static assets serve byte ranges reliably is not tested.
+
+**Impact precision** (sample, every posting scored; floating point: nDCG@10 0.358, R@20 0.565)
+
+| Bits | R@20 | nDCG@10 | Difference | Postings | Bits per posting |
+|---|---|---|---|---|---|
+| 6 | 0.569 | 0.357 | -0.0009 (-0.0045 to +0.0026) | 22.2 MB | 15.18 |
+| 8 | 0.569 | 0.356 | -0.0021 (-0.0052 to +0.0006) | 27.5 MB | 18.86 |
+| 10 | 0.565 | 0.358 | +0.0001 (+0.0000 to +0.0002) | 34.8 MB | 23.84 |
+
+**Static pruning** (sample): terms in more than *threshold* papers keep their *keep* best postings
+
+| Threshold | Keep | R@20 | nDCG@10 | Difference | Postings | Scored per search |
+|---|---|---|---|---|---|---|
+| none | all | 0.569 | 0.356 | +0.0000 (+0.0000 to +0.0000) | 27.5 MB | 143,045 |
+| 50,000 | 20,000 | 0.569 | 0.357 | +0.0008 (-0.0011 to +0.0027) | 27.5 MB | 140,824 |
+| 20,000 | 20,000 | 0.560 | 0.358 | +0.0019 (-0.0042 to +0.0082) | 27 MB | 106,362 |
+| 20,000 | 5,000 | 0.563 | 0.353 | -0.0027 (-0.0122 to +0.0072) | 26.4 MB | 72,518 |
+| 5,000 | 5,000 | 0.532 | 0.343 | -0.0132 (-0.0264 to +0.0005) | 24.4 MB | 44,604 |
+| 5,000 | 1,000 | 0.469 | 0.297 | -0.0587 (-0.0774 to -0.0387) | 22.2 MB | 16,738 |
+
+**Early stop** (full, keyword search only)
+
+| Limit | R@20 | nDCG@10 | Difference | Scored | Time p50 / p99 |
+|---|---|---|---|---|---|
+| 5,000 | 0.208 | 0.118 | -0.0750 (-0.0961 to -0.0552) | 5,174 | 0.4 / 2.0 ms |
+| 10,000 | 0.232 | 0.131 | -0.0630 (-0.0828 to -0.0447) | 10,242 | 0.5 / 1.8 ms |
+| 25,000 | 0.278 | 0.158 | -0.0359 (-0.0524 to -0.0207) | 25,548 | 0.9 / 2.6 ms |
+| 50,000 | 0.303 | 0.176 | -0.0174 (-0.0301 to -0.0056) | 51,021 | 1.9 / 3.9 ms |
+| 100,000 | 0.321 | 0.194 | +0.0000 (+0.0000 to +0.0000) | 75,292 | 2.8 / 5.5 ms |
+| 200,000 | 0.321 | 0.194 | +0.0000 (+0.0000 to +0.0000) | 75,292 | 2.8 / 5.7 ms |
+| 400,000 | 0.321 | 0.194 | +0.0000 (+0.0000 to +0.0000) | 75,292 | 2.8 / 5.4 ms |
+| none | 0.321 | 0.194 | +0.0000 (+0.0000 to +0.0000) | 75,292 | 2.8 / 5.8 ms |
+
+**Paper order** (postings: sample; result pages: full)
+
+| Order | Bits per posting | Card files per 20 results |
+|---|---|---|
+| topic | 18.86 | 6.59 |
+| year | 19.06 | - |
+| random | 19.13 | 19.9 |
+
+**Block size** (sizes: sample; result pages: full)
+
+| Papers per file | Paper page | Files per result page | Result page | Files at 1M papers, 3 stores |
+|---|---|---|---|---|
+| 256 | 183 KB | 8 | 642 KB | 12,243 |
+| 512 | 365 KB | 6.6 | 1,056 KB | 6,123 |
+| 1,024 | 729 KB | 5.6 | 1,805 KB | 3,063 |
+
+**Word-index files** (sample, keyword search only)
+
+| Pack | Head | R@20 | nDCG@10 | Difference | Files | Read per search | Scored |
+|---|---|---|---|---|---|---|---|
+| 96 KB | 8 KB | 0.552 | 0.349 | +0.0000 (+0.0000 to +0.0000) | 711 | 1,001 KB | 57,682 |
+| 32 KB | 8 KB | 0.552 | 0.349 | +0.0000 (+0.0000 to +0.0000) | 2,514 | 498 KB | 57,682 |
+| 64 KB | 8 KB | 0.552 | 0.349 | +0.0000 (+0.0000 to +0.0000) | 1,053 | 771 KB | 57,682 |
+| 96 KB | 4 KB | 0.522 | 0.349 | -0.0004 (-0.0116 to +0.0105) | 686 | 967 KB | 32,892 |
+| 96 KB | 16 KB | 0.562 | 0.358 | +0.0083 (-0.0031 to +0.0188) | 729 | 1,024 KB | 92,354 |
+
+**Clusters opened** (full, both searches fused)
+
+| Clusters | R@20 | nDCG@10 | Difference | Reads | Read per search |
+|---|---|---|---|---|---|
+| by distance (served) | 0.535 | 0.321 | +0.0000 (+0.0000 to +0.0000) | 29.1 | 2,001 KB |
+| 4 | 0.447 | 0.266 | -0.0550 (-0.0742 to -0.0359) | 17.9 | 1,292 KB |
+| 6 | 0.472 | 0.286 | -0.0350 (-0.0508 to -0.0201) | 19.9 | 1,422 KB |
+| 8 | 0.494 | 0.300 | -0.0211 (-0.0340 to -0.0101) | 21.9 | 1,552 KB |
+| 10 | 0.508 | 0.305 | -0.0159 (-0.0284 to -0.0048) | 23.9 | 1,682 KB |
+| 16 | 0.538 | 0.320 | -0.0005 (-0.0085 to +0.0067) | 29.9 | 2,061 KB |
+| 24 | 0.545 | 0.326 | +0.0048 (-0.0009 to +0.0115) | 37.9 | 2,564 KB |
+| 32 | 0.552 | 0.330 | +0.0087 (+0.0014 to +0.0168) | 45.9 | 3,062 KB |
+
+The vector index itself (docs per cluster, code width) is in doc 04 §8.1, and recall against bytes in `ivf-recall.json`. The feature file's loading was measured live (ADR-049, ADR-054).
 
 ## 7. Serving and load tests
 - **Local:** `tools/bench` runs the search handler in workerd (`wrangler dev`) over 1,000 replayed queries and records work units and CPU time.
-- **Production (gentle):** k6 at ≤ 5 RPS for 10 minutes (~3k requests, 3% of the daily cap) from 2 regions. Cold vs warm isolates. Report latency CDFs per stage, `cpuTime` from logs and subrequest counts.
+- **Load (ADR-060):** `pnpm --filter @rpde/web load` sends 2 searches a second for 10 minutes, whatever the server does. Results in `load-local.json` and `load-live.json`: no failure in 1,200 searches each; new query vectors miss the 600 ms limit in both.
+- **Outage drill:** `apps/worker/test/outage.test.ts` takes Workers AI, D1, the budget object and the rate limiter down, one at a time and together. Search and paper pages still answer.
 - **Budget simulation:** replay a synthetic day (40k searches, 20 deep runs, 1.5k new papers) against the BudgetDO logic in tests, and assert that no bucket overruns and the degradation order is correct.
 
 ## 8. Online metrics (not planned)

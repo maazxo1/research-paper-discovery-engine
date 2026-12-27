@@ -319,6 +319,12 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@26.6.12)(jsdom@31.3.0)(vite@8.4.6(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16))
 
+  tools/ai-proxy:
+    devDependencies:
+      wrangler:
+        specifier: ^4.177.0
+        version: 4.177.0(@types/node@26.6.12)(vitest@5.1.2(@types/node@26.6.12)(jsdom@31.3.0)(vite@8.4.6(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)))
+
   tools/bench:
     dependencies:
       '@rpde/codecs':
@@ -352,6 +358,9 @@ importers:
 
   tools/eval-runner:
     dependencies:
+      '@rpde/codecs':
+        specifier: workspace:*
+        version: link:../../packages/codecs
       '@rpde/index-access':
         specifier: workspace:*
         version: link:../../packages/index-access

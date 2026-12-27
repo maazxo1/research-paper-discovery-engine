@@ -1,0 +1,53 @@
+\section{Inverted index}\label{sec:lexical}
+The inverted index has \NTerms{} terms and \NPostings{} million postings. Text is folded, split and
+stemmed with rules for scientific writing: \texttt{GPT-4} is indexed as \texttt{gpt}, \texttt{4} and
+\texttt{gpt4}, plural acronyms lose their \emph{s}, and pairs of neighbouring words are indexed when
+at least ten papers contain them. Browser, server and builder share one tokenizer.
+
+\subsection{Precomputed impacts}
+Scores follow BM25F~\cite{bm25f}, with the title weighted three times as much as the abstract:
+\[
+\widetilde{tf}(t,d)=\sum_{f}\frac{w_f\,tf_f(t,d)}{1-b+b\,\ell_f(d)/\overline{\ell_f}},\qquad
+\mathrm{impact}(t,d)=\mathrm{idf}(t)\,\frac{\widetilde{tf}(t,d)\,(k_1+1)}{\widetilde{tf}(t,d)+k_1}
+\]
+with $k_1=1.2$ and $b=0.75$. All of this is known when the index is built, so each posting stores
+only the final score, rounded to one byte. A search adds up small integers. On the sample, rounding
+did not change the LitSearch results measurably.
+
+Postings are ordered by impact, not by paper~\cite{anhmoffat}. A list is a series of segments, each
+holding the papers that share one impact value:
+\begin{lstlisting}
+varint n_segments
+repeat, highest impact first:
+  u8 impact | varint count | paper ids as gaps | one title bit per paper
+\end{lstlisting}
+The title bits tell the ranker which query words occur in a title, without reading any text.
+
+\subsection{Heads, tails and pruning}
+The best 8~KB of every list, its \emph{head}, is stored in one of \NPacks{} pack files (median
+\PackMedianKB~KB) chosen by the term's hash. The rest goes to a \emph{tail} file. A search reads the
+heads of all terms at once, merges segments from high impact to low, and stops when no unread
+segment can still bring a paper into the top 300. It reads at most two tails. Terms in more than
+20{,}000 papers keep only their 20{,}000 best postings~\cite{carmel}, which removed \NPruned{} million
+postings. On the sample, pruning changed nDCG@10 by less than 0.01.
+
+\subsection{Experiment: compressing the postings}
+Paper ids are stored as gaps. The format packs them in groups of 128 with a common bit
+width (BP128~\cite{lemire}); a group that is not full falls back to one variable-length
+integer (varint) per gap. Table~\ref{tab:postings} compares it with varints alone, on
+\PostingsLists{} posting lists from \PostingsPacks{} evenly spaced pack files of the deployed index.
+
+\begin{table}[ht]
+\centering
+\caption{Bits per posting and decoding time per posting (Node on a desktop). Uncompressed ids need
+32 bits.}
+\label{tab:postings}
+\small\input{generated/postings.tex}
+\end{table}
+
+\noindent The result was a surprise. Varints need \BitsVarint{} bits per posting and BP128
+\BitsBp{}, so \textbf{bit packing saves almost nothing here}. Ordering by impact cuts each list into
+many short segments, and \ShortSegmentShare{} of these postings sit in segments of fewer than 128
+papers, where both encodings are the same. Impact ordering makes early stopping possible and pays
+for it with long gaps. A future version could drop BP128 or group neighbouring impact
+values into one segment.

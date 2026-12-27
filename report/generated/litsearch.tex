@@ -1,0 +1,12 @@
+\begin{tabular}{lrrrrrr}
+\toprule
+System & R@20 & nDCG@10 & R@100 & R@20 & nDCG@10 & R@100 \\
+\midrule
+Keywords & 0.552 & 0.349 & 0.703 & 0.321 & 0.194 & 0.462 \\
+Vectors, exact (reference) & 0.694 & 0.471 & 0.834 & 0.591 & 0.371 & 0.720 \\
+Vectors, clustered index & 0.611 & 0.419 & 0.722 & 0.518 & 0.331 & 0.654 \\
+Keywords and vectors, fused & 0.632 & 0.442 & 0.800 & 0.535 & 0.321 & 0.682 \\
+Fused, then the learned ranker (served) & 0.663 & 0.464 & 0.806 & 0.546 & 0.354 & 0.703 \\
+Served, plus citation expansion & 0.663 & 0.464 & 0.836 & 0.546 & 0.354 & 0.739 \\
+\bottomrule
+\end{tabular}

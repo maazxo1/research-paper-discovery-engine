@@ -37,13 +37,13 @@ jobs:
       # publishers' abstracts, so it must never be this (public) one (doc 05 §9).
       GH_REPO: ${{ vars.STATE_REPO }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Install
         run: |
           pnpm install --frozen-lockfile
@@ -58,7 +58,11 @@ jobs:
           [ -n "$GH_REPO" ] && [ "$GH_REPO" != "$GITHUB_REPOSITORY" ]
           [ "$(gh repo view "$GH_REPO" --json visibility --jq .visibility)" = PRIVATE ]
           live=$(curl -fsS "$SITE_URL/idx/manifest.json" | jq -er .index_version)
-          echo "NEXT=$((live + 1))" >> "$GITHUB_ENV"
+          # Browsers cache /idx/vN forever, so a number may never name two builds: not after a
+          # rollback, and not when a failed run is repeated (ADR-061).
+          next=$((1000 + 10 * GITHUB_RUN_NUMBER + GITHUB_RUN_ATTEMPT))
+          [ "$GITHUB_RUN_ATTEMPT" -lt 10 ] && [ "$next" -gt "$live" ]
+          echo "NEXT=$next" >> "$GITHUB_ENV"
           mkdir -p state out/live
           gh release download "index-v$live" --dir state
           cat state/state.tar.part-* | tar -x -C out/live
@@ -83,6 +87,11 @@ jobs:
             --index-version "$NEXT" --snapshot "weekly-$(date -u +%F)"
       - name: Quality gate
         run: uv run --project pipeline --no-sync rpde weekly check --base out/live --out out/next --site out/site
+      - name: Free the space of finished inputs
+        # The runner promises 14 GB. What stays in out/next is stored after the deploy.
+        run: |
+          rm -r out/live out/next/arrays out/next/docs.parquet out/next/graph.parquet
+          df -h .
       - name: Assemble the site
         run: |
           pnpm --filter @rpde/web build
@@ -117,7 +126,10 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: uv run --project pipeline --no-sync rpde weekly purge --out out/next --index-version "$NEXT"
+        # Safe to repeat: if it stops halfway, the runbook (doc 09 §7) runs it again.
+        run: |
+          uv run --project pipeline --no-sync rpde weekly purge --out out/next \
+            --index-version "$NEXT" --site-url "$SITE_URL"
       - name: Queue recent journal papers
         if: env.DEPLOY == 'true'
         env:

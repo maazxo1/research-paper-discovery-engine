@@ -1,0 +1,17 @@
+\begin{tabular}{ll}
+\toprule
+Query & Plan \\
+\midrule
+Keyword search over new papers & \texttt{\small SCAN delta\_fts VIRTUAL TABLE INDEX 0:M3} \\
+ & \texttt{\small SEARCH p USING INTEGER PRIMARY KEY (rowid=?)} \\
+ & \texttt{\small USE TEMP B-TREE FOR ORDER BY} \\
+Cards of the nearest new papers & \texttt{\small SEARCH p USING INTEGER PRIMARY KEY (rowid=?)} \\
+ & \texttt{\small LIST SUBQUERY 1} \\
+ & \texttt{\small SCAN json\_each VIRTUAL TABLE INDEX 1:} \\
+Next papers to embed & \texttt{\small SCAN delta\_papers USING INDEX ix\_delta\_embed} \\
+Is this arXiv paper known? & \texttt{\small SEARCH delta\_papers USING COVERING INDEX ux\_delta\_arxiv (arxiv\_id=?)} \\
+ & \texttt{\small LIST SUBQUERY 1} \\
+ & \texttt{\small SCAN json\_each VIRTUAL TABLE INDEX 1:} \\
+Cached query vector & \texttt{\small SEARCH query\_embed\_cache USING PRIMARY KEY (key=?)} \\
+\bottomrule
+\end{tabular}

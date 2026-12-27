@@ -1,0 +1,47 @@
+\section{Evaluation}\label{sec:evaluation}
+\subsection{Method}
+LitSearch~\cite{litsearch} contains \NLitQueries{} real literature-search questions and the papers
+that answer them. The learned ranker and the reranker were never tuned on it. Two earlier choices were influenced by it, the
+selection of query terms and the embedding model, so its results are not strictly held out. Recall@$k$
+is the share of a question's papers in the first $k$ results, and nDCG@10 also rewards higher
+positions. Differences are tested with a paired randomisation test~\cite{smucker} and Holm's
+correction for multiple comparisons.
+
+\subsection{Results}
+\begin{table}[ht]
+\centering
+\caption{LitSearch results on the sample and on the full index.}
+\label{tab:litsearch}
+\wide{\begin{tabular}{@{}l@{}}
+\hspace{58mm}\textbf{98{,}821 papers}\hspace{26mm}\textbf{\NPapers{} papers}\\[2pt]
+\input{generated/litsearch.tex}\end{tabular}}
+\end{table}
+
+\begin{table}[ht]
+\centering
+\caption{Paired comparisons on the full index.}
+\label{tab:significance}
+\small\input{generated/significance.tex}
+\end{table}
+
+\begin{itemize}
+\item \textbf{Vectors do most of the work} on these questions, which are full sentences. Adding them to the
+keyword search gives the largest gain in the table.
+\item \textbf{The clustered index costs quality.} Exact vector search is significantly better, but would have to
+read every vector for each search.
+\item \textbf{The ranker improves the order} (nDCG@10) significantly, but not the number of papers in the
+first 20.
+\item \textbf{Diversifying the results hurt} and was removed.
+\item \textbf{A larger collection is harder.} The served system scores \LitSampleNdcg{} on the sample and
+\LitServedNdcg{} on the full index. Even exact vector search drops, because ten times more papers
+compete for each question. Some of them may be good answers that LitSearch does not list.
+\end{itemize}
+
+\subsection{Behaviour tests}
+Averages hide simple failures, so three tests check what a visitor would notice. The exact title
+puts the paper first in \TitleRate{} of 200 cases (95\% needed), and a surname with two topic words
+finds the paper in the top ten in \AuthorRate{} (80\% needed). The third is a list of
+\DailyTotal{} everyday searches with a known answer. It finds \textbf{\DailyFound{} of
+\DailyTotal{}, below the target of 19}. The misses are ``Hamilton inductive graphs'' (GraphSAGE) and
+``federated averaging of model updates from mobile devices'' (FedAvg). The site was deployed with this
+known failure, and the target was not lowered.

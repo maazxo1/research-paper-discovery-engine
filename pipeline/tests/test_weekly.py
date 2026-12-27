@@ -1,6 +1,7 @@
 """The weekly merge (ADR-042): reading D1, merging without moving rows, purging."""
 
 import base64
+import json
 import sqlite3
 from collections.abc import Iterable
 from pathlib import Path
@@ -12,9 +13,10 @@ import pytest
 from rpde_pipeline.config import REPO
 from rpde_pipeline.corpus import QualityGateError, read_corpus, write_corpus
 from rpde_pipeline.normalize import Paper
+from rpde_pipeline.weekly import delta, run
 from rpde_pipeline.weekly import merge as m
 from rpde_pipeline.weekly.delta import DELTA_ID_BASE as BASE
-from rpde_pipeline.weekly.delta import Query, purge_sql, read_delta
+from rpde_pipeline.weekly.delta import Query, purge_papers, purge_statements, read_delta
 from rpde_pipeline.weekly.enrich import enrich
 from rpde_pipeline.weekly.gate import failures
 from rpde_pipeline.weekly.intake import insert_sql, unknown
@@ -99,35 +101,93 @@ def test_nothing_new() -> None:
     assert (d.papers, d.max_id, d.vectors.shape) == ([], 0, (0, DIM))
 
 
-def test_purge_removes_exactly_the_merged_papers() -> None:
-    con, query = _db()
+WHEN = "2026-12-27T03:00:00Z"
+
+
+def _check_purged(con: sqlite3.Connection, query: Query, left: list[int]) -> None:
+    """Only `left` remains, and the four places that know a paper agree."""
+    assert [r["id"] - BASE for r in query("SELECT id FROM delta_papers ORDER BY id")] == left
+    packed = [s for seqs in _pack_seqs(con).values() for s in seqs]
+    embedded = query("SELECT id FROM delta_papers WHERE vec IS NOT NULL ORDER BY id")
+    assert packed == [r["id"] - BASE for r in embedded]
+    assert query("SELECT v FROM delta_stats WHERE k = 'n_papers'") == [{"v": len(left)}]
+    found = query("SELECT rowid AS id FROM delta_fts WHERE delta_fts MATCH 'text' ORDER BY rowid")
+    assert [r["id"] - BASE for r in found] == left
+    query("INSERT INTO delta_fts (delta_fts, rank) VALUES ('integrity-check', 1)")
+
+
+def _fill(con: sqlite3.Connection) -> None:
     for seq in (1022, 1023, 1024, 1025, 1026):
         _add(con, seq)
     _add(con, 1027, embedded=False)  # arrived while the merge ran
-    query(purge_sql(BASE + 1025, 7, "2026-12-27T03:00:00Z"))
-    left = [r["id"] - BASE for r in query("SELECT id FROM delta_papers ORDER BY id")]
-    assert left == [1026, 1027]
-    assert _pack_seqs(con) == {1: [1026]}
-    assert query("SELECT v FROM delta_stats WHERE k = 'n_papers'") == [{"v": 2}]
-    match = "SELECT rowid - 2147483648 AS s FROM delta_fts WHERE delta_fts MATCH '{}'"
-    assert query(match.format("topic1025")) == []
-    assert query(match.format("text")) == [{"s": 1026}, {"s": 1027}]
-    # The text index agrees with its table, and new papers can still be added.
-    query("INSERT INTO delta_fts (delta_fts, rank) VALUES ('integrity-check', 1)")
-    # A second run fails on its first statement: nothing may be removed twice.
-    with pytest.raises(sqlite3.IntegrityError):
-        query(purge_sql(BASE + 1025, 7, "2026-12-27T04:00:00Z"))
-    assert len(query("SELECT id FROM delta_papers")) == 2
+
+
+def test_purge_removes_exactly_the_merged_papers() -> None:
+    con, query = _db()
+    _fill(con)
+    assert purge_papers(query, BASE + 1025, 7, WHEN) == 4
+    _check_purged(con, query, [1026, 1027])
+    # Again, with a paper that arrived since: it stays.
+    _add(con, 1028)
+    assert purge_papers(query, BASE + 1025, 7, WHEN) == 0
+    _check_purged(con, query, [1026, 1027, 1028])
+    assert query("SELECT * FROM compaction_log") == [
+        {"index_version": 7, "max_delta_id": BASE + 1025, "deployed_at": WHEN}
+    ]
+    with pytest.raises(ValueError, match="already purged"):
+        purge_papers(query, BASE + 1026, 7, WHEN)
+
+
+@pytest.mark.parametrize("last", [1025, 1026])  # some of the last pack stays, or none
+def test_a_purge_that_stops_anywhere_can_run_again(
+    last: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(delta, "PURGE_BATCH", 2)
+    left = [s for s in (1026, 1027, 1028) if s > last]
+    stopped = 0
+    for stop_after in range(100):
+        con, query = _db()
+        _fill(con)
+        calls = 0
+
+        def flaky(sql: str, query: Query = query, stop: int = stop_after) -> list[dict[str, Any]]:
+            nonlocal calls
+            if calls == stop:
+                raise ConnectionError
+            calls += 1
+            return query(sql)
+
+        try:
+            purge_papers(flaky, BASE + last, 7, WHEN)
+        except ConnectionError:
+            stopped += 1
+        else:
+            break
+        _add(con, 1028)  # the daily job carries on in between
+        purge_papers(query, BASE + last, 7, WHEN)
+        _check_purged(con, query, left)
+    assert stopped > 10  # every statement was a stopping point once
 
 
 def test_purge_of_a_whole_pack_and_bad_input() -> None:
     con, query = _db()
     _add(con, 5)
-    query(purge_sql(BASE + 5, 1, "2026-12-27T03:00:00Z"))
+    purge_papers(query, BASE + 5, 1, WHEN)
     assert _pack_seqs(con) == {}
     for bad in ((5, 1, "x"), (BASE + 1, 0, "x"), (BASE + 1, 1, "x'; DROP")):
         with pytest.raises(ValueError, match=r"purge needs|bad deployed_at"):
-            purge_sql(*bad)
+            purge_statements(*bad)
+    query("DROP TRIGGER delta_papers_fts_delete")
+    with pytest.raises(RuntimeError, match="migrations"):
+        purge_papers(query, BASE + 5, 2, WHEN)
+
+
+def test_nothing_is_purged_unless_the_merged_index_is_live(tmp_path: Path) -> None:
+    state = {"max_delta_id": BASE + 5, "existing": 100, "appended": 4}
+    (tmp_path / "weekly.json").write_text(json.dumps(state), encoding="utf-8")
+    for live in ((6, 104), (7, 100)):
+        with pytest.raises(RuntimeError, match="nothing was removed"):
+            run.purge(tmp_path, 7, live, None)
 
 
 def _paper(**kw: Any) -> Paper:

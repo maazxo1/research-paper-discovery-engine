@@ -1,0 +1,43 @@
+\section{Introduction}
+A researcher who is new to a topic needs three things from a search engine: papers that match the
+meaning of a question and not only its words, an order that puts useful papers first, and a way to
+move from one paper to the ones around it. This project builds such an engine for \NPapers{} papers
+taken from OpenAlex~\cite{openalex}, arXiv and the LitSearch benchmark~\cite{litsearch}. It stores
+titles, abstracts and metadata, not full texts, and links to a free copy where one exists.
+
+One rule shaped every decision: \textbf{the system must cost nothing to run}. No paid service, no
+payment card, and no dependence on the author's computer once the index is deployed. This makes it
+a database problem. No free hosted database can hold a million papers with their text, vectors and
+citations, so the engine has to store and search them itself, within the limits in
+Table~\ref{tab:limits}.
+
+\begin{table}[ht]
+\centering
+\caption{Limits of the Cloudflare Workers free plan, and how each one shaped the design.}
+\label{tab:limits}
+\small
+\begin{tabularx}{\linewidth}{lXX}
+\toprule
+Resource & Limit & Consequence \\
+\midrule
+Processor time & 10 ms per request & The search runs in the browser (Section~\ref{sec:architecture}) \\
+Static files & 20{,}000 files, 25 MB each, downloads free & The index is a set of immutable files (Section~\ref{sec:format}) \\
+File reads by the server & 50 calls per request & Terms are hashed straight to files, with no dictionary (Section~\ref{sec:lexical}) \\
+D1 (SQLite) & 5 million rows read and 100{,}000 written per day & It holds only new papers, never the corpus (Section~\ref{sec:updates}) \\
+Workers AI & 10{,}000 neurons per day & Papers are embedded offline; only queries and new papers are embedded online \\
+Requests & 100{,}000 per day & Paper pages and the citation map never call the server \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The contributions are:
+\begin{enumerate}
+\item a binary index format that serves lexical, vector and graph queries from static files;
+\item a split of query execution between browser and server that fits in 10~ms of server time;
+\item a merge process that adds new papers without rebuilding the index from scratch;
+\item an evaluation with tests fixed in advance, including the changes that did not pass them.
+\end{enumerate}
+
+\paragraph{Use of AI.} The code, the documentation and this draft were written with an AI coding
+assistant. The test searches and the relevance grades used for training were produced by a language
+model (Qwen3-8B) and checked against public grades by human experts (Section~\ref{sec:ranking}).

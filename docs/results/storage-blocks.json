@@ -1,0 +1,34 @@
+{
+ "experiment": "blocks",
+ "benchmark": "LitSearch, 597 questions",
+ "sizes_index": "sample",
+ "pages_index": "full",
+ "production": 512,
+ "file_limit": 20000,
+ "rows": [
+  {
+   "papers_per_file": 256,
+   "paper_page_kb": 183,
+   "result_page_files": 8,
+   "result_page_kb": 642,
+   "files_at_1m": 12243,
+   "mb_sample": 99.5
+  },
+  {
+   "papers_per_file": 512,
+   "paper_page_kb": 365,
+   "result_page_files": 6.6,
+   "result_page_kb": 1056,
+   "files_at_1m": 6123,
+   "mb_sample": 99.5
+  },
+  {
+   "papers_per_file": 1024,
+   "paper_page_kb": 729,
+   "result_page_files": 5.6,
+   "result_page_kb": 1805,
+   "files_at_1m": 3063,
+   "mb_sample": 99.5
+  }
+ ]
+}

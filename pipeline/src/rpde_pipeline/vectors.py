@@ -59,12 +59,20 @@ def quantize_i8(x: F32) -> tuple[I8, F32]:
 
 def l2n(x: F32) -> F32:
     n = np.linalg.norm(x, axis=1, keepdims=True)
-    return (x / np.maximum(n, 1e-12)).astype(np.float32)
+    return (x / np.maximum(n, 1e-12)).astype(np.float32, copy=False)
 
 
 def unit_rows(x: Matrix, sel: slice | I64) -> F32:
-    """The selected rows, as float32 unit vectors."""
-    return l2n(np.asarray(x[sel], dtype=np.float32))
+    """The selected rows, as float32 unit vectors. Converted in blocks: the k-means sample is
+    over 2 GB, and every step of the conversion would otherwise hold a copy of it."""
+    # A slice stays a view and copies nothing yet.
+    source, rows = (x[sel], None) if isinstance(sel, slice) else (x, sel)
+    m = len(source) if rows is None else len(rows)
+    out = np.empty((m, x.shape[1]), np.float32)
+    for block in _blocks(m):
+        part = source[block] if rows is None else source[rows[block]]
+        out[block] = l2n(np.asarray(part, dtype=np.float32))
+    return out
 
 
 def _blocks(n: int) -> Iterator[slice]:

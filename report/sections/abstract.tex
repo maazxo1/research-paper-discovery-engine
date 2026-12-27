@@ -1,0 +1,14 @@
+\begin{abstract}
+\noindent
+This project is a search engine for \NPapers{} research papers, mainly in computer science. It runs
+on Cloudflare's free plan and costs nothing to operate. That plan allows 10~ms of processor time per
+request and has no database large enough for the index, so the storage engine was built from
+scratch: a compressed inverted index, a clustered vector index, a citation graph and record stores,
+all shipped as \NFiles{} immutable files (\IndexGB~GB). The visitor's browser runs the
+search over these files, and the server only embeds the query and ranks the candidates. New papers
+go into a small SQLite database and are merged into the files later, as in a log-structured
+merge tree. A ranker trained on machine-graded results finds a known paper in the top ten for
+\KnownAfter{} of new test searches, up from \KnownBefore{}. An exact title puts the paper first in
+\TitleRate{} of cases. The report also covers what failed, including a first
+design that ran the whole search on the server.
+\end{abstract}

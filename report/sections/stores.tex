@@ -1,0 +1,19 @@
+\section{Record stores and citation graph}
+\textbf{Records.} Each paper is stored twice: as a small card (title, first authors, venue, year,
+start of the abstract) for result lists, and as a full record for its own page. Lists read only
+cards, which keeps the larger records out of every search.
+
+\textbf{Features.} The ranker needs a few values for every candidate, such as year, field, citation
+count and flags. They are stored by column with one byte per value, 4~MB in total, and the server
+keeps them in memory. Filters read the same columns.
+
+\textbf{Citation graph.} The \NCitations{} million citations between papers of the collection are
+stored in compressed sparse row form: per block of 512 papers, an offset table and the sorted
+neighbour lists, once for outgoing and once for incoming citations. The third
+list holds the 20 most similar papers of each paper (\NSimilar{} million pairs), computed from shared
+references, shared citing papers and vector similarity. The paper page and the citation map read
+these blocks directly in the browser. Following a citation costs one file read and no server
+request.
+
+\textbf{Identifiers.} DOIs, arXiv ids and OpenAlex ids are hashed to 64 bits and mapped to the paper's
+number. Paper numbers change with every build, so links use the external identifiers.

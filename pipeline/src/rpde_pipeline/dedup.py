@@ -56,12 +56,17 @@ def merge_into(keep: Paper, dup: Paper) -> None:
         "arxiv_id",
         "language",
         "work_type",
-        "field_name",
-        "subfield_name",
         "oa_url",
     ):
         if not getattr(keep, name):
             setattr(keep, name, getattr(dup, name))
+    # A subfield belongs to one field, so the two are taken together. arXiv gives only a field,
+    # which another source's topic replaces: "Mathematics" with its "Artificial Intelligence"
+    # would be neither source's answer.
+    if dup.subfield_name and not keep.subfield_name:
+        keep.field_name, keep.subfield_name = dup.field_name, dup.subfield_name
+    elif not keep.field_name:
+        keep.field_name = dup.field_name
     if not keep.authors:
         keep.authors, keep.author_ids = list(dup.authors), list(dup.author_ids)
     keep.is_oa = keep.is_oa or dup.is_oa

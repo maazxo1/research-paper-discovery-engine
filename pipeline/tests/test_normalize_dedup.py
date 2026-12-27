@@ -1,7 +1,7 @@
 from hypothesis import given
 from hypothesis import strategies as st
 
-from rpde_pipeline.dedup import deduplicate, title_key
+from rpde_pipeline.dedup import deduplicate, merge_into, title_key
 from rpde_pipeline.normalize import (
     Paper,
     abstract_from_inverted_index,
@@ -122,3 +122,20 @@ def test_dedup_keeps_merged_s2_ids_as_aliases() -> None:
     assert out[0].s2_corpus_id == 1 and out[0].s2_aliases == [2]
     assert out[0].openalex_id == 9
     assert out[1].s2_aliases == []
+
+
+def test_field_and_subfield_are_merged_as_a_pair() -> None:
+    def merged(keep: tuple[str, str], dup: tuple[str, str]) -> tuple[str, str]:
+        a, b = (
+            Paper(source="t", openalex_id=1, title="T", field_name=f, subfield_name=s)
+            for f, s in (keep, dup)
+        )
+        merge_into(a, b)
+        return a.field_name, a.subfield_name
+
+    ai = ("Computer Science", "Artificial Intelligence")
+    assert merged(("Mathematics", ""), ai) == ai
+    assert merged(("", ""), ai) == ai
+    assert merged(ai, ("Mathematics", "Algebra")) == ai
+    assert merged(("Mathematics", ""), ("Physics", "")) == ("Mathematics", "")
+    assert merged(("", ""), ("Physics", "")) == ("Physics", "")

@@ -27,6 +27,7 @@ The index is a **custom storage engine**: immutable binary segments served from 
 | 14 | [Appendix: scale-up variant](14-appendix-scale-up-variant.md) | Paid managed-services design (not built). Migration path. |
 | 15 | [Ranker training data: research and plan](15-ranker-training-research.md) | How Semantic Scholar, Bing and the IR literature get ranking labels without click logs; why citation-derived labels failed (ADR-034); the judged-query plan |
 | 16 | [Deep Search: design](16-deep-search.md) | Multi-query search with citation following and graded results, run by the browser; models, limits, cost per run, ship gate |
+| 17 | [Demo script](17-demo-script.md) | Six-minute walk through the live site, what to say, backup plan and likely questions; `pnpm --filter @rpde/web demo` rehearses it |
 
 **Reading order:** 03 → 04 → 06 → 05 → 13, then the rest as needed.
 

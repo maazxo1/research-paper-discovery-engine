@@ -13,7 +13,11 @@
     "e2e": "pnpm build && playwright test",
     "probe:split": "tsx scripts/probe-split.ts",
     "canary": "tsx scripts/canary.ts",
-    "deep": "tsx scripts/deep.ts"
+    "deep": "tsx scripts/deep.ts",
+    "deep:eval": "tsx scripts/deep-eval.ts",
+    "check:eval": "tsx scripts/check-eval.ts",
+    "load": "tsx scripts/load.ts",
+    "demo": "tsx scripts/demo.ts"
   },
   "dependencies": {
     "@fontsource-variable/fraunces": "^5.3.2",

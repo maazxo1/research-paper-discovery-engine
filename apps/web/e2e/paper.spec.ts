@@ -46,10 +46,11 @@ test("paper page renders from static files and links neighbours by key", async (
   await expect(page.getByText(/index v1 · 600 papers/)).toBeVisible();
   await settled(page);
   await expectNoHorizontalOverflow(page);
-  await page.screenshot({
-    path: `test-results/paper-${test.info().project.name}.png`,
-    fullPage: true,
-  });
+  if (!process.env.CI)
+    await page.screenshot({
+      path: `test-results/paper-${test.info().project.name}.png`,
+      fullPage: true,
+    });
   const first = page.getByRole("region", { name: "Cited by" }).getByRole("link").first();
   if ((await first.count()) > 0) {
     const href = await first.getAttribute("href");
@@ -96,7 +97,8 @@ test("lookup by keyboard, and not-found for unknown ids", async ({ page }) => {
   await page.goto("/");
   await settled(page);
   await expectNoHorizontalOverflow(page);
-  await page.screenshot({ path: `test-results/home-${test.info().project.name}.png` });
+  if (!process.env.CI)
+    await page.screenshot({ path: `test-results/home-${test.info().project.name}.png` });
   const box = page.getByLabel(/Search papers, or paste a DOI/);
   await expect(box).toBeFocused();
   await box.fill("W1");
@@ -124,10 +126,11 @@ test("search by keyboard: retrieval in the browser, ranking in the Worker", asyn
   expect(await hit.locator("mark").count()).toBeGreaterThan(0);
   await settled(page);
   await expectNoHorizontalOverflow(page);
-  await page.screenshot({
-    path: `test-results/search-${test.info().project.name}.png`,
-    fullPage: true,
-  });
+  if (!process.env.CI)
+    await page.screenshot({
+      path: `test-results/search-${test.info().project.name}.png`,
+      fullPage: true,
+    });
   // ADR-031: the browser reads the index itself; the Worker only embeds and ranks.
   expect([...new Set(searches)].sort()).toEqual(["/v1/search/embed", "/v1/search/rank"]);
 
@@ -227,10 +230,11 @@ test("citation map: drawn on a canvas, every paper reachable by keyboard", async
   const title = (await first.locator("span").last().textContent()) ?? "";
   await settled(page);
   await expectNoHorizontalOverflow(page);
-  await page.screenshot({
-    path: `test-results/graph-${test.info().project.name}.png`,
-    fullPage: true,
-  });
+  if (!process.env.CI)
+    await page.screenshot({
+      path: `test-results/graph-${test.info().project.name}.png`,
+      fullPage: true,
+    });
   expect(await seriousViolations(page)).toEqual([]);
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);

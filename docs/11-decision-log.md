@@ -70,6 +70,12 @@
 | 054 | Common words are looked up only in the new papers near the query | Accepted |
 | 055 | The CPU pass rule follows Cloudflare's own, and versions are compared side by side | Accepted (comparison at 0% found unfair) |
 | 056 | Daily new papers stay out of searches; they arrive with the weekly update | Accepted |
+| 057 | Libraries live in the browser first; suggestions combine similar-paper lists | Accepted |
+| 058 | How Deep Search earns its place: cached runs, gate against the reranked results | Accepted, test running |
+| 059 | Ask mode's checker is tested on expert-labelled claims before Ask is built | Accepted, test pending |
+| 060 | Live load test at a fixed rate; the query-vector limit is missed and stays | Accepted |
+| 061 | The weekly merge fits GitHub's machine at 1M papers | Accepted |
+| 062 | The D1 clean-up can be repeated; the index ships only files the app reads | Accepted |
 
 ---
 
@@ -641,5 +647,107 @@
 - **Not chosen now:** scoring in the browser. On the dev PC it removes about 30% of the ranking time (1.50 → 1.08 ms over a process's first 20 requests), but the rerank ticket is signed over those scores and needs a new design. It is the next step if same-day papers are wanted, or if ranking needs more room.
 - **Consequences:** + the live site stays as measured (rank median 2 to 3 ms). − a new paper is searchable after days instead of hours, and not before the weekly update runs (NFR-8). − the code on `main` is newer than the live version: the next deploy needs the CPU trial of ADR-055 with daily papers off.
 
+## ADR-057: Libraries live in the browser first; suggestions combine similar-paper lists
+- **Status:** Accepted · 2026-12-27. Changes FR-24 and FR-25 and the library feed of doc 06 §11.
+- **Context:** Saving papers should not need an account, cost Worker requests or D1 rows, or put personal data on a server. Sign-in comes later and must be able to take over what is there.
+- **Decision:**
+  1. The library is kept in IndexedDB: up to 1,000 papers, 50 collections, a note per paper. `apps/web/src/lib/library/`: `library.ts` (pure operations that return the records to write), `store.ts` (storage, other tabs, blocked storage), `export.ts`, `suggest.ts`.
+  2. Each record has `updatedAt`, which always increases, and a removed record leaves a marker without content for 90 days. That is what a sync needs: the latest change wins, and a removal is not undone by another device.
+  3. What a paper's row shows is stored with it, so the library opens without reading the index. The full author list and identifiers are read when a paper is saved from a result row (one id-map and one doc block), or at the latest by an export.
+  4. **Suggestions** add up the similar-paper lists of the 20 papers saved last, and name the saved paper each comes from. Each paper placed for the same saved paper lowers the next one's score by 20%, so that one topic does not fill the list (without it, one of four topics took 8 of 12 places). The planned mean vector is dropped: one average blurs separate interests ([kNN-Embed](https://arxiv.org/pdf/2205.06205)). No AI and no Worker request.
+  5. Export as BibTeX and RIS. The index has no publication type, so conference or journal is read off the venue's name.
+- **Consequences:** + private, free, and works when the Worker's quota is used up. − a browser may delete the data, and it does not follow the visitor; the page says so. − a guessed publication type can be wrong. − a paper retracted after it was saved is not marked in the list, only on its own page.
+- **Left out:** public libraries (they need moderation) and saved-search feeds.
+
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).
+
+## ADR-058: How Deep Search earns its place
+
+- **Status:** Accepted, 2026-12-27. Written before any run. Results are added below.
+- **Context:** Deep Search is built and switched off (ADR-043). It costs 115 to 207 neurons a run, against about 1 for a normal search. Published systems show that its parts pull in different directions: in [SPAR](https://arxiv.org/pdf/2507.15245) (tables 2 to 5) following citations raised raw recall from 0.58 to 0.77 and lowered precision from 0.29 to 0.19, and rewriting the query raised precision but could lower recall. So each part is tested, not assumed.
+- **Method:**
+  - The page's own `runDeepSearch` runs with `DeepSettings`, against a local copy of the site with the 1M index and Cloudflare's real models.
+  - Every model answer is stored under its input: a plan by question, a grade by question and paper. Trying another setting pays only for answers not seen before. A grade can depend slightly on the other nine papers in its call; spike 09 measured that effect as small (AUC 0.847 against 0.857). On the held-out questions the chosen setting runs once with nothing stored beforehand, exactly as for a visitor.
+  - A run with a failed step is repeated, not scored. Failures are counted and reported.
+  - The list scored is the list shown: up to 50 papers, without those graded unrelated.
+- **Grades:** Qwen3-8B on the PC (ADR-035) grades every ungraded paper in either system's top 50, because counting unknown papers as wrong punishes the newer system ([Abbasiantaeb et al.](https://arxiv.org/pdf/2405.05600)). Clef-Flash grades inside Deep Search and Qwen judges it, so no model marks its own work. The site's ranker did learn from Qwen's grades, which can only favour the baseline. LitSearch's human-made labels are the independent check.
+- **Choice, on 40 of the 129 judged development questions** (drawn by seed 58):
+  1. One round: 0, 2 or 4 sub-searches, with and without citations.
+  2. The winner with a second round: when fewer than 10 or 20 papers are good, or always.
+  - Rule: the setting that costs fewest neurons among those within 0.005 nDCG@10 and 0.01 R@50 of the best on each. If none is that close on both, nDCG@10 decides, since it describes the first page.
+- **Ship gate, once, on all 112 held-out questions,** against what visitors get now (ranker plus reranker, first 50):
+  - nDCG@10 and R@50 may each be at most 0.01 lower.
+  - At least one is significantly higher: paired randomisation, Holm over the two, p < 0.05.
+  - 95% of runs finish within 60 s.
+  - Recall counts papers graded 2 or 3. The questions were used in earlier ranking tests; Deep Search has never seen them.
+- **LitSearch, once,** on 100 questions drawn by seed 58, with rows for sub-searches, citations, grading and the second round. Reported whatever it says; it decides nothing.
+- **Budget:** at most 4,500 neurons a UTC day, so the live site keeps the rest of the free 10,000.
+- **If it fails:** it stays off. One simpler variant may be proposed to the owner; the held-out questions are not used for tuning.
+
+## ADR-059: Ask mode's checker is tested on expert-labelled claims before Ask is built
+
+- **Status:** Accepted, 2026-12-27. Written before any run.
+- **Context:** Ask mode (doc 16 §7) writes a short answer from abstracts, and a second model removes every sentence its cited abstract does not support. The answer is only as honest as that checker, and generated citations are often wrong even when the right papers were found ([VeriCite](https://aclanthology.org/2026.bionlp-1.62/)). So the checker is tested first, and Ask is built only if it passes and Deep Search passes ADR-058.
+- **Data:** [SciFact](https://github.com/allenai/scifact): expert-written claims, each with cited abstracts labelled as supporting it, contradicting it, or neither. Claims are CC BY 4.0 and abstracts ODC-By 1.0. The official test labels are not public, so 300 pairs drawn by seed 58 from the training claims are for tuning, and all 340 pairs of the development claims are the test.
+- **Checker:** Clef-Flash through `apps/worker/src/deep/check.ts`, the same prompt the site would use: one call per abstract, up to 3,000 characters. Two forms are compared on the tuning pairs: a choice between supports, contradicts and silent, and a yes/no question. The threshold accepts the most supported claims at 95% precision; the form that accepts more is chosen.
+  - GLM-4.7-Flash was planned as a second candidate. It writes the answers, so it would check its own work. It is only tried, on the tuning pairs, if neither Clef form reaches the aim.
+- **Gate, once, on the 340 test pairs:** at least 90% of accepted claims are supported, the lower 95% bound (Wilson) is at least 85%, and at least half of the supported claims are accepted. An accepted claim that the abstract contradicts counts as an error like any other.
+- **Limits:** the claims are biomedical and written by people, while Ask's sentences are about computer science and written by a model. A second test on real answers follows if Ask is built (doc 16 §7).
+
+## ADR-060: The load test sends at a fixed rate, and what it must show
+
+- **Status:** Accepted, 2026-12-27. Written before any run.
+- **Context:** A test that waits for each answer before sending the next search slows down with the server and hides the problem ([k6: open and closed models](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/open-vs-closed/)).
+- **Decision:** `apps/web/scripts/load.ts` starts searches at a fixed rate through the web app's own search code and times each from the moment it was due. A visit is three searches with a freshly opened index. Reranking is left out, so the run costs only query vectors.
+- **Rate:** 2 searches a second for 10 minutes (1,200 searches, 2,400 Worker requests, 2.4% of the free day). A search takes two requests and one address may send 300 a minute (ADR-045), so this is the most one computer can test. The plan's 4 a second would only have tested the limit.
+- **Pass:** no failed search or request; 95% of a visit's later searches show results within 1.5 s; 95% of each kind of server request finish within 600 ms (NFR-2). First searches are reported apart. Processor time is judged by ADR-055, not here.
+- **Order:** on this PC first. The live run needs the owner's yes.
+- **Local result, 2026-12-27** (`load-local.json`): 1,200 searches, none failed. Later searches of a visit: p50 513 ms, p95 876 ms. Ranking requests: p95 64 ms. **The run misses the rule on one line:** query vectors have a p95 of 616 ms against 600. It was first put down to this PC's connection to Workers AI; the live run below shows that was wrong.
+- **Change before the live run, 2026-12-27:** a 15-second try from the owner's connection (about 6.5 MB/s) timed out on index files, because two searches a second download about that much. One file at a time took 0.1 to 0.8 s, so the line was the limit and not the site. The live run therefore reads the index files from an identical copy on disk (`--files`) and sends only the server requests to the live site. It tests the Worker, D1 and Workers AI under load, not Cloudflare's file delivery. The limits stay the same.
+- **Live result, 2026-12-27** (`load-live.json`): 1,200 searches, none failed and none degraded. Later searches: p50 617 ms, p95 809 ms, without file downloads. Rank: p95 51 ms. **It misses the same line: query vectors have a p95 of 726 ms against 600.** The load is not the cause: twelve new queries sent one at a time to the idle site took 0.53 to 0.69 s, of which 0.43 to 0.58 s was spent on the server waiting for the model. Repeated queries come from the cache in 0.1 s.
+- **Consequence:** the limit of NFR-2 is missed for the vector of a new query, at any load, and the model's answer time is not ours to change. The page already shows keyword results first when the vector is late (ADR-031). The limit is not raised; the miss is stated in doc 02 and the report.
+
+## ADR-061: The weekly merge fits GitHub's machine at 1M papers
+
+- **Status:** Accepted, 2026-12-27. Answers the open points of ADR-042 on memory, time and files. It has still not run on GitHub.
+- **Context:** The merge had only been rehearsed on the 98,821-paper sample. GitHub's free machine has 16 GB of memory, 14 GB of disk, 4 cores and no GPU, and stops a job after 6 hours. Our targets, set in the plan: 12 GB, 12 GB, 4 hours, under 19,000 files.
+- **Method:** `tools/rehearse-weekly.py` runs the workflow's own commands on the full corpus and the papers waiting in the live D1. It starts from only the files a data release would hold, on four cores, without the GPU, and samples the memory of all processes four times a second. It never writes to D1 and does not deploy.
+- **Result** (`weekly-rehearsal.json`), after the fixes below:
+
+| Step | Time | Peak memory |
+|---|---|---|
+| Merge 672 papers | 64 s | 7.2 GB |
+| Clusters, features, similar papers | 477 s | 8.7 GB |
+| Index build | 815 s | 2.0 GB |
+| Quality gate | 10 s | 0.9 GB |
+| Assemble the site | 10 s | under 0.1 GB |
+| **Total** | **23 min** | **8.7 GB** |
+
+  Disk peaked at 9.7 GB, and the site has 15,921 files. LitSearch R@20 went from 0.546 to 0.550 and nDCG@10 from 0.354 to 0.351, inside the allowed 0.02. In the built site, 30 of 30 randomly drawn new papers came first for their own title. This PC's cores and disk differ from GitHub's, so the times are a guide.
+- **What it found, and the fixes:**
+  1. *The build crashed.* A new arXiv paper has arXiv's field but takes its subfield from OpenAlex, so "Mathematics" could get "Artificial Intelligence" (171 of the first 648 papers). The index stores a field through its subfield and refused. Field and subfield are now merged as one value, and the dictionary numbers (field, subfield) pairs, which also covers papers with only a field and names used in two fields. The numbers of the live index do not change.
+  2. *The quality gate had no reference* for the 1M index and would have stopped with an error. `rpde weekly reference` has now been run on it.
+  3. *Memory was 12.5 GB*, because converting the k-means sample held four copies of it. It is converted in blocks now; every output file is identical.
+  4. *A version number could name two builds.* "Live + 1" repeats after a rollback, and browsers cache `/idx/vN` forever. The number now comes from the workflow run and attempt.
+  5. *Disk:* the workflow deletes finished inputs before the deploy step.
+- **Vector drift:** none can build up, because every merge clusters all vectors again. The planned weekly drift check is dropped; the build gate (10@100 of at least 0.80, now 0.929) already covers it.
+- **How long the file limit lasts:** about 13.5 files are added per 1,000 papers (three block files per 512 papers, one cluster per 460, 5.4 word packs). The 3,160 files left hold about 235,000 papers: some 42 weeks of arXiv papers alone (5,600 a week), or 22 weeks if the 5,000 journal papers a week are all used. ADR-062 extends this.
+- **Not covered:** the purge, the intake, the release upload and the deploy itself. The first two were rehearsed on the sample (ADR-042).
+- **Backlog:** collection started at 28 November, so about four weeks of papers arrive at once. The `embed_delta` budget (900 neurons a day) embeds about 1,600 papers a day and about 800 new ones appear, so the backlog clears in roughly four weeks. Each merge takes what is ready.
+
+## ADR-062: The D1 clean-up can be repeated, and the index ships only files the app reads
+
+- **Status:** Accepted, 2026-12-27. Replaces the purge of ADR-042 and the autocomplete files of doc 04 §12.
+- **Context (clean-up):** After a weekly deploy, the merged papers are removed from four places in D1: the table, its text index, the packed vector codes and a counter. ADR-042 sent this as one set of statements and assumed that it runs as one transaction. Cloudflare promises that for `batch()` inside a Worker, not for `wrangler d1 execute`. A stop in the middle could leave the text index and its table disagreeing for good, and a second run was refused.
+- **Decision (clean-up):**
+  1. *A trigger* (migration 0006) removes a paper's text-index entry in the same statement that deletes the paper.
+  2. *Every statement is safe to repeat.* Provisional ids are never reused, so "id up to the last merged one" always names the same papers. The packed codes are cut to the papers that stay, which gives the same result before, during and after the deletes. The counter is recounted, not decremented.
+  3. *Batches of 500 papers*, so a stop or the daily write limit costs one batch.
+  4. *The live site is asked first.* Nothing is removed unless it serves the merged version with the expected number of papers.
+- **Evidence:** a test stops the clean-up at every statement, adds a new paper as the daily job would, and runs it again: the table, text index, codes and counter agree each time. On Cloudflare's local D1 engine, 1,200 of 1,300 papers were removed in two runs with a stop in between, and the text index passed its integrity check. It has not run on the live database.
+- **Context (files):** Cloudflare allows 20,000 files per version. The builder wrote 1,047 autocomplete files (14 MB) that no code reads.
+- **Decision (files):** the builder no longer writes them. The format stays specified, for a future autocomplete that would earn its files.
+- **Effect:** in the sample index, the autocomplete files are gone and every other file is identical. At 1M papers this leaves about 4,200 free files instead of 3,160, or about 310,000 more papers instead of 235,000: some 55 weeks of arXiv papers alone, or 29 with 5,000 journal papers a week.
+- **Not done:** 1,024 papers per file would free about 3,000 files more, but a paper page would then load 729 KB instead of 365 KB (`storage-blocks.json`). It is kept for when the limit gets close.
+- **Consequence:** the change reaches visitors with the next index build. The live v5 still has the files.

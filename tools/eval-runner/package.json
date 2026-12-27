@@ -15,9 +15,11 @@
     "pool": "tsx src/pool.ts",
     "boost": "tsx src/boost.ts",
     "behaviour": "tsx src/behaviour.ts",
-    "rerank": "tsx src/rerank.ts"
+    "rerank": "tsx src/rerank.ts",
+    "storage": "node --max-old-space-size=4096 --import tsx src/storage.ts"
   },
   "dependencies": {
+    "@rpde/codecs": "workspace:*",
     "@rpde/index-access": "workspace:*",
     "@rpde/index-builder": "workspace:*",
     "@rpde/index-format": "workspace:*",

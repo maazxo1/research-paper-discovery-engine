@@ -131,6 +131,13 @@ export interface RetrieveResult {
   readonly errors: readonly { readonly engine: string; readonly error: unknown }[];
 }
 
+/** Vector search knows nothing of negated words, so their papers are taken out here. */
+function without(dense: DenseResult, excluded: ReadonlySet<number>): DenseResult {
+  if (excluded.size === 0) return dense;
+  const keep = (_: number, i: number): boolean => !excluded.has(dense.ids[i] as number);
+  return { ...dense, ids: dense.ids.filter(keep), scores: dense.scores.filter(keep) };
+}
+
 export async function retrieve(
   base: AssetSource,
   handle: IndexHandle,
@@ -200,7 +207,7 @@ export async function retrieve(
   const [lex, dense] = await Promise.all([lexP, denseP]);
   return {
     lex,
-    dense,
+    dense: dense === null || lex === null ? dense : without(dense, lex.excluded),
     terms,
     degraded: [...degraded],
     partial,

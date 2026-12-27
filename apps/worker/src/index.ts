@@ -57,20 +57,24 @@ export function createApp(deps: SearchDeps = PROD_DEPS): Hono<AppEnv> {
       c.env.DB.prepare(
         `SELECT v AS n, (SELECT watermark FROM ingest_state WHERE source = 'arxiv') AS collected_to
          FROM delta_stats WHERE k = 'n_papers'`,
-      ).first<{ n: number; collected_to: string | null }>(),
+      )
+        .first<{ n: number; collected_to: string | null }>()
+        // Search works without D1 (keyword search, no new papers), so this is not an outage.
+        .catch(() => "down" as const),
       tryGetIndex(c.env),
     ]);
     c.header("server-timing", `d1;dur=${Date.now() - t0}`);
     if (idx !== null) c.header("x-index-version", String(idx.handle.v));
+    const papers = row === "down" ? null : row;
     return c.json({
-      status: "ok",
+      status: row === "down" ? "degraded" : "ok",
       environment: c.env.ENVIRONMENT,
       index_version: idx?.handle.v ?? null,
       index_docs: idx?.handle.manifest.corpus.n_docs ?? null,
       start_up_searches: warmed,
-      delta_count: row?.n ?? 0,
+      delta_count: row === "down" ? null : (papers?.n ?? 0),
       // Every arXiv paper submitted before this has been collected (the daily check watches it).
-      delta_collected_to: row?.collected_to ?? null,
+      delta_collected_to: papers?.collected_to ?? null,
     });
   });
 

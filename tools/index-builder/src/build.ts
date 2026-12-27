@@ -29,7 +29,6 @@ import {
   FeatureBuilder,
   IdMapBuilder,
   type IdMapStats,
-  SuggestBuilder,
 } from "./stores.js";
 import { buildVectors } from "./vectors.js";
 
@@ -109,7 +108,6 @@ export class IndexBuilder {
   private readonly docStore: DocStoreBuilder;
   private readonly features: FeatureBuilder;
   private readonly ids: IdMapBuilder;
-  private readonly suggest: SuggestBuilder;
   private readonly readBack: ReadBack;
   private readonly citerankP: Uint8Array;
   private nDocs = 0;
@@ -128,7 +126,6 @@ export class IndexBuilder {
     this.docStore = new DocStoreBuilder(v, this.out);
     this.features = new FeatureBuilder(v, meta.n_docs, this.out);
     this.ids = new IdMapBuilder(v, this.out, opts.builtAt);
-    this.suggest = new SuggestBuilder(v, this.out);
     this.readBack = new ReadBack(meta.n_docs);
     this.citerankP = new Uint8Array(meta.n_docs);
   }
@@ -145,7 +142,6 @@ export class IndexBuilder {
     this.docStore.add(d);
     this.features.add(d);
     this.ids.add(d);
-    this.suggest.add(d);
     this.readBack.add(d);
   }
 
@@ -158,7 +154,6 @@ export class IndexBuilder {
     this.docStore.finish();
     const subfieldFields = this.features.finish(meta.subfields.length);
     const idmap = this.ids.finish();
-    this.suggest.finish();
     buildVectors(v, arrays, meta, out);
     const graph = buildGraph(v, this.citerankP, edges, arrays.sim, out);
     const lex = this.lexical.finish({

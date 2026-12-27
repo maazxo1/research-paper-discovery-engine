@@ -1,0 +1,42 @@
+\section{Limits and scaling}
+\subsection{Limits}
+\begin{itemize}
+\item The engine searches titles and abstracts, not full texts, and covers mainly computer science.
+\item The ranker's training grades and test searches come from one language model. The comparison with
+experts supports the grades, but nobody has checked the results of this engine by hand.
+\item No real users have been studied.
+\item A new search downloads one to three megabytes, which is slow on a poor mobile connection.
+\item The weekly merge has not yet run at full size.
+\end{itemize}
+
+\subsection{How far it scales}
+\textbf{Papers.} The number of files is the first limit: the index uses \NFiles{} of 20{,}000. Blocks of
+1{,}024 papers instead of 512 would save about 3{,}000 of them, at the price of heavier pages
+(Table~\ref{tab:blocks}).
+
+\textbf{Searches.} Each search makes two or three server requests, so the free 100{,}000 requests allow
+about 45{,}000 searches a day. Reranking stops earlier, after about 3{,}000, and results then keep the
+ranker's order.
+
+\textbf{With a budget.} The same formats would work from object storage, which removes the file limit.
+A server without the 10~ms limit could run the retrieval itself, for clients that cannot.
+
+\subsection{What failed}
+\begin{itemize}
+\item \textbf{Search on the server.} Too much processor time on the real platform. The search moved to the browser.
+\item \textbf{Citations as training labels.} The ranker learned to prefer famous papers.
+\item \textbf{A citation bonus}, twice: once without a provable gain, once at the cost of little-cited papers.
+\item \textbf{Bit packing and result diversification.} One saved nothing, the other lowered quality.
+\item \textbf{Same-day papers in search.} Collected daily, but kept out of searches because the version with
+them missed the processor-time rule. They will arrive with the weekly merge instead, once it runs.
+\item \textbf{Two everyday searches} still miss their paper.
+\end{itemize}
+
+\section{Conclusion}
+A free hosting plan can serve hybrid search over a million papers if the index is treated as data to
+be shipped and not as a service to be called. The main steps were known techniques: precomputed impacts,
+clustered vectors, compressed graphs and a merge of new data. The work was in fitting them to
+unusual limits and in measuring whether they helped. Several did not. Bit packing saved
+nothing, diversification hurt, citation labels misled the ranker, and the first query path failed on
+the real platform. Because each was measured against a rule set beforehand, these failures were found
+before they reached users, or in the case of the two missed searches, are known and stated.

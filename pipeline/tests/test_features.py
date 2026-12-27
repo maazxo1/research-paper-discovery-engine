@@ -1,4 +1,5 @@
 import numpy as np
+import pyarrow as pa
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -6,6 +7,7 @@ from rpde_pipeline.corpus import to_table
 from rpde_pipeline.features import (
     CITERANK_ALPHA,
     PAGERANK_DAMPING,
+    _topics,
     citation_edges,
     citerank,
     compute,
@@ -81,3 +83,29 @@ def test_compute_dictionaries_flags_and_venue_prior() -> None:
     assert f.field.tolist() == [0] * 10 + [2, 1, 1, 2]
     assert f.flags.tolist() == [0] * 11 + [1 | 4 | 8, 2 | 8, 16]
     assert f.year[-1] == 0  # outside the storable range
+
+
+def test_every_subfield_entry_has_one_field() -> None:
+    rows = [
+        ("CS", "AI"),
+        ("CS", "AI"),
+        ("Maths", ""),  # an arXiv paper OpenAlex does not know
+        ("CS", ""),
+        ("", ""),
+        ("Medicine", "Pharmacology"),
+        ("Pharmacy", "Pharmacology"),
+    ]
+    table = pa.table({"field_name": [r[0] for r in rows], "subfield_name": [r[1] for r in rows]})
+    fields, field, subfields, subfield = _topics(table)
+    assert [(fields[f], subfields[s]) for f, s in zip(field, subfield, strict=True)] == rows
+    assert len({(int(s), int(f)) for f, s in zip(field, subfield, strict=True)}) == len(subfields)
+    assert (int(subfield[4]), int(field[4])) == (0, 0)
+
+
+def test_more_subfields_than_one_byte_holds() -> None:
+    names = [f"S{i:03}" for i in range(300)]
+    table = pa.table({"field_name": ["CS"] * 301, "subfield_name": [*names, "S299"]})
+    _, field, subfields, subfield = _topics(table)
+    assert len(subfields) == 256 and subfield.max() == 255
+    assert subfields[subfield[299]] == "S299"  # the most frequent stays
+    assert (field[subfield == 0] == 0).all()

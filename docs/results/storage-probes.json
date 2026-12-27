@@ -1,0 +1,111 @@
+{
+ "experiment": "probes",
+ "benchmark": "LitSearch, 597 questions",
+ "index": "full",
+ "served": {
+  "clusters": "up to 24, by distance (ADR-048)",
+  "r20": 0.535,
+  "ndcg10": 0.3207,
+  "ndcg10_diff": 0,
+  "ndcg10_diff_95": [
+   0,
+   0
+  ],
+  "reads_mean": 29.1,
+  "kb_mean": 2001,
+  "kb_p99": 2591
+ },
+ "rows": [
+  {
+   "clusters": 4,
+   "r20": 0.4465,
+   "ndcg10": 0.2657,
+   "ndcg10_diff": -0.055,
+   "ndcg10_diff_95": [
+    -0.0742,
+    -0.0359
+   ],
+   "reads_mean": 17.9,
+   "kb_mean": 1292,
+   "kb_p99": 1451
+  },
+  {
+   "clusters": 6,
+   "r20": 0.4722,
+   "ndcg10": 0.2857,
+   "ndcg10_diff": -0.035,
+   "ndcg10_diff_95": [
+    -0.0508,
+    -0.0201
+   ],
+   "reads_mean": 19.9,
+   "kb_mean": 1422,
+   "kb_p99": 1601
+  },
+  {
+   "clusters": 8,
+   "r20": 0.494,
+   "ndcg10": 0.2997,
+   "ndcg10_diff": -0.0211,
+   "ndcg10_diff_95": [
+    -0.034,
+    -0.0101
+   ],
+   "reads_mean": 21.9,
+   "kb_mean": 1552,
+   "kb_p99": 1734
+  },
+  {
+   "clusters": 10,
+   "r20": 0.5082,
+   "ndcg10": 0.3049,
+   "ndcg10_diff": -0.0159,
+   "ndcg10_diff_95": [
+    -0.0284,
+    -0.0048
+   ],
+   "reads_mean": 23.9,
+   "kb_mean": 1682,
+   "kb_p99": 1893
+  },
+  {
+   "clusters": 16,
+   "r20": 0.5384,
+   "ndcg10": 0.3202,
+   "ndcg10_diff": -0.0005,
+   "ndcg10_diff_95": [
+    -0.0085,
+    0.0067
+   ],
+   "reads_mean": 29.9,
+   "kb_mean": 2061,
+   "kb_p99": 2340
+  },
+  {
+   "clusters": 24,
+   "r20": 0.5451,
+   "ndcg10": 0.3255,
+   "ndcg10_diff": 0.0048,
+   "ndcg10_diff_95": [
+    -0.0009,
+    0.0115
+   ],
+   "reads_mean": 37.9,
+   "kb_mean": 2564,
+   "kb_p99": 2895
+  },
+  {
+   "clusters": 32,
+   "r20": 0.5518,
+   "ndcg10": 0.3295,
+   "ndcg10_diff": 0.0087,
+   "ndcg10_diff_95": [
+    0.0014,
+    0.0168
+   ],
+   "reads_mean": 45.9,
+   "kb_mean": 3062,
+   "kb_p99": 3446
+  }
+ ]
+}

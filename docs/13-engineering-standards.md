@@ -76,8 +76,21 @@ Auth, CSRF and account privacy apply once accounts exist.
 | Abuse | Requests per visitor and minute (rate-limit binding), daily AI share per visitor (BudgetDO), request body ≤ 48 KB |
 | LLM safety | Retrieved text is wrapped as delimited data. Fixed JSON output schemas are validated. No tool execution. Answers only cite retrieved keys (enforced). |
 | Secrets | Wrangler secrets + GitHub environment secrets. Rotation runbook ([09](09-deployment-ops.md) §7). |
-| Supply chain | Lockfiles, Dependabot, CodeQL, `pnpm audit` in CI (high severity fails), minimal dependencies in `packages/*` |
+| Supply chain | Lockfiles, Dependabot, `pnpm audit` (high) and `pip-audit` in CI, GitHub Actions pinned to a commit, minimal dependencies in `packages/*`. CodeQL once the repository is public. Accepted: CVE-2026-92786 in LightGBM 4.7.0 (memory error on a crafted model file, no fixed version yet). It runs only offline and loads only models we trained. |
 | Privacy | No click tracking and no query logs tied to visitors. With accounts: `DELETE /v1/me`, export and a privacy page. |
+
+**Threats per endpoint.** Everything is public and read-only except where a cost is named. Every row is also covered by `hostile-input.test.ts` (odd text, filters, bodies, methods) and by the visitor limit of 300 requests a minute.
+
+| Endpoint | What an attacker could want | What stops it | Test |
+|---|---|---|---|
+| Static index files | Bandwidth | Free and unlimited on Cloudflare; no secrets in them | `security.spec.ts` |
+| `GET /v1/search`, `/v1/search/embed` | Spend AI allowance and D1 reads | Embedding bucket and daily share per visitor (BudgetDO), vector cache, then keyword-only search | `search`, `budget-sim` |
+| `POST /v1/search/rank` | CPU time | Body ≤ 48 KB, bounded candidate count | `split-search` |
+| `POST /v1/search/rerank` | Free use of the reranker | Signed ticket for one search, 2 minutes, papers fixed by the signature, daily share | `rerank` |
+| `POST /v1/deep/*` | Free use of a language model | Off by default; signed run with step and size limits, own bucket, runs per visitor and day | `deep` |
+| `GET /v1/papers/*`, lookups | Injection | Bound SQL parameters; the query parser is the only path to FTS5 | `hostile-input` |
+| `GET /v1/admin/status` | Usage figures | Token compared in constant time; 404 without a configured token | `status` |
+
 
 ## 9. Testing strategy
 | Layer | Tooling | What | Target |
@@ -117,6 +130,7 @@ Tests are deterministic: fixed seeds, frozen clocks (`vi.useFakeTimers`), no net
 - Search runs on the main thread in short steps that yield to the browser: at most 50 ms of script per frame at 4× CPU slowdown (ADR-031).
 - Performance budgets: initial JS ≤ 180 KB gzip, LCP ≤ 2.5 s on Fast 3G emulation (Lighthouse CI), route-level code splitting, and the graph library loaded lazily.
 - Accessibility: WCAG 2.2 AA, full keyboard navigation (`/` focuses search, arrow keys move through results), visible focus, `aria-live` for result counts, reduced-motion support, a textual alternative to the graph view (table).
+- `apps/web/e2e/a11y.spec.ts` checks every page and state on desktop and phone: all axe rules, 400% zoom, each keyboard stop (visible, marked, uncovered, at least 24 px), focus and announced title after a page change, headings, landmarks and reduced motion. Nobody has listened to it with a real screen reader.
 - URL is the state: every search, filter and paper view is shareable and deep-linkable.
 
 ## 13. Documentation standards

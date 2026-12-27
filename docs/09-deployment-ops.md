@@ -38,11 +38,11 @@ There is no staging site: it would share the account's daily limits with the liv
 ## 4. CI/CD (GitHub Actions)
 | Workflow | Trigger | Jobs |
 |---|---|---|
-| `ci.yml` | PR, push to `main` and `phase-*` | Biome · generated Worker types · `tsc` · all Vitest suites (the Worker's run in workerd with AI faked) · Ruff · mypy · pytest |
+| `ci.yml` | PR, push to `main` and `phase-*` | Biome · generated Worker types · `tsc` · all Vitest suites (the Worker's run in workerd with AI faked) · browser tests on desktop and phone · Ruff · mypy · pytest · `pnpm audit` and `pip-audit` |
 | `weekly.yml` | weekly cron + manual | [05](05-data-pipeline.md) §8.2: merge new papers → index → build → quality gate → deploy → smoke test → store output in a release → purge D1 → queue journal papers |
 | `canary.yml` | daily | 20 fixed searches against production through the web app's own search module (`apps/web/scripts/canary.ts`), reranking of the first three, and one search with the date in it, whose query vector cannot come from a cache: together they notice a retired model within a day. Opens one issue on failure, adds repeats to it, closes it on recovery. Must run code that matches the deployed version, so deploy from `main`. |
 
-Scheduled workflows run only from `main`. The browser tests (`pnpm --filter @rpde/web e2e`) are run by the author before a deploy, not by CI. Manual deploys, code-only ones too, go through one command in `apps/worker`: `pnpm deploy:site --index ../../out/full/site`. It assembles the app and the index, deploys them, runs real searches on the live site, and goes back to the previous version if they fail. (On 2026-12-26 a bare `wrangler deploy` uploaded the app without the index, and search was down for about 3 minutes.) Planned: browser tests in CI, Dependabot and CodeQL.
+Scheduled workflows run only from `main`. The browser speed test (Playwright project `perf`) is run by the author before a deploy, because its limits assume a quiet computer. Manual deploys, code-only ones too, go through one command in `apps/worker`: `pnpm deploy:site --index ../../out/full/site`. It assembles the app and the index, deploys them, runs real searches on the live site, and goes back to the previous version if they fail. (On 2026-12-26 a bare `wrangler deploy` uploaded the app without the index, and search was down for about 3 minutes.) Dependabot proposes updates weekly. Planned: CodeQL, which needs a public repository.
 
 **Index artifact handling:** the index (~2 GB) and the pipeline output it is built from are too big for git. Each weekly run keeps the pipeline output in a release of a private GitHub repository (`index-vN`, the last three), from which the index can be rebuilt. Wrangler only uploads changed files, so code-only deploys don't re-upload the index.
 
@@ -74,7 +74,7 @@ Scheduled workflows run only from `main`. The browser tests (`pnpm --filter @rpd
 | Situation | Action |
 |---|---|
 | Bad index deployed | `wrangler rollback` (restores the previous Worker + assets). The delta is still present. Open an incident issue. |
-| Weekly merge failed | Before the purge step nothing was removed, so production is unaffected: fix it and re-run the workflow. If only the purge failed, check `compaction_log` in D1: without a row for the version, run `rpde weekly purge` again. |
+| Weekly merge failed | Before the purge step nothing was removed, so production is unaffected: fix it and re-run the workflow. If only the purge failed, run it again: `rpde weekly purge --out <dir with that release's weekly.json> --index-version N --site-url <site>`. It carries on where it stopped, and refuses if another index is live. |
 | Daily request cap reached (error 1027) | Static browsing keeps working. Check `/status` and the Workers logs for one client sending most requests, and block it in the Cloudflare dashboard. |
 | Neuron budget exhausted early | Check the bucket usage. Reranking stops by itself when its bucket is empty; shrink that bucket if another one needs the neurons. |
 | D1 write limit hit | Pause the harvest (`INGEST_PAUSED=1`) and compact early. |

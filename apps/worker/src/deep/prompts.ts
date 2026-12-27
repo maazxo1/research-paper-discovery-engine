@@ -15,7 +15,7 @@ export interface PaperText {
 }
 
 /** Text that cannot close or open the tags that mark it as data. */
-const data = (s: string): string => s.replace(/[<>]/g, " ");
+export const data = (s: string): string => s.replace(/[<>]/g, " ");
 
 const paperText = (p: PaperText): string =>
   data(`${p.title}\n${p.abstract}`).slice(0, MAX_PAPER_CHARS);

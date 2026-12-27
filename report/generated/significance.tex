@@ -1,0 +1,17 @@
+\begin{tabular}{llrr}
+\toprule
+Comparison & Metric & Change & $p$ (Holm) \\
+\midrule
+Vectors, exact $\to$ vectors, clustered index & R@20 & $-0.073$ & 0.001 \\
+Keywords $\to$ keywords and vectors, fused & R@20 & $+0.214$ & 0.001 \\
+Vectors, clustered index $\to$ keywords and vectors, fused & R@20 & $+0.017$ & 0.25 \\
+Keywords and vectors, fused $\to$ fused, diversified & R@20 & $-0.060$ & 0.001 \\
+Keywords and vectors, fused $\to$ fused, then the learned ranker & R@20 & $+0.011$ & 0.50 \\
+Vectors, exact $\to$ vectors, clustered index & nDCG@10 & $-0.040$ & 0.001 \\
+Keywords $\to$ keywords and vectors, fused & nDCG@10 & $+0.127$ & 0.001 \\
+Vectors, clustered index $\to$ keywords and vectors, fused & nDCG@10 & $-0.010$ & 0.50 \\
+Keywords and vectors, fused $\to$ fused, diversified & nDCG@10 & $-0.022$ & 0.001 \\
+Keywords and vectors, fused $\to$ fused, then the learned ranker & nDCG@10 & $+0.033$ & 0.001 \\
+Fused, then the learned ranker $\to$ served, plus citation expansion & R@100 & $+0.036$ & 0.020 \\
+\bottomrule
+\end{tabular}

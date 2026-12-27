@@ -1,0 +1,88 @@
+{
+ "when": "2026-12-27",
+ "corpus": {
+  "before": 1044636,
+  "after": 1045308,
+  "merged": 672
+ },
+ "limits": {
+  "memory_bytes": 12884901888,
+  "disk_bytes": 12884901888,
+  "seconds": 14400,
+  "files": 19000
+ },
+ "cores": 4,
+ "steps": {
+  "merge": {
+   "ok": true,
+   "seconds": 63.8,
+   "peak_private_bytes": 7234719744,
+   "peak_resident_bytes": 9448091648,
+   "disk_bytes": {
+    "live": 3203071650,
+    "next": 2914189137
+   }
+  },
+  "index": {
+   "ok": true,
+   "seconds": 477.1,
+   "peak_private_bytes": 8658112512,
+   "peak_resident_bytes": 7729987584,
+   "disk_bytes": {
+    "live": 3203071650,
+    "next": 4500931874
+   }
+  },
+  "build": {
+   "ok": true,
+   "seconds": 815.0,
+   "peak_private_bytes": 1973981184,
+   "peak_resident_bytes": 1895493632,
+   "disk_bytes": {
+    "live": 3203071650,
+    "next": 4488959289,
+    "site": 2028055801
+   }
+  },
+  "check": {
+   "ok": true,
+   "seconds": 10.0,
+   "peak_private_bytes": 896458752,
+   "peak_resident_bytes": 485949440,
+   "disk_bytes": {
+    "live": 3203071650,
+    "next": 4500931874,
+    "site": 2028055801
+   }
+  },
+  "assemble": {
+   "ok": true,
+   "seconds": 10.4,
+   "peak_private_bytes": 16478208,
+   "peak_resident_bytes": 32964608,
+   "disk_bytes": {
+    "live": 3203071650,
+    "next": 4500931874,
+    "site": 2028055801
+   }
+  }
+ },
+ "total_seconds": 1376,
+ "peak_memory_bytes": 8658112512,
+ "index_peak_before_fix_bytes": 12467679232,
+ "peak_disk_bytes": 9732059325,
+ "files": {
+  "index": 15836,
+  "site": 15921
+ },
+ "quality": {
+  "R@20": 0.5504,
+  "nDCG@10": 0.3507,
+  "reference": {
+   "R@20": 0.5462,
+   "nDCG@10": 0.3536
+  }
+ },
+ "ann_10_at_100": 0.9287,
+ "new_papers_first_by_title": "30 of 30"
+}

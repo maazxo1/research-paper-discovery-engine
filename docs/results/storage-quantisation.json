@@ -1,0 +1,51 @@
+{
+ "experiment": "quantisation",
+ "benchmark": "LitSearch, 597 questions",
+ "index": "sample",
+ "postings": 12242341,
+ "float": {
+  "r20": 0.5652,
+  "ndcg10": 0.3581
+ },
+ "rows": [
+  {
+   "bits": 6,
+   "r20": 0.5685,
+   "ndcg10": 0.3572,
+   "ndcg10_diff": -0.0009,
+   "ndcg10_diff_95": [
+    -0.0045,
+    0.0026
+   ],
+   "mb": 22.2,
+   "segments": 1650510,
+   "bits_per_posting": 15.18
+  },
+  {
+   "bits": 8,
+   "r20": 0.5685,
+   "ndcg10": 0.356,
+   "ndcg10_diff": -0.0021,
+   "ndcg10_diff_95": [
+    -0.0052,
+    0.0006
+   ],
+   "mb": 27.5,
+   "segments": 2623213,
+   "bits_per_posting": 18.86
+  },
+  {
+   "bits": 10,
+   "r20": 0.5652,
+   "ndcg10": 0.3582,
+   "ndcg10_diff": 0.0001,
+   "ndcg10_diff_95": [
+    0,
+    0.0002
+   ],
+   "mb": 34.8,
+   "segments": 3655241,
+   "bits_per_posting": 23.84
+  }
+ ]
+}

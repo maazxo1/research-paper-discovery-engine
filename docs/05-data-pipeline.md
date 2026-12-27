@@ -116,7 +116,7 @@ pnpm --filter @rpde/index-builder build-index --in ../../out/full --out ../../ou
 ```
 The input is the hand-off of `rpde <profile> index` (`export.py`): `docs.parquet` in doc-id order (cluster-major), `graph.parquet`, the vector and similar-paper arrays, `meta.json`, and the trained ranker in `ltr/model`. Documents **stream** through `IndexBuilder`, so memory does not hold the corpus (ADR-036):
 
-1. **Per document:** card and doc blocks, paper features, id-map keys, suggestions, and lexical entries (`@rpde/tokenizer`) spilled to 64 partitions by term hash.
+1. **Per document:** card and doc blocks, paper features, id-map keys, and lexical entries (`@rpde/tokenizer`) spilled to 64 partitions by term hash.
 2. **Lexical index**, one partition at a time: drop bigrams with df < 10, BM25F **impacts**, the exact global quantile for the u8 scale, pruning of long lists, head/tail split, then **hashed packs and tail files**.
 3. **Vectors** (clustered and quantised by the Python step, ADR-027): int8 centroids and one 1024-bit sign-code file per cluster.
 4. **Graph blocks** (OUT/IN/SIM) and the **learned ranker** (`model/ltr.bin`).
@@ -149,13 +149,16 @@ Code: `pipeline/src/rpde_pipeline/weekly/`. The pipeline output of the live inde
 | Index | `rpde weekly index` | Clusters, citation scores and export for the new corpus; similar papers are updated, not rebuilt (ADR-041). CPU only. |
 | Build | `build-index` | The static files, with all builder gates (§7). |
 | Quality gate | `rpde weekly check` | LitSearch R@20 and nDCG@10 of the production order may be at most 0.02 below the last full build's (`rpde weekly reference`). |
+| Free space | `rm` | The previous corpus and the builder's inputs, once the gate has passed. |
 | Deploy, smoke test | `wrangler deploy`, `smoke` | The live site must answer from the new version. |
 | Store | `gh release create` | The new pipeline output, for the next run. |
-| Purge | `rpde weekly purge` | Removes exactly the merged papers from D1. |
+| Purge | `rpde weekly purge` | Checks that the live site serves the merged index, then removes exactly the merged papers from D1, 500 at a time. Safe to repeat (ADR-062). |
 | Intake | `rpde weekly intake` | Queues recent journal and conference papers in D1: the Worker embeds them, and the next merge takes them in. |
 
 - **Nothing is lost on failure:** a failed step stops the job, and the purge runs only after the new index is live, tested and stored. Until then the new papers keep being served from D1. Running the job again is safe: papers already merged are recognised.
 - **Only a complete prefix is merged:** papers are embedded oldest first, and the merge stops at the first one without a vector. Papers stored or embedded while the job runs wait for the next week.
+- **Version numbers are never reused** (`1000 + 10 × run + attempt`): browsers cache `/idx/vN` forever, and after a rollback "live + 1" would name a second, different build (ADR-061).
+- **Rehearsed at full size** on 2026-12-27 with `tools/rehearse-weekly.py` (ADR-061): 23 minutes, 8.7 GB of memory, 9.7 GB of disk.
 - **Rollback:** `wrangler rollback` restores the previous index. After a purge, the merged papers are missing from search until the next deploy, but not lost: they are in the stored output.
 - **A revised abstract is not taken over**, because the stored vector was computed from the first one.
 - **Secrets:** `CLOUDFLARE_API_TOKEN` (Workers deploy + D1 edit), `CLOUDFLARE_ACCOUNT_ID`, `OPENALEX_API_KEY`, `STATE_TOKEN` (contents access to the private data repository only); variables `SITE_URL`, `STATE_REPO` and `WEEKLY_ENABLED` (scheduled runs stay off until it is `true`).

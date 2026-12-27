@@ -54,6 +54,12 @@
     border-radius: 2px;
   }
 
+  /* Fields drawn as a line: the line grows and takes the accent colour (WCAG 2.4.7). */
+  :is(input, select, textarea).line-field:focus {
+    outline: none;
+    box-shadow: 0 2px 0 0 var(--color-accent);
+  }
+
   ::selection {
     background: color-mix(in oklab, var(--color-accent) 22%, transparent);
   }

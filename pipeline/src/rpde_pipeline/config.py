@@ -12,6 +12,7 @@ RAW_LITSEARCH = DATA / "raw" / "litsearch"
 RAW_OPENALEX = DATA / "raw" / "openalex"
 #: Expert-graded collections used to check the LLM judges (CSFCube, TREC-COVID).
 RAW_CALIBRATION = DATA / "raw" / "calibration"
+RAW_SCIFACT = DATA / "raw" / "scifact" / "data"
 SAMPLE = OUT / "sample"
 FULL = OUT / "full"
 PROFILES = {"sample": SAMPLE, "full": FULL}

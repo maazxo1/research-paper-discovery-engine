@@ -9,6 +9,8 @@ import logging
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from rpde_pipeline.config import RAW_OPENALEX
 from rpde_pipeline.embed import EMBEDDER, check_tag, paper_tag, write_tag
 from rpde_pipeline.sources.openalex import OpenAlexClient
@@ -61,16 +63,34 @@ def merge(base: Path, out: Path, local: Path | None, enrich: bool = True) -> dic
     return state
 
 
-def purge(out: Path, index_version: int, local: Path | None) -> dict[str, Any]:
+def live_index(site: str) -> tuple[int, int]:
+    """Version and paper count of the index that `site` serves."""
+    r = httpx.get(
+        f"{site.rstrip('/')}/v1/health", timeout=30, headers={"Cache-Control": "no-cache"}
+    )
+    r.raise_for_status()
+    health = r.json()
+    return int(health["index_version"]), int(health["index_docs"])
+
+
+def purge(out: Path, index_version: int, live: tuple[int, int] | None, local: Path | None) -> Any:
+    """Safe to run again after it stopped anywhere. `live` is what the site serves now: papers
+    are only removed from D1 when the index that holds them is the one visitors search."""
     state = json.loads((out / STATE).read_text(encoding="utf-8"))
+    expected = (index_version, int(state["existing"]) + int(state["appended"]))
+    if live is not None and live != expected:
+        raise RuntimeError(
+            f"the site serves index v{live[0]} with {live[1]} papers, not v{expected[0]} with"
+            f" {expected[1]}: nothing was removed"
+        )
     max_id = int(state["max_delta_id"])
     if max_id == 0:
         return {"purged": 0}
     query = d1.d1_query(local)
     now = f"{dt.datetime.now(dt.UTC):%Y-%m-%dT%H:%M:%SZ}"
-    query(d1.purge_sql(max_id, index_version, now))
+    purged = d1.purge_papers(query, max_id, index_version, now)
     left = query("SELECT count(*) AS n FROM delta_papers")[0]["n"]
-    return {"purged": state["read"], "left": left}
+    return {"purged": purged, "left": left}
 
 
 def intake(out: Path, local: Path | None) -> dict[str, Any]:

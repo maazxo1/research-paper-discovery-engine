@@ -20,6 +20,7 @@ import {
   normalizeDoi,
   parsePaperKey,
   paths,
+  type SimEdge,
 } from "@rpde/index-format";
 import {
   EGO_CAPS,
@@ -352,6 +353,13 @@ export class PaperReader {
       },
       edgesPartial,
     };
+  }
+
+  /** The paper's doc id and similar papers, best first (one id-map and one graph block). */
+  async similarTo(key: string): Promise<{ doc: number; similar: SimEdge[] } | null> {
+    const doc = await this.resolve(key);
+    if (doc === null) return null;
+    return { doc, similar: (await this.graphBlock(doc)).sim(doc & ((1 << BLOCK_SHIFT) - 1)) };
   }
 
   /** The stored record of a paper (one id-map and one doc block), or null when unknown. */

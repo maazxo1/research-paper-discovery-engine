@@ -1,0 +1,61 @@
+\section{Architecture}\label{sec:architecture}
+The system has three parts (Figure~\ref{fig:architecture}). An \emph{offline pipeline} collects and
+cleans papers, computes embeddings, citation scores and clusters, trains the ranker, and writes the
+index. The \emph{browser} reads index files and runs the search. A small \emph{server}, a
+Cloudflare Worker, does only what a browser cannot: call the AI models, read the database of new
+papers and rank with the features of the whole collection.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[font=\small,node distance=9mm and 15mm,
+  box/.style={draw=black!55,rounded corners=2pt,align=center,minimum height=11mm,minimum width=33mm,fill=black!3},
+  key/.style={box,draw=seriesone,fill=seriesone!8},
+  arr/.style={-{Stealth[length=2mm]},draw=black!65}]
+\node[key] (browser) {Browser\\\footnotesize parses, retrieves, displays};
+\node[box,right=30mm of browser] (worker) {Worker\\\footnotesize embeds, ranks, reranks};
+\node[box,below=of browser] (files) {Static index files\\\footnotesize\NFiles{} files, \IndexGB~GB};
+\node[box,below=of worker] (d1) {D1 (SQLite)\\\footnotesize new papers};
+\node[box,right=of worker] (ai) {Workers AI\\\footnotesize embedder, reranker};
+\node[box,below=of files] (pipe) {Offline pipeline\\\footnotesize Python and TypeScript};
+\node[box,right=30mm of pipe] (sources) {OpenAlex, arXiv,\\\footnotesize LitSearch, Retraction Watch};
+\draw[arr] (browser) -- node[above,font=\footnotesize]{query, candidates} (worker);
+\draw[arr] (files) -- node[right,font=\footnotesize]{index reads} (browser);
+\draw[arr] (worker) -- (d1);
+\draw[arr] (worker) -- (ai);
+\draw[arr] (pipe) -- node[right,font=\footnotesize]{deploy} (files);
+\draw[arr] (sources) -- (pipe);
+\end{tikzpicture}
+\caption{Parts of the system. The browser reads the index directly; the server never touches the
+postings or vectors of a normal search.}
+\label{fig:architecture}
+\end{figure}
+
+\subsection{A search, step by step}
+\begin{enumerate}
+\item The browser parses the query with the same code the index was built with, and asks the server
+for the query's embedding.
+\item Meanwhile it reads the postings files of the query's terms and scores them.
+\item When the embedding arrives, it reads the nearest vector clusters and scores their papers.
+\item It sends the two candidate lists to the server: at most 1{,}000 papers by keyword and 400 by
+vector.
+\item The server applies filters, adds new papers from D1, fuses the lists, applies the ranker and
+returns the first page.
+\item The browser reads the result cards of the papers shown. A cross-encoder then reranks the page
+while the day's AI allowance lasts.
+\end{enumerate}
+The server does not trust the browser: it parses the query again and checks the number and range of
+the candidates. A client that sends false candidates changes only its own results.
+
+\subsection{The design that failed}
+The first version ran the whole search on the server. It passed on a desktop computer and failed on
+Cloudflare: half of the requests used more than \OldCpuMedian~ms, the 99th percentile was
+\OldCpuTail~ms, and \OldFailed{} of \OldSearches{} searches were stopped by the platform. Receiving
+about 1.2~MB of index files alone cost around 5~ms, and computation ran about three times slower
+than on the desktop. Smaller budgets lowered the quality and still missed the limit. Moving
+retrieval to the browser removed the problem, because static files are free to download and a browser
+has no such limit. The lesson for the rest of the project was to measure on the real platform.
+
+\subsection{Consistency}
+Every index version has its own path, and its files never change, so browsers may cache them
+forever. Code and index are deployed together. If a new version appears between retrieval and
+ranking, the server answers \texttt{409} and the browser starts again with the new version.

@@ -22,13 +22,22 @@ export const CANDIDATES = 60;
 const PARALLEL_GRADES = 3;
 /** Abstract blocks read per round (~370 KB each); other papers are graded on their snippet. */
 export const MAX_ABSTRACT_BLOCKS = 12;
-/** A grade from here up counts as good, and this many good papers end the run. */
+/** A grade from here up counts as good. */
 export const GOOD = 2;
-export const ENOUGH_GOOD = 10;
 /** Below this a graded paper is left out of the list. */
 export const RELATED = 0.5;
-/** Rows shown. */
-export const SHOWN = 30;
+/** Rows shown. The evaluation scores this same list (ADR-058). */
+export const SHOWN = 50;
+
+/** What the evaluation chooses between (ADR-058); the page always runs with DEEP_SETTINGS. */
+export interface DeepSettings {
+  /** Sub-searches used in round one, at most (the model writes up to four). */
+  readonly subSearches: number;
+  readonly citations: boolean;
+  /** A second round runs when fewer papers than this are good; 0 means one round. */
+  readonly enoughGood: number;
+}
+export const DEEP_SETTINGS: DeepSettings = { subSearches: 4, citations: true, enoughGood: 10 };
 
 export type DeepStep = "plan" | "search" | "citations" | "grade" | "explain" | "done";
 
@@ -81,6 +90,7 @@ export async function runDeepSearch(
   deps: DeepDeps,
   signal: AbortSignal,
   onUpdate: (s: DeepState) => void,
+  settings: DeepSettings = DEEP_SETTINGS,
 ): Promise<DeepState> {
   const lists: { name: string; ids: number[]; weight: number }[] = [];
   /** Papers by doc id; new papers bring their card along. */
@@ -226,8 +236,8 @@ export async function runDeepSearch(
   const asked = attempt("search", () => search(question));
   asked.catch(ignore); // awaited below, unless the plan is refused first
   const plan = await deps.api.plan(question, signal);
-  queries = plan.queries;
-  if (queries.length === 0) notes.add(NOTES.plan);
+  queries = plan.queries.slice(0, settings.subSearches);
+  if (plan.queries.length === 0) notes.add(NOTES.plan);
   update("search");
   void asked
     .then(async () => {
@@ -237,14 +247,16 @@ export async function runDeepSearch(
     .catch(ignore);
   await Promise.all([asked, ...queries.map((q) => attempt("search", () => search(q)))]);
   if (results.size > 0) {
-    update("citations");
-    await attempt("citations", followCitations);
+    if (settings.citations) {
+      update("citations");
+      await attempt("citations", followCitations);
+    }
     await attempt("grade", () => gradeCandidates(plan.token));
   }
 
   // Round 2: only when grading worked and found few good papers.
   const good = () => [...scores.values()].filter((s) => s >= GOOD).length;
-  if (scores.size > 0 && good() < ENOUGH_GOOD) {
+  if (scores.size > 0 && good() < settings.enoughGood) {
     await attempt("second", async () => {
       const best = ordered()
         .slice(0, BATCH)

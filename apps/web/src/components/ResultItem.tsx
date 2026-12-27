@@ -2,8 +2,10 @@
 import { Link } from "@tanstack/react-router";
 import { type CSSProperties, memo } from "react";
 import { highlight } from "../lib/highlight.js";
+import { infoOfSummary } from "../lib/library/use-library.js";
 import type { Hit } from "../lib/search-query.js";
 import { CitationRule } from "./CitationRule.js";
+import { SaveButton } from "./SaveButton.js";
 
 const stagger = (i: number) => ({ "--i": Math.min(i, 8) }) as CSSProperties;
 
@@ -161,19 +163,22 @@ export const ResultItem = memo(function ResultItem({
             <Marked text={hit.snippet} terms={terms} />
           </p>
         )}
-        {p?.openAccess && hit.key !== null && (
-          <p className="mt-2 text-sm">
-            <Link
-              to="/read/$"
-              params={{ _splat: hit.key }}
-              className="link inline-flex min-h-6 items-center"
-            >
-              Read free
-              <span className="sr-only">: {title}</span>
-              <span className="ml-1" aria-hidden="true">
-                ↗
-              </span>
-            </Link>
+        {p && hit.key !== null && (
+          <p className="mt-2 flex flex-wrap items-center gap-x-5 text-sm">
+            <SaveButton paperKey={hit.key} info={() => infoOfSummary(p)} />
+            {p.openAccess && (
+              <Link
+                to="/read/$"
+                params={{ _splat: hit.key }}
+                className="link inline-flex min-h-6 items-center"
+              >
+                Read free
+                <span className="sr-only">: {title}</span>
+                <span className="ml-1" aria-hidden="true">
+                  ↗
+                </span>
+              </Link>
+            )}
           </p>
         )}
         {hit.explain && <ExplainLine e={hit.explain} />}

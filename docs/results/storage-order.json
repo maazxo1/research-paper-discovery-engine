@@ -1,0 +1,28 @@
+{
+ "experiment": "order",
+ "benchmark": "LitSearch, 597 questions",
+ "postings_index": "sample",
+ "pages_index": "full",
+ "production": "topic (papers of one vector cluster together, newest first)",
+ "postings": [
+  {
+   "order": "topic",
+   "mb": 27.5,
+   "bits_per_posting": 18.86
+  },
+  {
+   "order": "year",
+   "mb": 27.8,
+   "bits_per_posting": 19.06
+  },
+  {
+   "order": "random",
+   "mb": 27.9,
+   "bits_per_posting": 19.13
+  }
+ ],
+ "card_files_per_result_page": {
+  "topic": 6.59,
+  "random": 19.9
+ }
+}

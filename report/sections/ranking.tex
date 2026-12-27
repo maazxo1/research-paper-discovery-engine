@@ -1,0 +1,51 @@
+\section{Ranking}\label{sec:ranking}
+Ranking happens in stages, and each stage sees fewer papers than the one before.
+\begin{enumerate}
+\item \textbf{Fusion.} The keyword and vector lists have scores that cannot be compared, so only ranks
+are used: $\mathrm{score}(d)=\sum_r w_r/(60+\mathrm{rank}_r(d))$~\cite{rrf}. The weights depend on the
+type of query. The best 150 go on.
+\item \textbf{Learned ranker.} A LambdaMART model~\cite{lambdamart} of \NTrees{} small trees, trained
+with LightGBM~\cite{lightgbm}, reorders them. It uses the ranks and scores of both lists, how much
+of the query the title covers, properties of the query, and the age and type of the paper.
+\item \textbf{Reranker.} A cross-encoder~\cite{bge} reads the query together with each of the first 20
+titles and abstract openings. Its score is mixed with the ranker's at a weight of \RerankAlpha{}.
+\end{enumerate}
+
+\subsection{Training without users}
+There are no clicks to learn from, and nobody was available to grade results by hand. The first
+attempt used citations as labels: a sentence that cites a paper is a query, and the cited paper is
+the answer. The model looked good on held-out citation sentences and failed on LitSearch, where
+nDCG@10 fell from \LitSampleFused{} to \LitCitationRanker{}. Nearly all its training targets were
+highly cited papers, so it had learned to prefer famous papers to relevant ones.
+
+The second attempt used a language model as the judge. Qwen3-8B wrote realistic queries
+from papers of all citation levels, and then graded \JudgedPairs{} query--paper pairs from 0 to 3 with
+the UMBRELA prompt~\cite{umbrela}. The judge was first compared with experts on two public
+collections, CSFCube~\cite{csfcube} and TREC-COVID~\cite{treccovid}. On CSFCube its agreement with the
+experts (weighted $\kappa=$ \KappaQwen) was slightly above that of two experts with each other
+(\KappaExperts). A rule set in advance would have combined two judges, for an average of
+\KappaMinMean{} against \KappaQwenMean{} for Qwen3 alone. The difference is noise and the cost
+double, so one judge was used. This choice was made after seeing the numbers.
+
+\subsection{A ranker for a million papers}
+With ten times more papers, well-known ones were found but placed too low. Three fixes were tried, each
+against the same four checks:
+\begin{enumerate}
+\item \textbf{A fixed citation bonus} raised known papers found from \BoostBefore{} to \BoostAfter{},
+which could be chance ($p=\BoostP$). \emph{Rejected.}
+\item \textbf{A retrained ranker with a stronger bonus} reached \BoostTwoAfter{}, but little-cited papers
+fell from \BoostTwoLowBefore{} to \BoostTwoLowAfter{}. \emph{Rejected.}
+\item \textbf{The retrained ranker without a bonus} passed on newly written searches
+(Table~\ref{tab:ranker}). \emph{Deployed.}
+\end{enumerate}
+
+\begin{table}[ht]
+\centering
+\caption{The deployed ranker against the previous one. The first two rows use searches never used
+before. The last two reuse earlier searches and are weaker evidence.}
+\label{tab:ranker}
+\small\input{generated/ranker.tex}
+\end{table}
+
+\noindent The reranker passed its own test on the full index, where nDCG@10 rose from \RerankBefore{} to
+\RerankAfter{} ($p=\RerankP$).

@@ -20,15 +20,10 @@ import {
   paperKey,
   paths,
   type SimEdge,
-  SUGGEST_MAX_ENTRIES,
-  type Suggestion,
-  SuggestKind,
-  suggestPrefix,
   writeCardBlock,
   writeDocBlock,
   writeGraphBlock,
   writeIdMap,
-  writeSuggest,
 } from "@rpde/index-format";
 import type { SampleDoc, SimLists } from "./load.js";
 import type { FileSink } from "./sink.js";
@@ -327,55 +322,4 @@ export class IdMapBuilder {
     });
     return { keys, duplicates };
   }
-}
-
-/**
- * Autocomplete (doc 04 §12): paper titles, partitioned by `suggestPrefix`, at most 2,000 per
- * partition (the heaviest kept). Weight = citations bucket × 256 + PageRank percentile.
- * `suggest/index.json` lists the partitions, so the browser never asks for a missing file.
- */
-export class SuggestBuilder {
-  private readonly parts = new Map<string, Suggestion[]>();
-
-  constructor(
-    private readonly v: number,
-    private readonly sink: FileSink,
-  ) {}
-
-  add(d: SampleDoc): void {
-    if (!d.title) return;
-    const p = suggestPrefix(d.title);
-    let list = this.parts.get(p);
-    if (list === undefined) {
-      list = [];
-      this.parts.set(p, list);
-    }
-    list.push({
-      label: d.title,
-      kind: SuggestKind.paper,
-      ref: d.docId,
-      weight: d.citesLog * 256 + d.pagerankP,
-    });
-    // Titles that can no longer make the cut are let go as the corpus streams by.
-    if (list.length >= 2 * SUGGEST_MAX_ENTRIES) heaviest(list);
-  }
-
-  finish(): void {
-    const prefixes = [...this.parts.keys()].sort();
-    for (const p of prefixes) {
-      const list = this.parts.get(p) as Suggestion[];
-      heaviest(list);
-      this.sink.write({ path: paths.suggest(this.v, p), bytes: writeSuggest(list) });
-    }
-    this.sink.write({
-      path: `idx/v${this.v}/suggest/index.json`,
-      bytes: new TextEncoder().encode(`${JSON.stringify({ prefixes })}\n`),
-    });
-  }
-}
-
-/** Sorts by weight (ties: lowest doc id) and cuts to the partition limit, in place. */
-function heaviest(list: Suggestion[]): void {
-  list.sort((a, b) => b.weight - a.weight || a.ref - b.ref);
-  if (list.length > SUGGEST_MAX_ENTRIES) list.length = SUGGEST_MAX_ENTRIES;
 }

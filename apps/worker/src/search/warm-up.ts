@@ -174,7 +174,8 @@ async function sendSearches(t: WarmUpTarget, rounds: number): Promise<number> {
     const req = {
       url: `https://start-up.invalid/v1/search/rank?q=${encodeURIComponent(q)}${more}`,
       method: "POST",
-      headers,
+      // As a browser sends it: `readJson` takes its usual path only with a length.
+      headers: new Headers([...headers, ["content-length", String(body.length)]]),
       text: async () => body,
     } as unknown as Request;
     const env = withNew ? withNewPapers : base;

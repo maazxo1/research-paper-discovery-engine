@@ -4,10 +4,12 @@ import { fixtureCorpus } from "@rpde/index-builder/fixture";
 import { paths } from "@rpde/index-format";
 import { QueryClient } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
+import { cachedDeepApi, type Entry } from "../scripts/deep-cache.js";
 import { type DeepApi, DeepRefusal, httpDeepApi } from "../src/lib/deep-api.js";
 import { cancelDeep, type DeepRun, deepKey, startDeep } from "../src/lib/deep-runs.js";
 import {
   CANDIDATES,
+  DEEP_SETTINGS,
   type DeepDeps,
   type DeepState,
   gradeLabel,
@@ -146,6 +148,36 @@ describe("when something fails", () => {
     throw new Error("down");
   };
 
+  it("leaves out the parts a setting switches off", async () => {
+    const seen: string[] = [];
+    const search: SearchApi = (q) => {
+      seen.push(new URLSearchParams(q).get("q") ?? "");
+      return searchApi(q);
+    };
+    const go = async (over: Partial<typeof DEEP_SETTINGS>) => {
+      seen.length = 0;
+      const steps = new Set<string>();
+      const { deps } = fakes({}, () => 0.8);
+      const signal = new AbortController().signal;
+      const r = await runDeepSearch(
+        QUESTION,
+        { ...deps, search },
+        signal,
+        (s) => steps.add(s.step),
+        { ...DEEP_SETTINGS, ...over },
+      );
+      return { r, steps, seen: [...seen] };
+    };
+    const one = await go({ subSearches: 1, enoughGood: 0 });
+    expect(one.seen.sort()).toEqual([QUESTION, "a"].sort());
+    expect(one.r.round).toBe(1);
+    const none = await go({ subSearches: 0, citations: false, enoughGood: 0 });
+    expect(none.seen).toEqual([QUESTION]);
+    expect(none.steps.has("citations")).toBe(false);
+    expect(none.r.notes).toEqual([]);
+    expect((await go({})).r.round).toBe(2);
+  });
+
   it("keeps the fused list when grading is unavailable", async () => {
     const explain = vi.fn(broken);
     const { final } = await run(fakes({ grade: async () => null, explain }).deps);
@@ -272,5 +304,52 @@ describe("the Worker's calls", () => {
     ]);
     const s = { step: "grade", round: 2, graded: 70, toGrade: 90 } as DeepState;
     expect(progressText(s)).toBe("Reading abstracts again: 70 of 90…");
+  });
+});
+
+describe("stored model answers (evaluation)", () => {
+  const paper = (n: number) => ({ title: `T${n}`, abstract: `A${n}` });
+  function setup() {
+    const kept = new Map<string, Entry>();
+    const calls: { model: string; papers: number }[] = [];
+    const store = {
+      get: (k: string) => kept.get(k),
+      add: (es: readonly Entry[]) => {
+        for (const e of es) kept.set(e.key, e);
+      },
+    };
+    const call = async (model: string, input: unknown) => {
+      const qs = (input as { questions?: Record<string, unknown> }).questions;
+      calls.push({ model, papers: qs ? Object.keys(qs).length : 0 });
+      if (qs === undefined)
+        return {
+          choices: [{ message: { content: '{"searches":["graph search","trees"]}' } }],
+          usage: { neurons: 2 },
+        };
+      const answers = Object.fromEntries(Object.keys(qs).map((k, i) => [k, { score: i / 2 }]));
+      return { answers, usage: { input_tokens: 1000 } };
+    };
+    return { store, call, calls };
+  }
+  const signal = new AbortController().signal;
+
+  it("asks only for answers it does not have, and still counts their cost", async () => {
+    const { store, call, calls } = setup();
+    const first = cachedDeepApi("q", store, call);
+    expect((await first.api.plan("q", signal)).queries).toEqual(["graph search", "trees"]);
+    expect(await first.api.grade("", [paper(1), paper(2)], signal)).toEqual([0, 0.5]);
+    const second = cachedDeepApi("q", store, call);
+    await second.api.plan("q", signal);
+    expect(await second.api.grade("", [paper(2), paper(3)], signal)).toEqual([0.5, 0]);
+    expect(calls.map((c) => c.papers)).toEqual([0, 2, 1]);
+    expect(first.cost()).toBeCloseTo(2 + 3.455);
+    expect(second.cost()).toBeCloseTo(2 + 3.455 / 2 + 3.455);
+  });
+
+  it("does not share grades between questions", async () => {
+    const { store, call, calls } = setup();
+    await cachedDeepApi("q", store, call).api.grade("", [paper(1)], signal);
+    await cachedDeepApi("other", store, call).api.grade("", [paper(1)], signal);
+    expect(calls).toHaveLength(2);
   });
 });
