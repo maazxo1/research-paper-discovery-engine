@@ -28,7 +28,7 @@ rpde eval litsearch [--profile full]    LitSearch ablation rows → docs/results
 rpde weekly merge --base d --out d      new papers from D1 + the live corpus (ADR-042)
 rpde weekly index --base d --out d      vectors, features, similar papers, export (CPU)
 rpde weekly reference|check --out d --site s  LitSearch scores to hold; the deploy gate
-rpde weekly purge --out d --index-version N
+rpde weekly purge --out d --index-version N --site-url URL
                                         remove the merged papers from D1 after the deploy
 rpde weekly intake --out d              queue recent journal papers in D1 (OpenAlex)
 rpde eval bakeoff                       embedder bake-off, exact dense (doc 08 §5, ADR-009)
@@ -505,10 +505,13 @@ def _weekly_parser(sub: Any) -> None:
         step.add_argument("--site", type=Path, required=True, help="the built index")
     purge = steps.add_parser("purge", help="remove merged papers from D1, once the index is live")
     purge.add_argument("--index-version", type=int, required=True, help="the version now live")
+    where = purge.add_mutually_exclusive_group(required=True)
+    where.add_argument("--site-url", help="the live site, which must serve that version")
+    where.add_argument("--local", type=Path, help="local D1 state directory (rehearsal)")
     intake = steps.add_parser("intake", help="queue recent journal papers for the next merge")
     for step in (merge, index, ref, check, purge, intake):
         step.add_argument("--out", type=Path, required=True, help="directory of the new corpus")
-    for step in (merge, purge, intake):
+    for step in (merge, intake):
         step.add_argument("--local", type=Path, help="local D1 state directory (rehearsal)")
 
 
@@ -532,7 +535,8 @@ def _weekly(args: argparse.Namespace) -> int:
     if args.step == "intake":
         print(json.dumps(run.intake(args.out, args.local)))
         return 0
-    print(json.dumps(run.purge(args.out, args.index_version, args.local)))
+    live = run.live_index(args.site_url) if args.site_url else None
+    print(json.dumps(run.purge(args.out, args.index_version, live, args.local)))
     return 0
 
 

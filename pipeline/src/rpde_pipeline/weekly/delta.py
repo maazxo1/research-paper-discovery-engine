@@ -35,6 +35,8 @@ PAGE = 500  # about 2.5 MB of JSON
 PACK_IDS = 1024
 RECORD_CHARS = 176  # one paper in delta_vec_pack (doc 04 §13)
 FLAG_OA, FLAG_RETRACTED = 1, 2
+PURGE_BATCH = 500  # papers per delete statement
+TRIGGER = "delta_papers_fts_delete"  # migration 0006
 
 COLUMNS = (
     "id, openalex_id, doi, arxiv_id, title, abstract, authors_json, venue_name, year, pub_date,"
@@ -139,31 +141,61 @@ def read_delta(query: Query, fields: Sequence[str], model: str, dim: int) -> Del
     return Delta(papers, x, last)
 
 
-def purge_sql(max_id: int, index_version: int, deployed_at: str) -> str:
-    """Removes the merged papers in one transaction, once their index is live.
+def purge_statements(max_id: int, index_version: int, deployed_at: str) -> list[str]:
+    """What must happen before the merged papers are deleted. Each statement is all or nothing,
+    and running it again changes nothing, so a purge that stopped anywhere can start over.
 
-    `compaction_log` has one row per index version, so running this twice fails on its first
-    statement and changes nothing. The text index must be told the old text before the rows go.
+    Provisional ids are never reused, so "id <= max_id" names the merged papers for ever.
     """
     if max_id < DELTA_ID_BASE or index_version < 1:
         raise ValueError("purge needs a delta id and an index version")
     if not all(c.isalnum() or c in "-:.+" for c in deployed_at):
         raise ValueError("bad deployed_at")
     chunk = (max_id - DELTA_ID_BASE) // PACK_IDS
-    lo = DELTA_ID_BASE + chunk * PACK_IDS
-    merged = f"(SELECT count(*) FROM delta_papers WHERE id >= {lo} AND id <= {max_id})"
-    statements = (
-        "INSERT INTO compaction_log (index_version, max_delta_id, deployed_at)"
-        f" VALUES ({index_version}, {max_id}, '{deployed_at}')",
-        f"DELETE FROM delta_vec_pack WHERE chunk < {chunk}",
-        # Records are appended oldest first, so the merged ones lead the last pack.
-        f"UPDATE delta_vec_pack SET recs = substr(recs, {RECORD_CHARS} * {merged} + 1),"
-        f" n = n - {merged} WHERE chunk = {chunk}",
-        f"DELETE FROM delta_vec_pack WHERE chunk = {chunk} AND n <= 0",
-        "INSERT INTO delta_fts (delta_fts, rowid, title, abstract, authors)"
-        f" SELECT 'delete', id, title, abstract, authors FROM delta_papers WHERE id <= {max_id}",
-        "UPDATE delta_stats SET v = v - (SELECT count(*) FROM delta_papers"
-        f" WHERE id <= {max_id}) WHERE k = 'n_papers'",
-        f"DELETE FROM delta_papers WHERE id <= {max_id}",
+    end = DELTA_ID_BASE + (chunk + 1) * PACK_IDS
+    # Counted from the papers that stay, not from those that go: the answer is the same
+    # before, during and after the deletes.
+    keep = (
+        f"(SELECT count(*) FROM delta_papers WHERE id > {max_id} AND id < {end}"
+        " AND vec IS NOT NULL)"
     )
-    return ";\n".join(statements) + ";"
+    return [
+        "INSERT INTO compaction_log (index_version, max_delta_id, deployed_at)"
+        f" VALUES ({index_version}, {max_id}, '{deployed_at}') ON CONFLICT DO NOTHING",
+        f"DELETE FROM delta_vec_pack WHERE chunk < {chunk} OR (chunk = {chunk} AND {keep} = 0)",
+        # Records are appended oldest first, so the papers that stay are at the end.
+        f"UPDATE delta_vec_pack SET recs = substr(recs, -{RECORD_CHARS} * {keep}), n = {keep}"
+        f" WHERE chunk = {chunk} AND n > {keep}",
+    ]
+
+
+def delete_batch(max_id: int) -> str:
+    """Deletes the oldest merged papers. A trigger clears their text-index entries with them."""
+    return (
+        "DELETE FROM delta_papers WHERE id IN (SELECT id FROM delta_papers"
+        f" WHERE id <= {max_id} ORDER BY id LIMIT {PURGE_BATCH})"
+    )
+
+
+def purge_papers(query: Query, max_id: int, index_version: int, deployed_at: str) -> int:
+    """Removes the merged papers once their index is live. Returns how many this call removed."""
+    steps = purge_statements(max_id, index_version, deployed_at)
+    if not query(f"SELECT name FROM sqlite_master WHERE type = 'trigger' AND name = '{TRIGGER}'"):
+        raise RuntimeError("apply the D1 migrations first: the delete trigger is missing")
+    logged = query(
+        f"SELECT max_delta_id AS id FROM compaction_log WHERE index_version = {index_version}"
+    )
+    if logged and logged[0]["id"] != max_id:
+        raise ValueError(f"index v{index_version} was already purged up to {logged[0]['id']}")
+    waiting = f"SELECT count(*) AS n FROM delta_papers WHERE id <= {max_id}"
+    before = left = int(query(waiting)[0]["n"])
+    for sql in steps:
+        query(sql)
+    while left:
+        query(delete_batch(max_id))
+        now = int(query(waiting)[0]["n"])
+        if now >= left:
+            raise RuntimeError(f"purge: {now} merged papers cannot be deleted")
+        left = now
+    query("UPDATE delta_stats SET v = (SELECT count(*) FROM delta_papers) WHERE k = 'n_papers'")
+    return before

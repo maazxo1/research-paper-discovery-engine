@@ -126,7 +126,10 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: uv run --project pipeline --no-sync rpde weekly purge --out out/next --index-version "$NEXT"
+        # Safe to repeat: if it stops halfway, the runbook (doc 09 §7) runs it again.
+        run: |
+          uv run --project pipeline --no-sync rpde weekly purge --out out/next \
+            --index-version "$NEXT" --site-url "$SITE_URL"
       - name: Queue recent journal papers
         if: env.DEPLOY == 'true'
         env:

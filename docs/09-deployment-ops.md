@@ -74,7 +74,7 @@ Scheduled workflows run only from `main`. The browser speed test (Playwright pro
 | Situation | Action |
 |---|---|
 | Bad index deployed | `wrangler rollback` (restores the previous Worker + assets). The delta is still present. Open an incident issue. |
-| Weekly merge failed | Before the purge step nothing was removed, so production is unaffected: fix it and re-run the workflow. If only the purge failed, check `compaction_log` in D1: without a row for the version, run `rpde weekly purge` again. |
+| Weekly merge failed | Before the purge step nothing was removed, so production is unaffected: fix it and re-run the workflow. If only the purge failed, run it again: `rpde weekly purge --out <dir with that release's weekly.json> --index-version N --site-url <site>`. It carries on where it stopped, and refuses if another index is live. |
 | Daily request cap reached (error 1027) | Static browsing keeps working. Check `/status` and the Workers logs for one client sending most requests, and block it in the Cloudflare dashboard. |
 | Neuron budget exhausted early | Check the bucket usage. Reranking stops by itself when its bucket is empty; shrink that bucket if another one needs the neurons. |
 | D1 write limit hit | Pause the harvest (`INGEST_PAUSED=1`) and compact early. |

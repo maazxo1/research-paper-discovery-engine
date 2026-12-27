@@ -75,7 +75,7 @@ def index_tables(m: dict[str, str]) -> None:
         "graph": "Citation graph and similar papers",
         "vec": "Vector index",
         "idmap": "Identifier map",
-        "suggest": "Autocomplete (built, not used yet)",
+        "suggest": "Autocomplete (unused, no longer built)",
         "feat": "Ranking features",
         "model": "Ranker",
     }

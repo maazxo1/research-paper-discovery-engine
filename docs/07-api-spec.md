@@ -123,7 +123,6 @@ The run token limits the calls of a run ([16](16-deep-search.md) §4); past them
 | Paper record | `/idx/vN/docs/b{id>>9}.bin` |
 | References, citations, similar | `/idx/vN/graph/g{id>>9}.bin` |
 | Author / topic / venue | `/idx/vN/ent/…` (planned) |
-| Autocomplete | `/idx/vN/suggest/{prefix}.bin` (the files are built; the app does not use them yet) |
 
 ### `GET /v1/papers/{key}` (Worker, optional)
 The same data as JSON for **third-party API consumers** (the SPA does not use it). Rate-limited (§7). `?include=refs,cites,similar`. Delta papers are served from D1.

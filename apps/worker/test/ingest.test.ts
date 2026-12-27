@@ -100,7 +100,6 @@ const one = async <T>(sql: string): Promise<T> => (await env.DB.prepare(sql).fir
 beforeEach(async () => {
   await env.DB.batch(
     [
-      "INSERT INTO delta_fts (delta_fts) VALUES ('delete-all')",
       "DELETE FROM delta_papers",
       "DELETE FROM delta_vec_pack",
       "DELETE FROM ingest_state",

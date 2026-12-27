@@ -13,7 +13,7 @@
 | **Hybrid, learned ranking quality** | [01](01-research-report.md), [02](02-requirements.md) | BM25F + dense ANN → RRF → GBDT LTR → cross-encoder |
 | **~1M papers, read-mostly** | Corpus analysis | Immutable, prebuilt index segments + a small mutable delta (LSM-style) |
 | **10 ms CPU per Worker invocation** | Workers Free | Binary formats, precomputed impacts, bounded candidate sets, work pushed to the browser and CDN |
-| **100k Worker requests/day** | Workers Free | Read-only views (paper, graph, suggest) bypass the Worker entirely |
+| **100k Worker requests/day** | Workers Free | Read-only views (paper, graph) bypass the Worker entirely |
 | **10k Workers AI Neurons/day** | Workers AI Free | `BudgetDO` with per-feature daily allocations. Bulk embedding is offline on free GPUs. |
 | **Course: database depth** | Course goal | We implement the storage engine: hash-partitioned inverted index, IVF vector index, columnar feature store, CSR graph, LSM compaction |
 
@@ -104,7 +104,6 @@ The full specification is in [04](04-storage-and-index-format.md). In summary:
 | Doc store (blocks of 512) | Full record: abstract, authors, IDs, links | Browser (paper page) |
 | CSR graph (out/in) + similar | Citations, references, neighbours | Browser (graph, paper page, Deep Search citation expansion) |
 | ID map | Paper key → doc ID | Browser, Worker |
-| Suggest | Autocomplete (files are built; the app does not use them yet) | — |
 | Authors, topics, venues | Entity pages (format defined, files not built yet) | — |
 
 **Read-path rule (ADR-025, measured in spikes 02 and 08):** asset reads count toward the 50-subrequest cap, `Range` is ignored, and receiving data costs ~3.5–4 ms CPU per MB on Cloudflare. Retrieval over ~1.2 MB plus scoring came to ~15–20 ms of Worker CPU (spike 08), over the 10 ms Workers Free limit. So **retrieval runs in the browser** (ADR-031), where static reads are free and there is no CPU limit; the Worker only embeds the query and ranks the candidate ids. Everything used only for display is also read by the browser.

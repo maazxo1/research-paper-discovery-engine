@@ -57,7 +57,6 @@ path                                   content                                  
 /idx/v{N}/docs/b{blk:05}.bin           full records, 512 docs                    ~1,960    ~750 MB   B
 /idx/v{N}/graph/g{blk:05}.bin          out + in + sim, 512 nodes                 ~1,960    ~200 MB   B, W(deep)
 /idx/v{N}/idmap/{hh}.bin               external id → doc id                      256       ~40 MB    W, B
-/idx/v{N}/suggest/{prefix}.bin         autocomplete partitions                   ~260      ~20 MB    B
 /idx/v{N}/ent/a{blk:04}.bin            author blocks (4,096 authors)             ~380      ~60 MB    B
 /idx/v{N}/ent/t{blk:02}.bin, venues    topic/venue blocks                        ~20       ~2 MB     B
 TOTAL index ≈ 14,000 files, ≈ 1.9 GB  (+ SPA ≈ 60 files)  → headroom ≈ 5,000 files under the 19,000 guard
@@ -321,7 +320,7 @@ Key = `xxhash64("doi:" + lower(doi))` (a `https://doi.org/` or `doi:` prefix is 
 - Author external IDs (OpenAlex A-ids) → entity IDs through the same ID-map mechanism (`"oa:A" + n`).
 
 ## 12. Suggest (`suggest/{prefix}.bin`, kind 12)
-**Not used yet:** the builder writes these files (papers only), but the web app has no autocomplete.
+**Not built** since ADR-062: the web app has no autocomplete, and unused files take room under the 20,000-file limit. The live v5 still has them.
 
 Partitioned by the first 2 normalised characters (≈ 260 files, merging rare prefixes). Entries are sorted by weight descending, ties by label: `(label string, kind u8 [paper|author|topic|venue], ref u32, weight u16)`. Up to 2,000 per file; the payload is raw-deflated. The browser filters by the full typed prefix.
 
@@ -410,6 +409,8 @@ CREATE TABLE deep_runs (
 );
 ```
 **Why `paper_key` instead of a doc ID in user tables:** internal doc IDs change at every compaction (re-clustered ordering), while external keys are stable. The Worker and browser resolve a key to a doc ID through the ID map of the active version.
+
+**Text index:** ingest writes a paper and its `delta_fts` entry in one batch. A trigger (`delta_papers_fts_delete`, migration 0006) removes the entry when the paper is deleted, so code must never delete from `delta_fts` itself.
 
 ## 14. Durable Object storage
 | DO | Tables (SQLite) | Key |

@@ -73,6 +73,9 @@
 | 057 | Libraries live in the browser first; suggestions combine similar-paper lists | Accepted |
 | 058 | How Deep Search earns its place: cached runs, gate against the reranked results | Accepted, test running |
 | 059 | Ask mode's checker is tested on expert-labelled claims before Ask is built | Accepted, test pending |
+| 060 | Live load test at a fixed rate; the query-vector limit is missed and stays | Accepted |
+| 061 | The weekly merge fits GitHub's machine at 1M papers | Accepted |
+| 062 | The D1 clean-up can be repeated; the index ships only files the app reads | Accepted |
 
 ---
 
@@ -729,6 +732,22 @@
   4. *A version number could name two builds.* "Live + 1" repeats after a rollback, and browsers cache `/idx/vN` forever. The number now comes from the workflow run and attempt.
   5. *Disk:* the workflow deletes finished inputs before the deploy step.
 - **Vector drift:** none can build up, because every merge clusters all vectors again. The planned weekly drift check is dropped; the build gate (10@100 of at least 0.80, now 0.929) already covers it.
-- **How long the file limit lasts:** about 13.5 files are added per 1,000 papers (three block files per 512 papers, one cluster per 460, 5.4 word packs). The 3,160 files left hold about 235,000 papers: some 42 weeks of arXiv papers alone (5,600 a week), or 22 weeks if the 5,000 journal papers a week are all used. Before then, the 1,047 autocomplete files can be merged into fewer and abstracts stored 1,024 to a file, which frees about 1,800 files. After that the collection needs a cap.
+- **How long the file limit lasts:** about 13.5 files are added per 1,000 papers (three block files per 512 papers, one cluster per 460, 5.4 word packs). The 3,160 files left hold about 235,000 papers: some 42 weeks of arXiv papers alone (5,600 a week), or 22 weeks if the 5,000 journal papers a week are all used. ADR-062 extends this.
 - **Not covered:** the purge, the intake, the release upload and the deploy itself. The first two were rehearsed on the sample (ADR-042).
 - **Backlog:** collection started at 28 November, so about four weeks of papers arrive at once. The `embed_delta` budget (900 neurons a day) embeds about 1,600 papers a day and about 800 new ones appear, so the backlog clears in roughly four weeks. Each merge takes what is ready.
+
+## ADR-062: The D1 clean-up can be repeated, and the index ships only files the app reads
+
+- **Status:** Accepted, 2026-12-27. Replaces the purge of ADR-042 and the autocomplete files of doc 04 §12.
+- **Context (clean-up):** After a weekly deploy, the merged papers are removed from four places in D1: the table, its text index, the packed vector codes and a counter. ADR-042 sent this as one set of statements and assumed that it runs as one transaction. Cloudflare promises that for `batch()` inside a Worker, not for `wrangler d1 execute`. A stop in the middle could leave the text index and its table disagreeing for good, and a second run was refused.
+- **Decision (clean-up):**
+  1. *A trigger* (migration 0006) removes a paper's text-index entry in the same statement that deletes the paper.
+  2. *Every statement is safe to repeat.* Provisional ids are never reused, so "id up to the last merged one" always names the same papers. The packed codes are cut to the papers that stay, which gives the same result before, during and after the deletes. The counter is recounted, not decremented.
+  3. *Batches of 500 papers*, so a stop or the daily write limit costs one batch.
+  4. *The live site is asked first.* Nothing is removed unless it serves the merged version with the expected number of papers.
+- **Evidence:** a test stops the clean-up at every statement, adds a new paper as the daily job would, and runs it again: the table, text index, codes and counter agree each time. On Cloudflare's local D1 engine, 1,200 of 1,300 papers were removed in two runs with a stop in between, and the text index passed its integrity check. It has not run on the live database.
+- **Context (files):** Cloudflare allows 20,000 files per version. The builder wrote 1,047 autocomplete files (14 MB) that no code reads.
+- **Decision (files):** the builder no longer writes them. The format stays specified, for a future autocomplete that would earn its files.
+- **Effect:** in the sample index, the autocomplete files are gone and every other file is identical. At 1M papers this leaves about 4,200 free files instead of 3,160, or about 310,000 more papers instead of 235,000: some 55 weeks of arXiv papers alone, or 29 with 5,000 journal papers a week.
+- **Not done:** 1,024 papers per file would free about 3,000 files more, but a paper page would then load 729 KB instead of 365 KB (`storage-blocks.json`). It is kept for when the limit gets close.
+- **Consequence:** the change reaches visitors with the next index build. The live v5 still has the files.
