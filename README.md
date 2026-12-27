@@ -106,7 +106,7 @@ LitSearch is a public benchmark, and nothing here was tuned on it. The best publ
 
 These cost the most time and taught the most:
 
-- **Searching on the server.** The first version ran the whole search in the Worker. In a test on Cloudflare, 156 of 400 searches failed, mostly at the 10 ms limit. That is why the browser does it now.
+- **Searching on the server.** The first version ran the whole search in the Worker. In a test on Cloudflare, 156 of 400 searches were stopped for going over the 10 ms limit. That is why the browser does it now.
 - **The textbook vector layout.** Shrinking vectors with PCA before searching found only 55% of the 100 nearest papers. Clustering the full vectors and keeping one bit per dimension finds 70% of them, and 94% of the ten nearest.
 - **Learning to rank from citations.** The model learned that famous papers are good answers to everything, and made search much worse. It now learns from graded search results.
 - **Showing new papers on the same day.** It worked, but a typical ranking request took 6 ms where our own limit is 5. A 20-minute live trial failed on that, and rolled itself back.

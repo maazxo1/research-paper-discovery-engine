@@ -51,4 +51,3 @@ Live site: https://rpde.maazmalikmm7.workers.dev
 | What was the hardest part? | The free plan gives each request about 10 ms of processor time. The first version searched on the server and used far too much, so the search moved into the browser. |
 | Does it update itself? | It collects new papers every day. The weekly job that merges them into the index is built and has been rehearsed, but is not switched on yet. |
 | What did not work? | Training the ranker on citations, two ways of boosting well-known papers, and showing same-day papers in search. Each failed a rule we set beforehand. |
-| Did you use AI tools to build it? | Answer truthfully, and follow your course's rules. |
