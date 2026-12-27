@@ -14,3 +14,5 @@ updates:
     directory: /pipeline
     schedule: { interval: weekly }
     groups: { python: { patterns: ["*"], update-types: [minor, patch] } }
+    # GPU builds come from PyTorch's own index, which Dependabot cannot resolve. Update by hand.
+    ignore: [{ dependency-name: torch }]

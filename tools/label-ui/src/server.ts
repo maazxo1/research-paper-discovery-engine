@@ -69,9 +69,11 @@ export function app(store: AuditStore): Server {
       }
       return send(res, 404, { error: "not found" });
     } catch (e) {
-      return send(res, e instanceof RangeError || e instanceof SyntaxError ? 400 : 500, {
-        error: String(e),
-      });
+      if (e instanceof RangeError || e instanceof SyntaxError) {
+        return send(res, 400, { error: "bad request" });
+      }
+      console.error(e);
+      return send(res, 500, { error: "internal error" });
     }
   });
 }

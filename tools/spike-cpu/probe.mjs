@@ -22,7 +22,7 @@ const queries = readFileSync(join(evalDir, "queries.jsonl"), "utf8")
 function npyRows(buf) {
   const hlen = buf.readUInt16LE(8);
   const header = buf.subarray(10, 10 + hlen).toString("latin1");
-  const [, rows, cols] = /\((\d+),\s*(\d+)\)/.exec(header).map(Number);
+  const cols = Number(/\((\d+),\s*(\d+)\)/.exec(header)[2]);
   const data = buf.subarray(10 + hlen);
   return (i) => Buffer.from(data.subarray(i * cols * 4, (i + 1) * cols * 4)).toString("base64");
 }

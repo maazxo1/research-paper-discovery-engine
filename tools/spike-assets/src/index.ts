@@ -155,7 +155,8 @@ export default {
           return json({ error: "unknown spike route" }, 404);
       }
     } catch (e) {
-      return json({ error: String(e) }, 500);
+      console.error(e);
+      return json({ error: "internal error, see the Worker's log" }, 500);
     }
   },
 } satisfies ExportedHandler<Env>;

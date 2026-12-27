@@ -14,7 +14,7 @@
         "error",
         (e) => {
           var t = e.target;
-          if (!t || t.tagName !== "SCRIPT" || sessionStorage.getItem("rpde-reload")) return;
+          if (t?.tagName !== "SCRIPT" || sessionStorage.getItem("rpde-reload")) return;
           sessionStorage.setItem("rpde-reload", "1");
           location.reload();
         },
