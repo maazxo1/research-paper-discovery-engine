@@ -615,8 +615,20 @@
   3. median and p90 are at most 1 ms above the live version's, measured in the same minutes (Cloudflare reports whole milliseconds).
 
   p99 is still reported. The candidate is deployed at 0% of traffic and reached with the [version override](https://developers.cloudflare.com/workers/versions-and-deployments/version-overrides/) header, so visitors never get an untested version. Tool: `probe:split --compare <live>,<candidate>`; the rule is `tools/eval-runner/src/cpu-gate.ts`.
-- **This is looser than the old gate, and was changed after a failure.** The version rolled back on 27 December (p99 16 and 13 ms) meets rule 2, and nothing of it was stopped. The old limit was our own margin, not Cloudflare's; the results under it stay in the record.
+- **This is looser than the old gate, and was changed after a failure.** The version rolled back on 27 December (p99 16 and 13 ms) had medians of 2 and 5 ms and p90 of 4 and 8 ms in that run, and nothing of it was stopped. The old limit was our own margin, not Cloudflare's; the results under it stay in the record.
 - **Consequences:** + a result no longer depends on the hour. + a real slowdown is still caught, by rule 3. − rare slow requests are accepted. − a comparison takes about 15 to 30 minutes.
+- **Problem found on first use (27 December, open):** a version at 0% of traffic is measured slower than the live one *whatever its code*. All medians and p90 are for rank, in ms, with the live version at 2 to 3 and 3 to 5 in the same minutes ([data](results/cpu-experiments.json)):
+
+  | Version at 0% | p50 | p90 | reported |
+  |---|---|---|---|
+  | **control: the live version's own code, uploaded again** | 6 | 9 | 36 |
+  | version of 09:41, which had 3 and 5 while it was live | 5 | 10 | 30 |
+  | rolled-back version of 10:09 | 6 | 9 | 168 |
+  | current code, new papers off | 5 | 7 | 34 |
+  | current code, no start-up searches | 10 | 14 | 41 |
+  | candidate, first 120 searches / after them | 7 / 6 | 10 / 11 | 29 / 53 |
+
+  So rule 3 compares placement, not code, and even the live code fails rules 2 and 3 at 0%. The new papers and the complete start-up searches are not the cause of the doubling; without start-up searches it is worse. Extra traffic does not remove the difference. Why Cloudflare runs these versions slower is not known: server placement is possible, not shown. Samples are small, and the candidate's embed p90 (8, then 16 ms, control 5) needs a larger one. How to judge a candidate fairly is for the owner to decide.
 - **Tried, and dropped:** a compact node layout for tree scoring, scored tree by tree. Same scores, no faster than the plain loop.
 
 ### Superseded records (summary)
