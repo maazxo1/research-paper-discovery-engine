@@ -15,7 +15,8 @@
     "canary": "tsx scripts/canary.ts",
     "deep": "tsx scripts/deep.ts",
     "deep:eval": "tsx scripts/deep-eval.ts",
-    "check:eval": "tsx scripts/check-eval.ts"
+    "check:eval": "tsx scripts/check-eval.ts",
+    "load": "tsx scripts/load.ts"
   },
   "dependencies": {
     "@fontsource-variable/fraunces": "^5.3.2",

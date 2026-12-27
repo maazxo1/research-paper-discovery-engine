@@ -152,7 +152,7 @@ None of these endpoints exists yet. The D1 tables do.
 ## 6. Operations
 | Endpoint | Auth | Description |
 |---|---|---|
-| `GET /v1/health` | public | `{ status, environment, index_version, index_docs, start_up_searches, delta_count, delta_collected_to }`. Two D1 rows. `start_up_searches`: 0 means the start-up warm-up failed (ADR-053). `delta_collected_to`: every arXiv paper submitted before it has been collected (null before the first run). |
+| `GET /v1/health` | public | `{ status, environment, index_version, index_docs, start_up_searches, delta_count, delta_collected_to }`. `status` is `degraded` when D1 cannot be reached: search still works then. Two D1 rows. `start_up_searches`: 0 means the start-up warm-up failed (ADR-053). `delta_collected_to`: every arXiv paper submitted before it has been collected (null before the first run). |
 | `GET /v1/admin/status` | status token | `{ now, index, budgets, new_papers, harvest, last_merge }`: AI budgets by bucket, the daily harvest's position and failures, papers waiting for the weekly merge. A handful of D1 rows. |
 
 The status token is the Worker secret `ADMIN_TOKEN` (at least 32 characters), sent as `Authorization: Bearer …` and compared as digests in constant time, before any storage is read. While the secret is unset the endpoint answers 404. The `/status` page of the web app asks for the token and keeps it in `sessionStorage` only.

@@ -691,3 +691,12 @@
   - GLM-4.7-Flash was planned as a second candidate. It writes the answers, so it would check its own work. It is only tried, on the tuning pairs, if neither Clef form reaches the aim.
 - **Gate, once, on the 340 test pairs:** at least 90% of accepted claims are supported, the lower 95% bound (Wilson) is at least 85%, and at least half of the supported claims are accepted. An accepted claim that the abstract contradicts counts as an error like any other.
 - **Limits:** the claims are biomedical and written by people, while Ask's sentences are about computer science and written by a model. A second test on real answers follows if Ask is built (doc 16 §7).
+
+## ADR-060: The load test sends at a fixed rate, and what it must show
+
+- **Status:** Accepted, 2026-12-27. Written before any run.
+- **Context:** A test that waits for each answer before sending the next search slows down with the server and hides the problem ([k6: open and closed models](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/open-vs-closed/)).
+- **Decision:** `apps/web/scripts/load.ts` starts searches at a fixed rate through the web app's own search code and times each from the moment it was due. A visit is three searches with a freshly opened index. Reranking is left out, so the run costs only query vectors.
+- **Rate:** 2 searches a second for 10 minutes (1,200 searches, 2,400 Worker requests, 2.4% of the free day). A search takes two requests and one address may send 300 a minute (ADR-045), so this is the most one computer can test. The plan's 4 a second would only have tested the limit.
+- **Pass:** no failed search or request; 95% of a visit's later searches show results within 1.5 s; 95% of each kind of server request finish within 600 ms (NFR-2). First searches are reported apart. Processor time is judged by ADR-055, not here.
+- **Order:** on this PC first. The live run needs the owner's yes.

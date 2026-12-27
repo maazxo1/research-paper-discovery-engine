@@ -73,4 +73,4 @@ jobs:
       - name: Known vulnerabilities
         run: |
           uv export --frozen --no-hashes --no-emit-project -q > "$RUNNER_TEMP/requirements.txt"
-          uvx pip-audit@2 -r "$RUNNER_TEMP/requirements.txt" --no-deps --disable-pip --ignore-vuln CVE-2026-92786
+          uvx pip-audit@2.10.1 -r "$RUNNER_TEMP/requirements.txt" --no-deps --disable-pip --ignore-vuln CVE-2026-92786
