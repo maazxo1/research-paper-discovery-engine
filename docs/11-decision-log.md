@@ -71,6 +71,8 @@
 | 055 | The CPU pass rule follows Cloudflare's own, and versions are compared side by side | Accepted (comparison at 0% found unfair) |
 | 056 | Daily new papers stay out of searches; they arrive with the weekly update | Accepted |
 | 057 | Libraries live in the browser first; suggestions combine similar-paper lists | Accepted |
+| 058 | How Deep Search earns its place: cached runs, gate against the reranked results | Accepted, test running |
+| 059 | Ask mode's checker is tested on expert-labelled claims before Ask is built | Accepted, test pending |
 
 ---
 
@@ -656,3 +658,36 @@
 
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).
+
+## ADR-058: How Deep Search earns its place
+
+- **Status:** Accepted, 2026-12-27. Written before any run. Results are added below.
+- **Context:** Deep Search is built and switched off (ADR-043). It costs 115 to 207 neurons a run, against about 1 for a normal search. Published systems show that its parts pull in different directions: in [SPAR](https://arxiv.org/pdf/2507.15245) (tables 2 to 5) following citations raised raw recall from 0.58 to 0.77 and lowered precision from 0.29 to 0.19, and rewriting the query raised precision but could lower recall. So each part is tested, not assumed.
+- **Method:**
+  - The page's own `runDeepSearch` runs with `DeepSettings`, against a local copy of the site with the 1M index and Cloudflare's real models.
+  - Every model answer is stored under its input: a plan by question, a grade by question and paper. Trying another setting pays only for answers not seen before. A grade can depend slightly on the other nine papers in its call; spike 09 measured that effect as small (AUC 0.847 against 0.857). On the held-out questions the chosen setting runs once with nothing stored beforehand, exactly as for a visitor.
+  - A run with a failed step is repeated, not scored. Failures are counted and reported.
+  - The list scored is the list shown: up to 50 papers, without those graded unrelated.
+- **Grades:** Qwen3-8B on the PC (ADR-035) grades every ungraded paper in either system's top 50, because counting unknown papers as wrong punishes the newer system ([Abbasiantaeb et al.](https://arxiv.org/pdf/2405.05600)). Clef-Flash grades inside Deep Search and Qwen judges it, so no model marks its own work. The site's ranker did learn from Qwen's grades, which can only favour the baseline. LitSearch's human-made labels are the independent check.
+- **Choice, on 40 of the 129 judged development questions** (drawn by seed 58):
+  1. One round: 0, 2 or 4 sub-searches, with and without citations.
+  2. The winner with a second round: when fewer than 10 or 20 papers are good, or always.
+  - Rule: the setting that costs fewest neurons among those within 0.005 nDCG@10 and 0.01 R@50 of the best on each. If none is that close on both, nDCG@10 decides, since it describes the first page.
+- **Ship gate, once, on all 112 held-out questions,** against what visitors get now (ranker plus reranker, first 50):
+  - nDCG@10 and R@50 may each be at most 0.01 lower.
+  - At least one is significantly higher: paired randomisation, Holm over the two, p < 0.05.
+  - 95% of runs finish within 60 s.
+  - Recall counts papers graded 2 or 3. The questions were used in earlier ranking tests; Deep Search has never seen them.
+- **LitSearch, once,** on 100 questions drawn by seed 58, with rows for sub-searches, citations, grading and the second round. Reported whatever it says; it decides nothing.
+- **Budget:** at most 4,500 neurons a UTC day, so the live site keeps the rest of the free 10,000.
+- **If it fails:** it stays off. One simpler variant may be proposed to the owner; the held-out questions are not used for tuning.
+
+## ADR-059: Ask mode's checker is tested on expert-labelled claims before Ask is built
+
+- **Status:** Accepted, 2026-12-27. Written before any run.
+- **Context:** Ask mode (doc 16 §7) writes a short answer from abstracts, and a second model removes every sentence its cited abstract does not support. The answer is only as honest as that checker, and generated citations are often wrong even when the right papers were found ([VeriCite](https://aclanthology.org/2026.bionlp-1.62/)). So the checker is tested first, and Ask is built only if it passes and Deep Search passes ADR-058.
+- **Data:** [SciFact](https://github.com/allenai/scifact): expert-written claims, each with cited abstracts labelled as supporting it, contradicting it, or neither. Claims are CC BY 4.0 and abstracts ODC-By 1.0. The official test labels are not public, so 300 pairs drawn by seed 58 from the training claims are for tuning, and all 340 pairs of the development claims are the test.
+- **Checker:** Clef-Flash through `apps/worker/src/deep/check.ts`, the same prompt the site would use: one call per abstract, up to 3,000 characters. Two forms are compared on the tuning pairs: a choice between supports, contradicts and silent, and a yes/no question. The threshold accepts the most supported claims at 95% precision; the form that accepts more is chosen.
+  - GLM-4.7-Flash was planned as a second candidate. It writes the answers, so it would check its own work. It is only tried, on the tuning pairs, if neither Clef form reaches the aim.
+- **Gate, once, on the 340 test pairs:** at least 90% of accepted claims are supported, the lower 95% bound (Wilson) is at least 85%, and at least half of the supported claims are accepted. An accepted claim that the abstract contradicts counts as an error like any other.
+- **Limits:** the claims are biomedical and written by people, while Ask's sentences are about computer science and written by a model. A second test on real answers follows if Ask is built (doc 16 §7).

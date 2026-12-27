@@ -81,9 +81,16 @@ From spike 09's measurements, abstracts cut at 1,500 characters:
 **First real run** (2026-12-26, one question, local Worker, 98,821-paper index, real models): 6.5 s in one round, with a list on screen after about 2 s. It read 74 index files, 9.1 MB: abstracts 3.4, keyword index 2.4, cards 2.0, vectors 1.0, graph 0.3. One run is an example, not a measurement; time and size are measured again on the 1M index (`pnpm --filter @rpde/web deep`).
 
 ## 6. Evaluation
-1. **Tune** the "enough good papers" threshold, the number of sub-searches and one or two rounds on judged development queries (doc 15), never on LitSearch.
-2. **Ship gate, on held-out judged queries:** nDCG@10 and R@50 not worse than standard search, and at least one of them significantly better (paired randomisation, Holm).
-3. **LitSearch once**, on a fixed random 100 of its questions: about 12,000–21,000 neurons, so two to four days of the `deep` bucket. Rows: standard; + sub-searches; + citations; + grading; + second round. Each row must earn its cost, or that step is dropped.
+The rules are in ADR-058, written before the first run: 40 development questions choose the settings, all 112 held-out questions are the ship gate against the reranked results, and 100 LitSearch questions are reported once.
 
-## 7. Ask mode (later)
-`POST /v1/deep/answer`: GLM writes a short answer from the ten best abstracts, each sentence naming its papers. Clef-Flash then checks each sentence against each cited abstract with a yes/no question, and unsupported sentences are removed before the answer is shown. Estimated 30–60 neurons more. It gets its own check against labelled data before it ships.
+| Step | Command |
+|---|---|
+| Models on this PC | `pnpm --filter @rpde/ai-proxy dev` and a local copy of the site |
+| Runs, up to the day's neuron cap | `pnpm --filter @rpde/web deep:eval --name dev --settings …` |
+| Grades for papers no one has graded | `rpde full deep judge dev` |
+| Choice, gate, LitSearch | `rpde full deep tune`, `gate`, `litsearch` |
+
+Every model answer is stored under its input, so another setting pays only for new answers. Measured on the first questions: about 70 neurons for one round, less than the 115 of the first real run, because the written reasons are left out here.
+
+## 7. Ask mode (not built)
+`POST /v1/deep/answer`: GLM writes 3 to 6 sentences from the ten best abstracts, each naming its papers. Clef-Flash then checks each sentence against each cited abstract (`apps/worker/src/deep/check.ts`). A citation that is not supported is removed, then every sentence left without one. Fewer than three good papers, or fewer than two sentences left: no answer, and the page says why. If the checker fails, nothing is shown. The checker must first pass its own test on expert-labelled claims (ADR-059): `rpde full deep checker-pairs`, `pnpm --filter @rpde/web check:eval`, `rpde full deep checker`.

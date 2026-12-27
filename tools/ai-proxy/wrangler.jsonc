@@ -1,0 +1,11 @@
+{
+  // Runs only on a developer's PC (`pnpm --filter @rpde/ai-proxy dev`): lets evaluation scripts
+  // call Workers AI with the same models as the site. Never deploy it; it has no access control.
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "rpde-ai-proxy-local-only",
+  "main": "src/index.ts",
+  "account_id": "6dbde261bf198406eb5d47cc1701cfdb",
+  "workers_dev": false,
+  "compatibility_date": "2026-12-01",
+  "ai": { "binding": "AI" }
+}

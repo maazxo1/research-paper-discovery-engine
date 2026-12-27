@@ -77,6 +77,7 @@ def main(argv: list[str] | None = None) -> int:
     _behaviour_parser(fstages)
     _ltr_parser(fstages)
     _rerank_parser(fstages)
+    _deep_parser(fstages)
     _judge_parser(fstages)
     _boost_parser(fstages)
     ev = sub.add_parser("eval", help="retrieval evaluation (Phase 2)")
@@ -166,6 +167,8 @@ def main(argv: list[str] | None = None) -> int:
         return _boost(args)
     elif args.command in ("sample", "full") and args.stage == "judge":
         return _judge(args)
+    elif args.command == "full" and args.stage == "deep":
+        return _deep(args)
     elif args.command in ("sample", "full") and args.stage == "rerank":
         return _rerank(args)
     elif args.command in ("sample", "full") and args.stage == "index":
@@ -212,6 +215,42 @@ def _rerank(args: argparse.Namespace) -> int:
         print(json.dumps(rerank.tune(out, site), indent=1))
     else:
         print(rerank.litsearch_rows(out, site))
+    return 0
+
+
+def _deep_parser(stages: Any) -> None:
+    d = stages.add_parser("deep", help="Deep Search and Ask evaluation (ADR-058, ADR-059)")
+    steps = d.add_subparsers(dest="deep_step", required=True)
+    steps.add_parser("questions", help="write the fixed question sets")
+    j = steps.add_parser("judge", help="grade the papers no one has graded yet (local Ollama)")
+    j.add_argument("set", choices=("dev", "test"))
+    steps.add_parser("tune", help="score the settings on the development questions")
+    steps.add_parser("gate", help="the ship gate on the held-out questions, once")
+    steps.add_parser("litsearch", help="LitSearch rows, once")
+    steps.add_parser("checker-pairs", help="SciFact pairs for Ask's checker")
+    steps.add_parser("checker", help="the checker's threshold and gate")
+
+
+def _deep(args: argparse.Namespace) -> int:
+    from rpde_pipeline.config import RAW_SCIFACT, profile_dir
+    from rpde_pipeline.eval import deep
+
+    out = profile_dir(args.command)
+    step = args.deep_step
+    if step == "judge":
+        print(deep.judge_new(out, args.set), "graded")
+        return 0
+    if step == "checker-pairs":
+        print(deep.checker_pairs(RAW_SCIFACT, out))
+        return 0
+    run = {
+        "questions": deep.make_questions,
+        "tune": deep.tune,
+        "gate": deep.gate,
+        "litsearch": deep.litsearch,
+        "checker": deep.checker,
+    }[step]
+    print(json.dumps(run(out), indent=1))
     return 0
 
 
