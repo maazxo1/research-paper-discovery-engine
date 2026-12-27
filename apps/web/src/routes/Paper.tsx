@@ -1,9 +1,16 @@
-import type { NeighbourList, PaperSummary, PaperView } from "@rpde/index-access";
+import type {
+  NeighbourList,
+  PaperSummary,
+  PaperView,
+  SimilarList,
+  SimilarReason,
+} from "@rpde/index-access";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
 import { type CSSProperties, useEffect } from "react";
 import { CitationRule, formatCount } from "../components/CitationRule.js";
 import { useIndexClient } from "../context.js";
+import { doiUrl, fullText } from "../lib/full-text.js";
 import { paperQuery } from "../lib/index-client.js";
 
 const stagger = (i: number) => ({ "--i": i }) as CSSProperties;
@@ -30,7 +37,7 @@ function authorsLine(names: readonly string[], total: number): string {
 }
 
 export function PaperPage({ paper }: { paper: PaperView }) {
-  const doiUrl = paper.ids.doi ? `https://doi.org/${paper.ids.doi}` : null;
+  const read = fullText({ oaUrl: paper.oaUrl, arxiv: paper.ids.arxiv, doi: paper.ids.doi });
   const arxivUrl = paper.ids.arxiv ? `https://arxiv.org/abs/${paper.ids.arxiv}` : null;
   return (
     <article className="grid gap-x-12 gap-y-10 lg:grid-cols-[13rem_1fr]">
@@ -48,6 +55,15 @@ export function PaperPage({ paper }: { paper: PaperView }) {
               {paper.citations.total.toLocaleString("en")} in this index
             </span>
           </Fact>
+          <Fact label="Explore">
+            <Link
+              to="/graph/$"
+              params={{ _splat: paper.key }}
+              className="link inline-flex min-h-6 items-center"
+            >
+              Citation map →
+            </Link>
+          </Fact>
           <Fact label="Identifiers">
             <ul className="space-y-1 font-mono text-[0.75rem] break-all">
               {paper.ids.openalex && (
@@ -60,9 +76,9 @@ export function PaperPage({ paper }: { paper: PaperView }) {
                   </a>
                 </li>
               )}
-              {doiUrl && (
+              {paper.ids.doi && (
                 <li>
-                  <a className="link inline-flex min-h-6 items-center" href={doiUrl}>
+                  <a className="link inline-flex min-h-6 items-center" href={doiUrl(paper.ids.doi)}>
                     doi:{paper.ids.doi}
                   </a>
                 </li>
@@ -76,13 +92,6 @@ export function PaperPage({ paper }: { paper: PaperView }) {
               )}
             </ul>
           </Fact>
-          {paper.oaUrl && (
-            <Fact label="Read">
-              <a className="link font-medium text-accent-deep" href={paper.oaUrl}>
-                Open-access full text ↗
-              </a>
-            </Fact>
-          )}
         </dl>
       </aside>
 
@@ -105,6 +114,22 @@ export function PaperPage({ paper }: { paper: PaperView }) {
         <p className="rise mt-5 text-base leading-relaxed text-ink-soft" style={stagger(2)}>
           {authorsLine(paper.authorList, paper.nAuthors)}
         </p>
+        {read && (
+          <p className="rise mt-6 flex flex-wrap items-center gap-x-4 gap-y-2" style={stagger(2)}>
+            <a
+              href={read.url}
+              className="inline-flex min-h-11 items-center bg-accent-deep px-5 font-medium text-card transition-colors hover:bg-ink"
+            >
+              Read full paper
+              <span className="ml-2" aria-hidden="true">
+                ↗
+              </span>
+            </a>
+            <span className="text-sm text-ink-faint">
+              {read.free ? "Free copy" : "Publisher's page, may need a subscription"}
+            </span>
+          </p>
+        )}
 
         {paper.retracted && (
           <p
@@ -129,6 +154,8 @@ export function PaperPage({ paper }: { paper: PaperView }) {
           )}
         </section>
 
+        <SimilarPapers list={paper.similar} />
+
         <div className="mt-16 grid gap-12 xl:grid-cols-2">
           <Neighbours
             id="references"
@@ -146,6 +173,37 @@ export function PaperPage({ paper }: { paper: PaperView }) {
         </div>
       </div>
     </article>
+  );
+}
+
+const REASON_LABEL: Record<SimilarReason, string> = {
+  "cited-together": "Cited together",
+  "shared-references": "Shares references",
+  "similar-text": "Similar text",
+};
+
+function SimilarPapers({ list }: { list: SimilarList }) {
+  if (list.items.length === 0) return null;
+  return (
+    <section aria-labelledby="similar" className="mt-16 min-w-0">
+      <div className="flex items-baseline justify-between border-b border-ink pb-2">
+        <h2 id="similar" className="display text-2xl font-medium">
+          Similar papers
+        </h2>
+        <span className="font-mono text-xs text-ink-faint">{list.total.toLocaleString("en")}</span>
+      </div>
+      <p className="mt-2 text-xs text-ink-faint">
+        From shared citations and similar text, learned from held-out citations
+      </p>
+      <ol className="mt-3 grid gap-x-12 divide-y divide-rule/70 xl:grid-cols-2 xl:divide-y-0">
+        {list.items.map((p) => (
+          <NeighbourItem key={p.key} paper={p} reasons={p.reasons} />
+        ))}
+      </ol>
+      {list.partial && (
+        <p className="mt-3 text-xs text-ink-faint">Some similar papers could not be loaded.</p>
+      )}
+    </section>
   );
 }
 
@@ -201,7 +259,13 @@ function Neighbours({
   );
 }
 
-function NeighbourItem({ paper }: { paper: PaperSummary }) {
+function NeighbourItem({
+  paper,
+  reasons,
+}: {
+  paper: PaperSummary;
+  reasons?: readonly SimilarReason[];
+}) {
   return (
     <li className="group flex items-start gap-4 py-3">
       <div className="min-w-0 flex-1">
@@ -219,6 +283,12 @@ function NeighbourItem({ paper }: { paper: PaperSummary }) {
           {paper.year ? ` · ${paper.year}` : ""}
           {paper.retracted && <span className="ml-2 font-semibold text-warn">Retracted</span>}
         </p>
+        {reasons !== undefined && reasons.length > 0 && (
+          <p className="mt-1 text-xs text-ink-faint">
+            <span className="sr-only">Why similar: </span>
+            {reasons.map((r) => REASON_LABEL[r]).join(" · ")}
+          </p>
+        )}
       </div>
       <span className="pt-2">
         <span className="sr-only">{paper.cites} citations</span>
@@ -252,7 +322,7 @@ function PaperSkeleton() {
   );
 }
 
-function NotFound({ paperKey }: { paperKey: string }) {
+export function NotFound({ paperKey }: { paperKey: string }) {
   return (
     <section className="max-w-2xl">
       <p className="smallcaps text-accent">Not in the catalogue</p>
@@ -270,7 +340,7 @@ function NotFound({ paperKey }: { paperKey: string }) {
   );
 }
 
-function Failure({ message }: { message: string }) {
+export function Failure({ message }: { message: string }) {
   return (
     <section role="alert" className="max-w-2xl">
       <p className="smallcaps text-warn">Something went wrong</p>

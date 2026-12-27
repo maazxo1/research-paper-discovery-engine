@@ -5,7 +5,7 @@
  *
  * Shared by `src/probe.ts` (server search) and `apps/web/scripts/probe-split.ts` (ADR-031).
  */
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { splitJsonObjects } from "./json-stream.js";
 
 export interface TailEvent {
@@ -13,7 +13,14 @@ export interface TailEvent {
   readonly wallTime?: number;
   /** "ok", or e.g. "exceededCpu" / "exception" / "canceled". */
   readonly outcome?: string;
-  readonly event?: { readonly request?: { readonly url?: string; readonly method?: string } };
+  readonly scriptVersion?: { readonly id?: string };
+  readonly event?: {
+    readonly request?: {
+      readonly url?: string;
+      readonly method?: string;
+      readonly cf?: { readonly colo?: string };
+    };
+  };
   readonly logs?: readonly { readonly message?: readonly unknown[] }[];
 }
 
@@ -31,11 +38,15 @@ export interface Tail {
 /** Starts `wrangler tail <worker>` in `workerDir` (where its wrangler config is). */
 export function startTail(workerDir: string, worker = "rpde"): Tail {
   const events: TailEvent[] = [];
-  const proc = spawn("npx", ["wrangler", "tail", worker, "--format", "json"], {
-    cwd: workerDir,
-    shell: process.platform === "win32",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  const proc = spawn(
+    "npx",
+    ["wrangler", "tail", worker, "--format", "json", "--method", "GET", "--method", "POST"],
+    {
+      cwd: workerDir,
+      shell: process.platform === "win32",
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
   let buf = "";
   proc.stdout?.setEncoding("utf8");
   proc.stdout?.on("data", (chunk: string) => {
@@ -54,7 +65,8 @@ export function startTail(workerDir: string, worker = "rpde"): Tail {
 export function stopTail(proc: ChildProcess): void {
   if (proc.pid === undefined || proc.exitCode !== null) return;
   if (process.platform === "win32") {
-    spawn("taskkill", ["/pid", String(proc.pid), "/T", "/F"], { stdio: "ignore" });
+    // Waits: a probe that exits at once took this command down with it, and left the tail running.
+    spawnSync("taskkill", ["/pid", String(proc.pid), "/T", "/F"], { stdio: "ignore" });
   } else {
     proc.kill();
   }

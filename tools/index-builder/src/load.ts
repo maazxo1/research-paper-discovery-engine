@@ -1,10 +1,17 @@
 /**
  * Reads the pipeline hand-off (pipeline/src/rpde_pipeline/export.py) into typed structures.
- * Everything is in doc-id order already (cluster-major, doc 04 §2.2).
+ * Everything is in doc-id order already (cluster-major, doc 04 §2.2). Documents stream one
+ * Parquet row group at a time; the arrays are held as typed arrays.
  */
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { asyncBufferFromFile, parquetReadObjects } from "hyparquet";
+import {
+  asyncBufferFromFile,
+  type FileMetaData,
+  parquetMetadataAsync,
+  parquetRead,
+  parquetReadObjects,
+} from "hyparquet";
 
 export interface SampleDoc {
   readonly docId: number;
@@ -34,11 +41,21 @@ export interface SampleDoc {
   readonly venuePrior: number;
 }
 
+/** Similar-paper lists (doc 04 §9 SIM), sorted by source doc, best first. */
+export interface SimLists {
+  readonly src: Uint32Array;
+  readonly dst: Uint32Array;
+  readonly score: Uint8Array;
+  readonly comp: Uint8Array;
+}
+
 export interface SampleArrays {
   readonly centroidsQ: Int8Array;
   readonly centroidsScale: Float32Array;
   readonly firstDoc: Uint32Array;
   readonly codes: Uint8Array;
+  /** Absent in exports made before similar papers existed. */
+  readonly sim?: SimLists;
 }
 
 export interface SampleMeta {
@@ -84,55 +101,151 @@ async function readArray<T>(
   return new Ctor(copy.buffer);
 }
 
-export async function loadSample(dir: string): Promise<SampleInput> {
-  const rows = (await parquetReadObjects({
-    file: await asyncBufferFromFile(join(dir, "docs.parquet")),
-  })) as Record<string, unknown>[];
-  const docs: SampleDoc[] = rows.map((r, i) => {
-    const docId = num(r.doc_id);
-    if (docId !== i) throw new Error(`docs.parquet is not in doc-id order at row ${i}`);
-    return {
-      docId,
-      source: str(r.source),
-      openalexId: num(r.openalex_id),
-      s2CorpusId: num(r.s2_corpus_id),
-      title: str(r.title),
-      abstract: str(r.abstract),
-      authors: Array.isArray(r.authors) ? r.authors.map(str) : [],
-      venue: str(r.venue),
-      doi: str(r.doi),
-      arxivId: str(r.arxiv_id),
-      oaUrl: str(r.oa_url),
-      pubDate: str(r.pub_date),
-      citedBy: num(r.cited_by),
-      nRefsExternal: num(r.n_refs_external),
-      year: num(r.year),
-      field: num(r.field),
-      subfield: num(r.subfield),
-      flags: num(r.flags),
-      citesLog: num(r.cites_log),
-      velocity: num(r.velocity),
-      citerankP: num(r.citerank_p),
-      pagerankP: num(r.pagerank_p),
-      citePctlAge: num(r.cite_pctl_age),
-      venuePrior: num(r.venue_prior),
-    };
-  });
-  const g = (await parquetReadObjects({
-    file: await asyncBufferFromFile(join(dir, "graph.parquet")),
-  })) as { src_doc: unknown; dst_doc: unknown }[];
-  const edges = {
-    src: Uint32Array.from(g, (e) => num(e.src_doc)),
-    dst: Uint32Array.from(g, (e) => num(e.dst_doc)),
+/** The hand-off opened for streaming: everything but the documents is loaded. */
+export interface CorpusExport {
+  readonly meta: SampleMeta;
+  readonly edges: SampleInput["edges"];
+  readonly arrays: SampleArrays;
+  docs(): AsyncGenerator<SampleDoc>;
+}
+
+function toDoc(r: Record<string, unknown>): SampleDoc {
+  return {
+    docId: num(r.doc_id),
+    source: str(r.source),
+    openalexId: num(r.openalex_id),
+    s2CorpusId: num(r.s2_corpus_id),
+    title: str(r.title),
+    abstract: str(r.abstract),
+    authors: Array.isArray(r.authors) ? r.authors.map(str) : [],
+    venue: str(r.venue),
+    doi: str(r.doi),
+    arxivId: str(r.arxiv_id),
+    oaUrl: str(r.oa_url),
+    pubDate: str(r.pub_date),
+    citedBy: num(r.cited_by),
+    nRefsExternal: num(r.n_refs_external),
+    year: num(r.year),
+    field: num(r.field),
+    subfield: num(r.subfield),
+    flags: num(r.flags),
+    citesLog: num(r.cites_log),
+    velocity: num(r.velocity),
+    citerankP: num(r.citerank_p),
+    pagerankP: num(r.pagerank_p),
+    citePctlAge: num(r.cite_pctl_age),
+    venuePrior: num(r.venue_prior),
   };
+}
+
+const DOC_COLUMNS = [
+  "doc_id",
+  "source",
+  "openalex_id",
+  "s2_corpus_id",
+  "title",
+  "abstract",
+  "authors",
+  "venue",
+  "doi",
+  "arxiv_id",
+  "oa_url",
+  "pub_date",
+  "cited_by",
+  "n_refs_external",
+  "year",
+  "field",
+  "subfield",
+  "flags",
+  "cites_log",
+  "velocity",
+  "citerank_p",
+  "pagerank_p",
+  "cite_pctl_age",
+  "venue_prior",
+];
+
+/** Row ranges of a file's row groups, in order. */
+function* rowGroups(metadata: FileMetaData): Generator<{ rowStart: number; rowEnd: number }> {
+  let rowStart = 0;
+  for (const g of metadata.row_groups) {
+    const rowEnd = rowStart + Number(g.num_rows);
+    yield { rowStart, rowEnd };
+    rowStart = rowEnd;
+  }
+}
+
+async function* readDocs(path: string): AsyncGenerator<SampleDoc> {
+  const file = await asyncBufferFromFile(path);
+  const metadata = await parquetMetadataAsync(file);
+  let next = 0;
+  for (const range of rowGroups(metadata)) {
+    const rows = await parquetReadObjects({ file, metadata, columns: DOC_COLUMNS, ...range });
+    for (const r of rows) {
+      const d = toDoc(r);
+      if (d.docId !== next) throw new Error(`docs.parquet is not in doc-id order at row ${next}`);
+      next++;
+      yield d;
+    }
+  }
+}
+
+async function readEdges(path: string): Promise<SampleInput["edges"]> {
+  const file = await asyncBufferFromFile(path);
+  const metadata = await parquetMetadataAsync(file);
+  const n = Number(metadata.num_rows);
+  const read = async (column: string): Promise<Uint32Array> => {
+    const out = new Uint32Array(n);
+    let filled = 0;
+    for (const range of rowGroups(metadata)) {
+      await parquetRead({
+        file,
+        metadata,
+        columns: [column],
+        ...range,
+        onChunk: ({ columnData, rowStart }) => {
+          for (let i = 0; i < columnData.length; i++) out[rowStart + i] = num(columnData[i]);
+          filled += columnData.length;
+        },
+      });
+    }
+    if (filled !== n) throw new Error(`${path}: read ${filled} of ${n} ${column} values`);
+    return out;
+  };
+  return { src: await read("src_doc"), dst: await read("dst_doc") };
+}
+
+export async function openCorpus(dir: string): Promise<CorpusExport> {
   const spec = JSON.parse(await readFile(join(dir, "arrays.json"), "utf8"));
   const arrays: SampleArrays = {
     centroidsQ: await readArray(dir, spec, "centroids_q", Int8Array, "int8"),
     centroidsScale: await readArray(dir, spec, "centroids_scale", Float32Array, "float32"),
     firstDoc: await readArray(dir, spec, "first_doc", Uint32Array, "uint32"),
     codes: await readArray(dir, spec, "codes", Uint8Array, "uint8"),
+    ...("sim_src" in spec
+      ? {
+          sim: {
+            src: await readArray(dir, spec, "sim_src", Uint32Array, "uint32"),
+            dst: await readArray(dir, spec, "sim_dst", Uint32Array, "uint32"),
+            score: await readArray(dir, spec, "sim_score", Uint8Array, "uint8"),
+            comp: await readArray(dir, spec, "sim_comp", Uint8Array, "uint8"),
+          },
+        }
+      : {}),
   };
-  const meta = JSON.parse(await readFile(join(dir, "meta.json"), "utf8")) as SampleMeta;
+  return {
+    meta: JSON.parse(await readFile(join(dir, "meta.json"), "utf8")) as SampleMeta,
+    edges: await readEdges(join(dir, "graph.parquet")),
+    arrays,
+    docs: () => readDocs(join(dir, "docs.parquet")),
+  };
+}
+
+/** The whole hand-off in memory: the evaluation on the sample, not the 1M corpus. */
+export async function loadSample(dir: string): Promise<SampleInput> {
+  const { meta, edges, arrays, docs: stream } = await openCorpus(dir);
+  const docs: SampleDoc[] = [];
+  for await (const d of stream()) docs.push(d);
   if (meta.n_docs !== docs.length) throw new Error("meta.n_docs does not match docs.parquet");
   return { docs, edges, arrays, meta };
 }

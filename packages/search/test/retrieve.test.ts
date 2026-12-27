@@ -1,4 +1,4 @@
-import { type AssetSource, HotSet } from "@rpde/index-access";
+import { type AssetSource, HotSet, SEARCH_READ_LIMITS } from "@rpde/index-access";
 import { plan } from "@rpde/query-parser";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
@@ -53,13 +53,16 @@ describe("retrieve", () => {
 
   it("stays within each budget's reads and candidate counts", async () => {
     const budgets: RetrievalBudget[] = [BROWSER_BUDGET, BROWSER_FILTERED_BUDGET, SERVER_BUDGET];
+    // The Worker pays CPU for every byte it receives, so its fallback keeps the tight limits.
+    expect(SERVER_BUDGET.limits).toEqual(SEARCH_READ_LIMITS);
+    expect(BROWSER_BUDGET.limits.maxReads).toBeGreaterThan(SEARCH_READ_LIMITS.maxReads);
     for (const b of budgets) {
       const r = await retrieve(fx.source, fx.handle, plan("efficient transformer attention"), {
         budget: b,
         vector: Promise.resolve(vectorFor(1)),
         centroids: async () => hot.centroids,
       });
-      expect(r.reads).toBeLessThanOrEqual(22);
+      expect(r.reads).toBeLessThanOrEqual(b.limits.maxReads);
       expect(r.terms.length).toBeLessThanOrEqual(b.maxTerms);
       expect(r.lex?.ids.length ?? 0).toBeLessThanOrEqual(b.lexK);
       expect(r.dense?.ids.length ?? 0).toBeLessThanOrEqual(b.denseTop);

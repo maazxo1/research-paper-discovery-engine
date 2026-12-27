@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import asdict, fields
 from pathlib import Path
 
@@ -18,7 +18,7 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from rpde_pipeline.config import RAW_LITSEARCH, SAMPLE
+from rpde_pipeline.config import AS_OF_YEAR, RAW_LITSEARCH, SAMPLE
 from rpde_pipeline.dedup import deduplicate, merge_into
 from rpde_pipeline.normalize import (
     Paper,
@@ -31,7 +31,6 @@ from rpde_pipeline.sources.openalex import OpenAlexClient
 
 log = logging.getLogger(__name__)
 
-AS_OF_YEAR = 2026
 CS_FILTER = (
     "primary_topic.field.id:17,has_abstract:true,publication_year:2015-2026,"
     "cited_by_count:>4,language:en"
@@ -142,16 +141,35 @@ SCHEMA = pa.schema(
 )
 
 
+def readable_parquet(path: Path) -> bool:
+    """True when `path` is a complete Parquet file (footer and every row group decode)."""
+    try:
+        pq.read_table(path)
+    except (OSError, ValueError, pa.ArrowException):
+        return False
+    return True
+
+
+def to_table(papers: Iterable[Paper]) -> pa.Table:
+    return pa.Table.from_pylist([asdict(p) for p in papers], schema=SCHEMA)
+
+
 def write_corpus(papers: Iterable[Paper], path: Path) -> int:
-    rows = [asdict(p) for p in papers]
-    table = pa.Table.from_pylist(rows, schema=SCHEMA)
+    table = to_table(papers)
     path.parent.mkdir(parents=True, exist_ok=True)
     pq.write_table(table, path, compression="zstd")
     return int(table.num_rows)
 
 
 def read_corpus(path: Path) -> list[Paper]:
+    """Every paper as an object: convenient, but several GB at 1M papers. Steps that run on
+    the full corpus use `read_columns`."""
     return [Paper(**row) for row in pq.read_table(path).to_pylist()]
+
+
+def read_columns(path: Path, columns: Sequence[str]) -> pa.Table:
+    """Only the named corpus columns, in Arrow memory."""
+    return pq.read_table(path, columns=list(columns))
 
 
 def build(client: OpenAlexClient, out: Path = SAMPLE) -> Path:
@@ -167,4 +185,71 @@ def build(client: OpenAlexClient, out: Path = SAMPLE) -> Path:
     path = out / "corpus.parquet"
     write_corpus(papers, path)
     log.info("requests: %d made, %d from cache", client.requests_made, client.cache_hits)
+    return path
+
+
+class QualityGateError(RuntimeError):
+    """The corpus fails a data quality gate (doc 05 §10); nothing downstream may use it."""
+
+
+MIN_ABSTRACT_SHARE = 0.85
+
+
+def quality_gates(papers: list[Paper], must_keep: Iterable[int] = ()) -> dict[str, float]:
+    """Doc 05 §10 checks on an assembled corpus. Raises QualityGateError on failure.
+
+    `must_keep` lists S2 corpus ids (LitSearch gold papers) that must still resolve, as a
+    paper's own id or as an alias.
+    """
+    n = len(papers)
+    with_abstract = sum(1 for p in papers if p.abstract)
+    seen_doi: set[str] = set()
+    seen_arxiv: set[str] = set()
+    dup = 0
+    for p in papers:
+        for value, seen in ((p.doi, seen_doi), (p.arxiv_id, seen_arxiv)):
+            if value:
+                dup += value in seen
+                seen.add(value)
+    s2 = {p.s2_corpus_id for p in papers if p.s2_corpus_id}
+    s2.update(a for p in papers for a in p.s2_aliases)
+    missing = [c for c in must_keep if c not in s2]
+    report = {
+        "papers": float(n),
+        "abstract_share": with_abstract / n if n else 0.0,
+        "duplicate_ids": float(dup),
+        "missing_required": float(len(missing)),
+    }
+    failures = []
+    if report["abstract_share"] < MIN_ABSTRACT_SHARE:
+        failures.append(f"abstract share {report['abstract_share']:.3f} < {MIN_ABSTRACT_SHARE}")
+    if dup:
+        failures.append(f"{dup} duplicate DOI/arXiv ids")
+    if missing:
+        failures.append(f"{len(missing)} required papers missing, e.g. {missing[:5]}")
+    if failures:
+        raise QualityGateError("; ".join(failures))
+    return report
+
+
+def read_parts(parts_dir: Path) -> list[Paper]:
+    papers: list[Paper] = []
+    for path in sorted(parts_dir.glob("*.parquet")):
+        papers.extend(read_corpus(path))
+    return papers
+
+
+def build_full(out: Path, sample: Path = SAMPLE) -> Path:
+    """The full corpus: the Phase 1-2 sample (always kept, so every LitSearch gold paper stays
+    in) plus the fetched strata, deduplicated with the sample's records winning."""
+    base = read_corpus(sample / "corpus.parquet")
+    required = [p.s2_corpus_id for p in base if p.s2_corpus_id]
+    fetched = read_parts(out / "parts")
+    log.info("sample %d + fetched %d papers", len(base), len(fetched))
+    papers, removed = deduplicate([*base, *fetched])
+    papers = [p for p in papers if p.title]
+    report = quality_gates(papers, required)
+    log.info("after dedup: %d papers (%d merged); gates %s", len(papers), removed, report)
+    path = out / "corpus.parquet"
+    write_corpus(papers, path)
     return path

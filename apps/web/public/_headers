@@ -1,4 +1,17 @@
 # Workers static assets: response headers (https://developers.cloudflare.com/workers/static-assets/headers/).
+# Security headers for every static file (ADR-045). API responses get theirs in the Worker
+# (apps/worker/src/http/protect.ts). The build replaces the placeholder with the hash of the
+# inline script in index.html (scripts/security-headers.ts).
+/*
+  Content-Security-Policy: default-src 'none'; script-src 'self' {{inline-script-hashes}}; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), geolocation=(), microphone=(), payment=(), usb=()
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Resource-Policy: same-origin
+  Strict-Transport-Security: max-age=31536000
+
 # Index files never change within an index version (ADR-031): a rebuild with different bytes
 # gets a new /idx/v{N}/ (checked by apps/worker/scripts/assemble-site.mjs). Browsers keep them
 # for a year without revalidating, so repeat searches read them from the local cache.

@@ -2,12 +2,13 @@
  * Dense retrieval over the base index (doc 04 §8, doc 06 §3.2, ADR-027).
  *
  *   probe   score every centroid with the float query: (C[c] · q) × scale[c]; take the best
- *           \`minProbes\` clusters, then up to \`maxProbes\` while the read and byte budgets allow
+ *           `minProbes` clusters, then up to `maxProbes` while they are close enough to the
+ *           best one (SPANN's query-aware rule) and the read and byte budgets allow
  *   read    one cluster file per probe (sign codes only, sizes known from first_doc)
  *   score   asymmetric: Σ q[i] over the set bits of each candidate's 1024-bit code, through a
  *           per-query lookup table of 128 × 256 partial sums (128 lookups per candidate)
  *
- * The ranking matches the pipeline's \`ivf_search\` (pipeline/src/rpde_pipeline/vectors.py), which
+ * The ranking matches the pipeline's `ivf_search` (pipeline/src/rpde_pipeline/vectors.py), which
  * the build gate measures; a shared fixture keeps the two in step.
  */
 import type { AssetSource, IndexHandle } from "@rpde/index-access";
@@ -25,14 +26,20 @@ export const DEFAULT_TOP = 100;
 export const DEFAULT_MAX_CLUSTER_BYTES = 750 * 1024;
 
 export interface ProbeOptions {
-  /** Always probed (when reads allow). Default: the manifest's \`nprobe_default\`. */
+  /** Always probed (when reads allow). Default: the manifest's `nprobe_default`. */
   readonly minProbes: number;
-  /** Upper bound. Default: the manifest's \`nprobe_max\`. */
+  /** Upper bound. Default: the manifest's `nprobe_max`. */
   readonly maxProbes: number;
   /** Asset reads left for cluster files in wave A (hard cap). */
   readonly maxReads: number;
-  /** Cluster-file bytes allowed for probes past \`minProbes\`. */
+  /** Cluster-file bytes allowed for probes past `minProbes`. */
   readonly maxBytes: number;
+  /**
+   * Past `minProbes`, a cluster is opened only while its distance to the query (1 - score) is
+   * at most (1 + `slack`) times the nearest cluster's (SPANN, Chen et al. 2021, eq. 3; ADR-048).
+   * An easy query, near one cluster, reads less. Default: no limit.
+   */
+  readonly slack?: number;
 }
 
 export interface ProbePlan {
@@ -66,7 +73,10 @@ export function chooseProbes(cents: Centroids, q: Float32Array, o: ProbeOptions)
   const ranked = sortDesc(best);
   const clusters: number[] = [];
   let bytes = 0;
+  const nearest = Math.max(0, 1 - (scores[ranked[0] as number] as number));
+  const reach = o.slack === undefined ? Number.POSITIVE_INFINITY : (1 + o.slack) * nearest;
   for (const j of ranked) {
+    if (clusters.length >= o.minProbes && 1 - (scores[j] as number) > reach) break;
     const size = clusterFileBytes(
       (cents.firstDoc[j + 1] as number) - (cents.firstDoc[j] as number),
     );
@@ -78,7 +88,7 @@ export function chooseProbes(cents: Centroids, q: Float32Array, o: ProbeOptions)
 }
 
 /**
- * Asymmetric code scorer for one query: \`table[j·256 + b]\` is the sum of q[8j + bit] over the
+ * Asymmetric code scorer for one query: `table[j·256 + b]` is the sum of q[8j + bit] over the
  * set bits of byte value b at code byte j. Built in 128 × 255 additions.
  */
 export class CodeScorer {
@@ -99,7 +109,7 @@ export class CodeScorer {
     }
   }
 
-  /** Score of the code at byte offset \`at\` of \`codes\`. */
+  /** Score of the code at byte offset `at` of `codes`. */
   score(codes: Uint8Array, at: number): number {
     const t = this.table;
     let s = 0;
@@ -140,6 +150,7 @@ export async function searchDense(
     maxProbes: opts.maxProbes ?? m.nprobe_max,
     maxReads: opts.maxReads ?? m.nprobe_max,
     maxBytes: opts.maxBytes ?? DEFAULT_MAX_CLUSTER_BYTES,
+    ...(opts.slack === undefined ? {} : { slack: opts.slack }),
   });
   const files = await Promise.all(plan.clusters.map((c) => source.get(paths.cluster(handle.v, c))));
   const scorer = new CodeScorer(q);

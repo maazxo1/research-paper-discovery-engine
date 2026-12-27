@@ -1,11 +1,17 @@
 import { Hono } from "hono";
+import { deepRoutes } from "./deep/routes.js";
 import { workersAiEmbedder } from "./embed.js";
 import { ProblemError, problemResponse } from "./http/problem.js";
-import { tryGetIndex } from "./index-state.js";
+import { API_SECURITY_HEADERS, protect } from "./http/protect.js";
+import { preloadIndex, tryGetIndex } from "./index-state.js";
+import { scheduled } from "./ingest/scheduled.js";
 import { getPaper } from "./routes/papers.js";
+import { getStatus } from "./routes/status.js";
 import { embedRoute } from "./search/embed-route.js";
 import { rankRoute } from "./search/rank-route.js";
+import { rerankRoute } from "./search/rerank-route.js";
 import { type SearchDeps, searchRoute } from "./search/route.js";
+import { warmUp } from "./search/warm-up.js";
 
 export { BudgetDO } from "./budget.js";
 
@@ -17,6 +23,10 @@ type AppEnv = { Bindings: Env; Variables: { requestId: string } };
  * apart from warm (doc 08: cold vs warm isolates).
  */
 let served = 0;
+/** True while the start-up searches run; they are not requests. */
+let starting = true;
+/** Start-up searches completed (ADR-053): 0 if they failed, or no index is packed in. */
+let warmed = 0;
 
 /** Production wiring; tests pass their own dependencies (e.g. a deterministic embedder). */
 export const PROD_DEPS: SearchDeps = { embedder: workersAiEmbedder };
@@ -29,20 +39,25 @@ export function createApp(deps: SearchDeps = PROD_DEPS): Hono<AppEnv> {
     const incoming = c.req.header("x-request-id");
     const requestId = incoming && /^[\w-]{8,64}$/.test(incoming) ? incoming : crypto.randomUUID();
     c.set("requestId", requestId);
-    if (served++ === 0) {
+    if (!starting && served++ === 0) {
       console.log(JSON.stringify({ msg: "isolate_start", request_id: requestId }));
     }
     await next();
     c.res.headers.set("x-request-id", requestId);
+    for (const [name, value] of Object.entries(API_SECURITY_HEADERS)) {
+      c.res.headers.set(name, value);
+    }
   });
+  app.use("/v1/*", protect());
 
   app.get("/v1/health", async (c) => {
     const t0 = Date.now();
     const [row, idx] = await Promise.all([
-      // One row (ADR-022): count(*) over delta_papers would read every row on every probe.
-      c.env.DB.prepare("SELECT v AS n FROM delta_stats WHERE k = 'n_papers'").first<{
-        n: number;
-      }>(),
+      // Two rows (ADR-022): count(*) over delta_papers would read every row on every probe.
+      c.env.DB.prepare(
+        `SELECT v AS n, (SELECT watermark FROM ingest_state WHERE source = 'arxiv') AS collected_to
+         FROM delta_stats WHERE k = 'n_papers'`,
+      ).first<{ n: number; collected_to: string | null }>(),
       tryGetIndex(c.env),
     ]);
     c.header("server-timing", `d1;dur=${Date.now() - t0}`);
@@ -52,15 +67,21 @@ export function createApp(deps: SearchDeps = PROD_DEPS): Hono<AppEnv> {
       environment: c.env.ENVIRONMENT,
       index_version: idx?.handle.v ?? null,
       index_docs: idx?.handle.manifest.corpus.n_docs ?? null,
+      start_up_searches: warmed,
       delta_count: row?.n ?? 0,
+      // Every arXiv paper submitted before this has been collected (the daily check watches it).
+      delta_collected_to: row?.collected_to ?? null,
     });
   });
 
+  app.get("/v1/admin/status", getStatus);
   app.get("/v1/papers/*", getPaper);
   app.get("/v1/search", searchRoute(deps));
   // The web app's search: retrieval runs in the browser (ADR-031).
   app.get("/v1/search/embed", embedRoute(deps));
   app.post("/v1/search/rank", rankRoute());
+  app.post("/v1/search/rerank", rerankRoute());
+  deepRoutes(app);
 
   app.notFound((c) =>
     problemResponse("not-found", { instance: c.req.path, requestId: c.get("requestId") }),
@@ -74,6 +95,7 @@ export function createApp(deps: SearchDeps = PROD_DEPS): Hono<AppEnv> {
         instance: c.req.path,
         requestId,
         extra: err.extra,
+        headers: err.headers,
       });
     }
     // Unexpected: log with context, never leak internals to the client.
@@ -92,4 +114,17 @@ export function createApp(deps: SearchDeps = PROD_DEPS): Hono<AppEnv> {
 }
 
 export const app = createApp();
-export default app;
+
+try {
+  const idx = await preloadIndex();
+  if (idx !== null) {
+    const { v, manifest } = idx.handle;
+    warmed = await warmUp({ fetch: app.fetch, indexVersion: v, nDocs: manifest.corpus.n_docs });
+  }
+} catch (e) {
+  // Only optimisations: without them the first searches of an isolate cost more CPU.
+  console.warn(JSON.stringify({ level: "warn", msg: "start-up work failed", error: String(e) }));
+}
+starting = false;
+
+export default { fetch: app.fetch, scheduled } satisfies ExportedHandler<Env>;

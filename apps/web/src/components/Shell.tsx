@@ -50,7 +50,11 @@ export function Shell({ children }: { children: ReactNode }) {
         <a className="link" href="https://openalex.org">
           OpenAlex
         </a>{" "}
-        (CC0) and the{" "}
+        (CC0),{" "}
+        <a className="link" href="https://arxiv.org">
+          arXiv
+        </a>{" "}
+        and the{" "}
         <a className="link" href="https://github.com/princeton-nlp/LitSearch">
           LitSearch
         </a>{" "}
@@ -58,7 +62,10 @@ export function Shell({ children }: { children: ReactNode }) {
         <a className="link" href="https://github.com/allenai/s2orc">
           S2ORC
         </a>{" "}
-        (ODC-By 1.0).
+        (ODC-By 1.0).{" "}
+        <Link to="/about/data" className="link">
+          All data sources and credits
+        </Link>
       </footer>
     </>
   );

@@ -3,8 +3,7 @@
  * navigational pins, cluster diversification of the first page, alternative sorts and facets
  * over the pool. Pure functions over doc ids and the feature store.
  */
-import type { HotSet } from "@rpde/index-access";
-import { clusterOf, FEATURE_CHUNK_DOCS } from "@rpde/index-format";
+import { type CoreFeatures, clusterOf, type ImpactFeatures } from "@rpde/index-format";
 import { type FusedCandidate, type RankedList, rrf } from "@rpde/ranking";
 
 /** Result orders the API offers (doc 07 §2); all but relevance re-sort the fused pool. */
@@ -70,26 +69,39 @@ export function diversify(pool: PoolEntry[], firstDoc: Uint32Array): PoolEntry[]
   return [...out, ...left];
 }
 
-/** Re-sort the pool by a feature, keeping relevance order among ties and pins on top. */
-export function sortPool(pool: PoolEntry[], sort: Sort, hot: HotSet): PoolEntry[] {
-  if (sort === "relevance") return pool;
-  const key = (id: number): number => {
-    const chunk = id >= DELTA_ID_BASE ? null : hot.chunkOf(id);
-    if (chunk === null) return -1;
-    const i = id & (FEATURE_CHUNK_DOCS - 1);
+/** Whether a sort reads the impact columns, which load only when needed. */
+export const needsImpact = (sort: Sort): boolean =>
+  sort === "influential_now" || sort === "seminal";
+
+/**
+ * Re-sort the pool by a feature, keeping relevance order among ties and pins on top. Without
+ * the feature file the sort needs, the relevance order stays.
+ */
+export function sortPool(
+  pool: PoolEntry[],
+  sort: Sort,
+  core: CoreFeatures | null,
+  impact: ImpactFeatures | null,
+): PoolEntry[] {
+  const of = (): ((id: number) => number) | null => {
     switch (sort) {
+      case "relevance":
+        return null;
       case "citations":
-        return chunk.citesLog(i);
+        return core === null ? null : (id) => core.citesLog(id);
       case "recent":
-        return chunk.year(i);
+        return core === null ? null : (id) => core.year(id);
       case "influential_now":
-        return chunk.velocity(i);
+        return impact === null ? null : (id) => impact.velocity(id);
       case "seminal":
-        return chunk.citerankP(i);
+        return impact === null ? null : (id) => impact.citerankP(id);
       default:
         return sort satisfies never;
     }
   };
+  const feature = of();
+  if (feature === null) return pool;
+  const key = (id: number): number => (id >= DELTA_ID_BASE ? -1 : feature(id));
   const rank = new Map(pool.map((e, i) => [e.id, i]));
   return [...pool].sort(
     (a, b) =>
@@ -107,16 +119,14 @@ export interface Facets {
 }
 
 /** Facet counts over the pool (base papers whose feature chunk is loaded). */
-export function facets(pool: readonly PoolEntry[], hot: HotSet): Facets {
+export function facets(pool: readonly PoolEntry[], core: CoreFeatures | null): Facets {
   const years = new Map<number, number>();
   const fields = new Map<number, number>();
   for (const e of pool) {
-    const chunk = e.id >= DELTA_ID_BASE ? null : hot.chunkOf(e.id);
-    if (chunk === null) continue;
-    const i = e.id & (FEATURE_CHUNK_DOCS - 1);
-    const y = chunk.year(i);
+    if (core === null || e.id >= DELTA_ID_BASE) continue;
+    const y = core.year(e.id);
     if (y > 0) years.set(y, (years.get(y) ?? 0) + 1);
-    const f = chunk.field(i);
+    const f = core.field(e.id);
     if (f > 0) fields.set(f, (fields.get(f) ?? 0) + 1);
   }
   return {

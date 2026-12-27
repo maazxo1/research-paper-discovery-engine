@@ -2,13 +2,17 @@ import {
   createRootRoute,
   createRoute,
   createRouter,
+  lazyRouteComponent,
   Outlet,
   type RouterHistory,
 } from "@tanstack/react-router";
 import { Shell } from "./components/Shell.js";
+import { MAX_QUESTION } from "./lib/deep-api.js";
 import { validateSearchState } from "./lib/search-api.js";
+import { DataSources } from "./routes/DataSources.js";
 import { Home } from "./routes/Home.js";
 import { PaperRoute } from "./routes/Paper.js";
+import { ReadRoute } from "./routes/Read.js";
 import { SearchRoute } from "./routes/Search.js";
 
 const root = createRootRoute({
@@ -28,6 +32,28 @@ const root = createRootRoute({
 const home = createRoute({ getParentRoute: () => root, path: "/", component: Home });
 // Splat: DOI keys contain slashes (`/p/doi:10.1145/abc`).
 const paper = createRoute({ getParentRoute: () => root, path: "/p/$", component: PaperRoute });
+// Forwards to the paper's full text (an open-access copy or the publisher's page).
+const read = createRoute({ getParentRoute: () => root, path: "/read/$", component: ReadRoute });
+
+// The citation map is its own chunk (d3-force and canvas drawing): loaded on first visit.
+const graph = createRoute({
+  getParentRoute: () => root,
+  path: "/graph/$",
+  component: lazyRouteComponent(() => import("./routes/Graph.js"), "GraphRoute"),
+});
+
+const dataSources = createRoute({
+  getParentRoute: () => root,
+  path: "/about/data",
+  component: DataSources,
+});
+
+// For the operator only, so it is not in every visitor's download.
+const status = createRoute({
+  getParentRoute: () => root,
+  path: "/status",
+  component: lazyRouteComponent(() => import("./routes/Status.js"), "StatusRoute"),
+});
 
 const search = createRoute({
   getParentRoute: () => root,
@@ -36,7 +62,16 @@ const search = createRoute({
   component: SearchRoute,
 });
 
-const routeTree = root.addChildren([home, search, paper]);
+// Deep Search (doc 16): its own chunk, for the few searches that need it.
+const deep = createRoute({
+  getParentRoute: () => root,
+  path: "/deep",
+  validateSearch: (raw: Record<string, unknown>): { q?: string } =>
+    typeof raw.q === "string" && raw.q.trim() !== "" ? { q: raw.q.slice(0, MAX_QUESTION) } : {},
+  component: lazyRouteComponent(() => import("./routes/Deep.js"), "DeepRoute"),
+});
+
+const routeTree = root.addChildren([home, search, deep, paper, read, graph, dataSources, status]);
 
 export function makeRouter(history?: RouterHistory) {
   return createRouter({

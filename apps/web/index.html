@@ -12,7 +12,7 @@
       // reload once. main.tsx clears the flag after a successful start, so this cannot loop.
       addEventListener(
         "error",
-        function (e) {
+        (e) => {
           var t = e.target;
           if (!t || t.tagName !== "SCRIPT" || sessionStorage.getItem("rpde-reload")) return;
           sessionStorage.setItem("rpde-reload", "1");

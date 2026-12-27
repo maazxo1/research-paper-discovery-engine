@@ -1,0 +1,32 @@
+{
+  "description": "LTR feature order (doc 06 §4). Generated from src/features.ts FEATURES; a test keeps them equal. Read by pipeline/src/rpde_pipeline/ltr.",
+  "version": 1,
+  "features": [
+    "lex_rank",
+    "lex_score_norm",
+    "lex_present",
+    "title_coverage",
+    "title_all",
+    "dense_rank",
+    "dense_cos",
+    "dense_present",
+    "rrf",
+    "n_lists",
+    "query_terms",
+    "query_idf_max",
+    "query_class",
+    "cites_log",
+    "velocity",
+    "citerank_p",
+    "pagerank_p",
+    "cite_pctl_age",
+    "venue_prior",
+    "age_years",
+    "is_oa",
+    "is_preprint",
+    "survey_title",
+    "has_abstract",
+    "retracted"
+  ],
+  "monotone_increasing": ["cite_pctl_age", "title_coverage", "lex_present"]
+}

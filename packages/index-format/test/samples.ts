@@ -1,5 +1,6 @@
 import { termHash } from "@rpde/codecs";
 import {
+  FeatureWriter,
   idKey,
   splitPostings,
   TailFileWriter,
@@ -7,9 +8,9 @@ import {
   writeCentroids,
   writeCluster,
   writeDocBlock,
-  writeFeatureChunk,
   writeGraphBlock,
   writeIdMap,
+  writeModel,
   writePack,
   writeSuggest,
 } from "../src/index.js";
@@ -51,11 +52,9 @@ export function sampleManifest() {
       ann_100_in_100: 0.59,
     },
     features: {
-      chunk_docs: 32768,
-      record_bytes: 12,
-      n_chunks: 1,
       fields: ["cs"],
       subfields: ["ml"],
+      subfield_fields: [0],
     },
     blocks: { block_docs: 512, n_blocks: 1 },
     files: { count: 12, bytes: 4096, sha256_tree: "" },
@@ -67,6 +66,19 @@ export function sampleManifest() {
  * the fuzz test corrupts them.
  */
 export function sampleFiles(): Record<string, Uint8Array> {
+  const none = { year: 0, field: 0, subfield: 0, flags: 0 };
+  const features = new FeatureWriter(3);
+  features.set(0, {
+    year: 2020,
+    field: 17,
+    subfield: 102,
+    flags: 5,
+    citesLog: 186,
+    velocity: 150,
+    citerankP: 250,
+  });
+  features.set(1, { ...none, citesLog: 0, velocity: 0, citerankP: 0 });
+  features.set(2, { ...none, year: 1967, citesLog: 40, velocity: 0, citerankP: 128 });
   const card = {
     key: "oa:W3099700870",
     title: "Dense Passage Retrieval for Open-Domain Question Answering",
@@ -111,32 +123,22 @@ export function sampleFiles(): Record<string, Uint8Array> {
         nRefsExternal: 12,
       },
     ]),
-    feature: writeFeatureChunk([
-      {
-        year: 2020,
-        field: 17,
-        subfield: 1702,
-        flags: 5,
-        citesLog: 186,
-        velocity: 150,
-        citerankP: 250,
-        pagerankP: 240,
-        citePctlAge: 254,
-        venuePrior: 200,
+    featureCore: features.writeCore(),
+    featureImpact: features.writeImpact(),
+    model: writeModel({
+      meta: { modelVersion: "sample-1", features: ["a", "b"], asOfYear: 2026 },
+      forest: {
+        nFeatures: 2,
+        roots: Int32Array.from([0, 5]),
+        feature: Int16Array.from([0, 1, -1, -1, -1, -1]),
+        threshold: Float64Array.from([0.5, 2.25, 0, 0, 0, 0]),
+        left: Int32Array.from([1, 2, -1, -1, -1, -1]),
+        right: Int32Array.from([4, 3, -1, -1, -1, -1]),
+        defaultLeft: Uint8Array.from([0, 1, 0, 0, 0, 0]),
+        missing: Uint8Array.from([2, 1, 0, 0, 0, 0]),
+        value: Float64Array.from([2, 1.5, 1, 2, 3, 0.125]),
       },
-      {
-        year: 0,
-        field: 0,
-        subfield: 0,
-        flags: 0,
-        citesLog: 0,
-        velocity: 0,
-        citerankP: 0,
-        pagerankP: 0,
-        citePctlAge: 0,
-        venuePrior: 0,
-      },
-    ]),
+    }),
     pack: writePack([
       {
         hash: termHash("retriev"),

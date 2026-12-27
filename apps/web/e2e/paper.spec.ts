@@ -68,6 +68,30 @@ test("DOI keys work as deep links", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(withDoi.title);
 });
 
+test("reading a paper: from a result to the free copy and back", async ({ page }) => {
+  // Nothing outside this site is loaded in tests: every other host answers with a stub page.
+  await page.route(/^https?:\/\/(?!127\.0\.0\.1|localhost)/, (r) =>
+    r.fulfill({ contentType: "text/html", body: "<title>Full text</title>" }),
+  );
+  await page.goto("/search?q=language%20model&oa=true");
+  const read = page.getByRole("link", { name: /^Read free/ }).first();
+  await expect(read).toHaveAttribute("href", /^\/read\//);
+  const key = ((await read.getAttribute("href")) as string).slice("/read/".length);
+  await read.click();
+  await expect(page).toHaveTitle("Full text");
+  const external = page.url();
+  await page.goBack(); // the forwarding page is not in the history
+  await expect(page).toHaveURL(/\/search\?/);
+
+  await page.goto(`/p/${key}`);
+  await expect(page.getByRole("link", { name: /Read full paper/ })).toHaveAttribute(
+    "href",
+    external,
+  );
+  await page.goto("/read/oa:W1");
+  await expect(page.getByText("We couldn't find that paper.")).toBeVisible();
+});
+
 test("lookup by keyboard, and not-found for unknown ids", async ({ page }) => {
   await page.goto("/");
   await settled(page);
@@ -113,6 +137,56 @@ test("search by keyboard: retrieval in the browser, ranking in the Worker", asyn
   await expect(hit).toBeVisible();
 });
 
+test("a refined order moves rows without losing keyboard focus", async ({ page }) => {
+  // The local Worker has no RERANK_KEY, so the token and the reranker answer are stubbed:
+  // this checks the page's half of the contract (ADR-033), not the model. The stubbed
+  // reranker answers only once the test has focused a row of the complete result list.
+  let refined: number[] = [];
+  let release: () => void = () => {};
+  const focused = new Promise<void>((r) => {
+    release = r;
+  });
+  let asked: () => void = () => {};
+  const rerankAsked = new Promise<void>((r) => {
+    asked = r;
+  });
+  await page.route(/\/v1\/search\/rank(\?|$)/, async (route) => {
+    const res = await route.fetch();
+    const body = await res.json();
+    const docs: number[] = body.results.slice(0, 5).map((r: { doc: number }) => r.doc);
+    refined = [...docs].reverse();
+    await route.fulfill({
+      response: res,
+      json: { ...body, rerank_token: "v1.stub.sig", rerank_docs: docs },
+    });
+  });
+  await page.route(/\/v1\/search\/rerank(\?|$)/, async (route) => {
+    const sent = route.request().postDataJSON();
+    expect(sent.rerank_token).toBe("v1.stub.sig");
+    expect(sent.items).toHaveLength(5);
+    asked();
+    await focused;
+    await route.fulfill({
+      json: { order: refined, ce: refined.map(() => 0), alpha: 0.5, degraded: [] },
+    });
+  });
+  await page.goto("/search?q=learning");
+  await rerankAsked; // the list on screen is now the complete first page
+  const rows = page.locator("[data-flip-key]");
+  const first = await rows.first().getAttribute("data-flip-key");
+  expect(first).toBe(String(refined.at(-1)));
+  await rows.first().getByRole("link").first().focus();
+  release();
+  await expect(page.getByText("order refined")).toBeAttached();
+  // The focused paper moved to the fifth slot, and focus went with it.
+  await expect(rows.nth(4)).toHaveAttribute("data-flip-key", first ?? "");
+  const active = await page.evaluate(
+    () => document.activeElement?.closest("[data-flip-key]")?.getAttribute("data-flip-key") ?? null,
+  );
+  expect(active).toBe(first);
+  await expect(rows.first().getByRole("link").first()).toHaveText(/^1\./);
+});
+
 test("search filters and paging live in the URL", async ({ page }) => {
   await page.goto("/search?q=learning");
   await expect(page.getByRole("navigation", { name: "Result pages" })).toBeVisible();
@@ -132,6 +206,34 @@ test("search filters and paging live in the URL", async ({ page }) => {
   await expect(page).not.toHaveURL(/page=2/);
   await page.getByLabel("Show ranking details").check();
   await expect(page.getByText(/index reads/)).toBeVisible();
+});
+
+test("citation map: drawn on a canvas, every paper reachable by keyboard", async ({ page }) => {
+  const { paper42 } = fixture();
+  await page.goto(`/p/${paper42.key}`);
+  await page.getByRole("link", { name: /Citation map/ }).click();
+  await expect(page).toHaveURL(/\/graph\//);
+  const canvas = page.getByRole("img", { name: /Citation map of \d+ related papers/ });
+  await expect(canvas).toHaveAttribute("data-nodes", /^[1-9]\d*$/);
+  const nodes = Number(await canvas.getAttribute("data-nodes"));
+  const list = page.getByRole("navigation", { name: "Papers in the map" });
+  // The list carries every paper the canvas draws (the center is the heading).
+  await expect(list.getByRole("link")).toHaveCount(await list.locator("a[data-doc]").count());
+  expect(await list.locator("a[data-doc]").count()).toBeGreaterThanOrEqual(nodes - 1);
+  // Keyboard: focusing a paper in the list highlights it (aria-current) and opens it.
+  const first = list.getByRole("link").first();
+  await first.focus();
+  await expect(first).toHaveAttribute("aria-current", "true");
+  const title = (await first.locator("span").last().textContent()) ?? "";
+  await settled(page);
+  await expectNoHorizontalOverflow(page);
+  await page.screenshot({
+    path: `test-results/graph-${test.info().project.name}.png`,
+    fullPage: true,
+  });
+  expect(await seriousViolations(page)).toEqual([]);
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
 });
 
 test("no serious accessibility violations (WCAG 2.2 AA)", async ({ page }) => {

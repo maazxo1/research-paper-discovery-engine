@@ -1,13 +1,6 @@
 import { buildIndex } from "@rpde/index-builder";
 import { fixtureCorpus } from "@rpde/index-builder/fixture";
-import {
-  BLOCK_DOCS,
-  FEATURE_CHUNK_DOCS,
-  type Features,
-  paperKey,
-  paths,
-  writeFeatureChunk,
-} from "@rpde/index-format";
+import { BLOCK_DOCS, FeatureWriter, paperKey, paths, writeModel } from "@rpde/index-format";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   AssetReadError,
@@ -22,6 +15,7 @@ import {
   PaperReader,
   pickByBlock,
   ReadBudgetError,
+  similarReasons,
 } from "../src/index.js";
 
 const corpus = fixtureCorpus();
@@ -118,73 +112,50 @@ describe("sources", () => {
 });
 
 describe("HotSet", () => {
-  // An index with 8 feature chunks: the fixture's real chunk 0 plus 7 small synthetic ones.
-  const record: Features = {
-    year: 2020,
-    field: 1,
-    subfield: 0,
-    flags: 0,
-    citesLog: 1,
-    velocity: 2,
-    citerankP: 3,
-    pagerankP: 4,
-    citePctlAge: 5,
-    venuePrior: 6,
-  };
-  const multi = (): { handle: IndexHandle; src: ReturnType<typeof counting> } => {
-    const extra = Array.from({ length: 7 }, (_, i) => ({
-      path: paths.feature(1, i + 1),
-      bytes: writeFeatureChunk(Array(4).fill({ ...record, citesLog: i + 1 })),
-    }));
-    const manifest = { ...built.manifest, features: { ...built.manifest.features, n_chunks: 8 } };
-    return { handle: { manifest, v: 1 }, src: counting(memorySource([...files, ...extra])) };
-  };
-  const docsIn = (chunks: number[]) => chunks.map((c) => c * FEATURE_CHUNK_DOCS + 1);
+  const handle: IndexHandle = { manifest: built.manifest, v: 1 };
 
-  it("loads stage 1 plus 2 chunks first, then 4 per request, flagging warming", async () => {
-    const { handle, src } = multi();
+  it("prepare loads the centroids only, once for concurrent requests", async () => {
+    const src = counting(memorySource(files));
     const hot = new HotSet(handle, src);
-    const all = docsIn([0, 1, 2, 3, 4, 5, 6, 7]);
-
-    const r1 = await hot.prepare(all);
-    expect(r1.warming).toBe(true);
-    expect(r1.loaded).toEqual([paths.centroids(1), paths.feature(1, 0), paths.feature(1, 1)]);
+    expect(hot.ready).toBe(false);
+    await Promise.all([hot.prepare(), hot.prepare()]);
+    await hot.prepare();
     expect(hot.ready).toBe(true);
     expect(hot.centroids.k).toBe(5);
-
-    const r2 = await hot.prepare(all);
-    expect(r2.loaded).toHaveLength(4);
-    expect(r2.warming).toBe(true);
-    const r3 = await hot.prepare(all);
-    expect(r3.loaded).toEqual([paths.feature(1, 6), paths.feature(1, 7)]);
-    expect(r3.warming).toBe(false);
-    expect((await hot.prepare(all)).loaded).toEqual([]);
-    expect(hot.chunkOf(3 * FEATURE_CHUNK_DOCS + 1)?.citesLog(1)).toBe(3);
-    expect(src.reads).toHaveLength(9); // centroids, 8 chunks: each read exactly once
-    expect(new Set(src.reads).size).toBe(9);
+    expect(src.reads).toEqual([paths.centroids(1)]);
   });
 
-  it("only loads chunks the request needs, and ignores ids past the last chunk", async () => {
-    const { handle } = multi();
-    const hot = new HotSet(handle, multi().src);
-    const r = await hot.prepare(docsIn([5, 99]));
-    expect(r.loaded.filter((p) => p.includes("/feat/"))).toEqual([paths.feature(1, 5)]);
-    expect(r.warming).toBe(false);
-  });
-
-  it("concurrent requests share loads", async () => {
-    const { handle, src } = multi();
+  it("knows every paper after one read", async () => {
+    const src = counting(memorySource(files));
     const hot = new HotSet(handle, src);
-    const before = src.reads.length;
-    await Promise.all([
-      hot.prepare(docsIn([0, 1])),
-      hot.prepare(docsIn([0, 1])),
-      hot.prepare(docsIn([1])),
-    ]);
-    const after = src.reads.slice(before);
-    expect(after.sort()).toEqual(
-      [paths.centroids(1), paths.feature(1, 0), paths.feature(1, 1)].sort(),
+    expect(hot.features).toBeNull();
+    const [core, again] = await Promise.all([hot.loadFeatures(), hot.loadFeatures()]);
+    expect(again).toBe(core);
+    expect(hot.features).toBe(core);
+    for (const d of corpus.docs) {
+      expect([core.year(d.docId), core.field(d.docId), core.citesLog(d.docId)]).toEqual([
+        d.year,
+        d.field,
+        d.citesLog,
+      ]);
+    }
+    expect(src.reads).toEqual([paths.featureCore(1)]);
+    const impact = await hot.loadImpact();
+    expect(impact.velocity(7)).toBe(corpus.docs[7]?.velocity);
+    await hot.loadImpact();
+    expect(src.reads).toEqual([paths.featureCore(1), paths.featureImpact(1)]);
+  });
+
+  it("refuses a feature file of another size, and retries on the next request", async () => {
+    const short = files.map((f) =>
+      f.path === paths.featureCore(1) ? { ...f, bytes: new FeatureWriter(3).writeCore() } : f,
     );
+    const src = counting(memorySource(short));
+    const hot = new HotSet(handle, src);
+    await expect(hot.loadFeatures()).rejects.toThrow(/features of 3 papers, not 600/);
+    await expect(hot.loadFeatures()).rejects.toThrow(/features of 3 papers/);
+    expect(hot.features).toBeNull();
+    expect(src.reads).toHaveLength(2);
   });
 
   it("a failed stage 1 can be retried", async () => {
@@ -199,6 +170,68 @@ describe("HotSet", () => {
     fail = false;
     await hot.prepare();
     expect(hot.ready).toBe(true);
+  });
+
+  describe("learned ranker", () => {
+    const stump = (version: string) =>
+      writeModel({
+        meta: { modelVersion: version, features: ["a", "b"], asOfYear: 2026 },
+        forest: {
+          nFeatures: 2,
+          roots: Int32Array.from([0]),
+          feature: Int16Array.from([1, -1, -1]),
+          threshold: Float64Array.from([0.5, 0, 0]),
+          left: Int32Array.from([1, -1, -1]),
+          right: Int32Array.from([2, -1, -1]),
+          defaultLeft: Uint8Array.from([1, 0, 0]),
+          missing: Uint8Array.from([2, 0, 0]),
+          value: Float64Array.from([0, -1, 1]),
+        },
+      });
+    const ltr = { model_version: "m1", n_trees: 1, features: ["a", "b"] };
+    const withModel = (bytes: Uint8Array, manifestLtr: typeof ltr | null = ltr) => {
+      const src = counting(memorySource([...files, { path: paths.model(1), bytes }]));
+      const manifest = { ...built.manifest, ...(manifestLtr === null ? {} : { ltr: manifestLtr }) };
+      const handle: IndexHandle = { manifest, v: 1 };
+      return { hot: new HotSet(handle, src), src };
+    };
+
+    it("loads the model once and shares concurrent loads", async () => {
+      const { hot, src } = withModel(stump("m1"));
+      const [a, b] = await Promise.all([hot.loadModel(), hot.loadModel()]);
+      expect(a).not.toBeNull();
+      expect(b).toBe(a);
+      expect(hot.model).toBe(a);
+      await hot.loadModel();
+      expect(src.reads.filter((p) => p === paths.model(1))).toHaveLength(1);
+    });
+
+    it("returns null without reading when the index ships no model", async () => {
+      const { hot, src } = withModel(stump("m1"), null);
+      expect(await hot.loadModel()).toBeNull();
+      expect(src.reads).toHaveLength(0);
+    });
+
+    it("refuses, and remembers refusing, a model that contradicts the manifest", async () => {
+      const { hot, src } = withModel(stump("other"));
+      expect(await hot.loadModel()).toBeNull();
+      expect(hot.modelRejected).toMatch(/not the manifest's m1/);
+      expect(await hot.loadModel()).toBeNull();
+      expect(src.reads.filter((p) => p === paths.model(1))).toHaveLength(1);
+    });
+
+    it("retries after a read failure", async () => {
+      let fail = true;
+      const inner = memorySource([...files, { path: paths.model(1), bytes: stump("m1") }]);
+      const src: AssetSource = {
+        get: (p) =>
+          fail && p === paths.model(1) ? Promise.reject(new Error("network")) : inner.get(p),
+      };
+      const hot = new HotSet({ manifest: { ...built.manifest, ltr }, v: 1 }, src);
+      await expect(hot.loadModel()).rejects.toThrow("network");
+      fail = false;
+      expect(await hot.loadModel()).not.toBeNull();
+    });
   });
 });
 
@@ -282,6 +315,24 @@ describe("PaperReader", () => {
         .slice(0, 5)
         .map((x) => paperKey(corpus.docs[x] as (typeof corpus.docs)[number]));
       expect(p.citations.items.map((c) => c.key)).toEqual(expectCiters);
+
+      const sim = corpus.arrays.sim;
+      if (sim === undefined) throw new Error("fixture has no similar papers");
+      const mine = [...sim.src.keys()]
+        .filter((e) => sim.src[e] === d.docId)
+        .map((e) => ({
+          doc: sim.dst[e] as number,
+          score: sim.score[e] as number,
+          comp: sim.comp[e] as number,
+        }))
+        .sort((x, y) => y.score - x.score || x.doc - y.doc);
+      expect(p.similar.total).toBe(mine.length);
+      expect(p.similar.items.map((c) => c.key)).toEqual(
+        mine.slice(0, 5).map((e) => paperKey(corpus.docs[e.doc] as (typeof corpus.docs)[number])),
+      );
+      expect(p.similar.items.map((c) => c.reasons)).toEqual(
+        mine.slice(0, 5).map((e) => similarReasons(e.comp)),
+      );
       for (let i = 1; i < p.references.items.length; i++) {
         expect(p.references.items[i]?.cites).toBeLessThanOrEqual(
           p.references.items[i - 1]?.cites ?? 0,
@@ -312,8 +363,84 @@ describe("PaperReader", () => {
     expect(src.reads).toBe(4);
   });
 
+  it("builds an ego graph whose citation edges are exactly the corpus edges it covers", async () => {
+    const cited = new Map<number, number>();
+    for (const d of corpus.edges.dst) cited.set(d, (cited.get(d) ?? 0) + 1);
+    const top = [...cited].sort((a, b) => b[1] - a[1])[0]?.[0] as number;
+    const d = corpus.docs.find((x) => x.docId === top);
+    if (d === undefined) throw new Error("fixture has no cited paper");
+    const g = await reader().ego(paperKey(d));
+    if (g === null) throw new Error("ego graph missing");
+    expect(g.nodes[0]).toMatchObject({ doc: top, roles: ["center"] });
+    expect(g.nodes[0]?.paper?.title).toBe(d.title);
+    const inGraph = new Set(g.nodes.map((n) => n.doc));
+    const real = new Set<string>();
+    for (let i = 0; i < corpus.edges.src.length; i++) {
+      const [a, b] = [corpus.edges.src[i] as number, corpus.edges.dst[i] as number];
+      if (a !== b && inGraph.has(a) && inGraph.has(b)) real.add(`${a}>${b}`);
+    }
+    const got = g.edges.filter((e) => e.kind === "cites").map((e) => `${e.from}>${e.to}`);
+    expect(new Set(got).size).toBe(got.length);
+    for (const e of got) expect(real.has(e), e).toBe(true);
+    // The fixture spans two blocks, both under the link-block cap: every edge is there.
+    expect(g.edgesPartial).toBe(false);
+    expect(new Set(got)).toEqual(real);
+    expect(await reader().ego("oa:W77")).toBeNull();
+  });
+
+  it("gives each paper's citation lists, matching the corpus edges", async () => {
+    const r = reader();
+    for (const doc of [0, 3, BLOCK_DOCS + 5, corpus.docs.length - 1]) {
+      const out: number[] = [];
+      const inn: number[] = [];
+      for (let i = 0; i < corpus.edges.src.length; i++) {
+        if (corpus.edges.src[i] === doc) out.push(corpus.edges.dst[i] as number);
+        if (corpus.edges.dst[i] === doc) inn.push(corpus.edges.src[i] as number);
+      }
+      const l = await r.links(doc);
+      expect([...l.out]).toEqual([...new Set(out)].sort((a, b) => a - b));
+      expect([...l.in]).toEqual([...new Set(inn)].sort((a, b) => a - b));
+    }
+    await expect(r.links(-1)).rejects.toThrow(RangeError);
+    await expect(r.links(corpus.docs.length)).rejects.toThrow(RangeError);
+  });
+
   it("pickByBlock prefers the fullest blocks", () => {
     expect(pickByBlock([1, 600, 601, 602, 3], 4)).toEqual([600, 601, 602, 1]);
     expect(pickByBlock([], 4)).toEqual([]);
+  });
+});
+
+describe("similarReasons", () => {
+  it("names each signal whose bucket is medium or high", () => {
+    expect(similarReasons(0)).toEqual([]);
+    expect(similarReasons(0b01_01_01)).toEqual([]);
+    expect(similarReasons(0b10_00_11)).toEqual(["cited-together", "similar-text"]);
+    expect(similarReasons(0b00_10_00)).toEqual(["shared-references"]);
+  });
+});
+
+describe("PaperReader.abstractsOf", () => {
+  it("reads the fullest blocks first, within the limit, and skips what it cannot read", async () => {
+    const got: string[] = [];
+    const memory = memorySource(files);
+    const reader = (fail = false) =>
+      new PaperReader(index, {
+        get: async (p) => {
+          got.push(p);
+          if (fail && p.includes("/docs/")) throw new Error("offline");
+          return memory.get(p);
+        },
+      });
+    // Block 0 holds three of the docs, block 1 one of them.
+    const docs = [550, 3, 7, 7, 9];
+    expect([...(await reader().abstractsOf(docs, 1)).keys()].sort((a, b) => a - b)).toEqual([
+      3, 7, 9,
+    ]);
+    expect(got).toHaveLength(1);
+    const all = await reader().abstractsOf(docs, 5);
+    expect(all.size).toBe(4);
+    expect(all.get(550)).toBe(corpus.docs[550]?.abstract);
+    expect((await reader(true).abstractsOf(docs, 5)).size).toBe(0);
   });
 });

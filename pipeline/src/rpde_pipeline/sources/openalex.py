@@ -14,7 +14,9 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import logging
 import time
+import zlib
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,6 +25,9 @@ from typing import Any
 import httpx
 
 from rpde_pipeline.config import RAW_OPENALEX, openalex_api_key
+from rpde_pipeline.durable import write_bytes_durably
+
+log = logging.getLogger(__name__)
 
 API = "https://api.openalex.org"
 USER_AGENT = "rpde-pipeline/0.1 (research paper discovery engine; course project)"
@@ -82,9 +87,15 @@ class OpenAlexClient:
         """GET with cache, rate limiting, retries and the request budget."""
         cached = self.cache_dir / f"{self.cache_key(path, params)}.json.gz"
         if cached.exists():
-            self.cache_hits += 1
-            data: Json = json.loads(gzip.decompress(cached.read_bytes()))
-            return data
+            try:
+                data: Json = json.loads(gzip.decompress(cached.read_bytes()))
+            except (OSError, EOFError, zlib.error, ValueError):
+                # Torn by a crash (e.g. NUL bytes after a power cut): fetch it again.
+                log.warning("unreadable cache entry %s; fetching it again", cached.name)
+                cached.unlink(missing_ok=True)
+            else:
+                self.cache_hits += 1
+                return data
         if self.requests_made >= self.max_requests:
             raise BudgetExceededError(f"request budget of {self.max_requests} reached")
         query = dict(params)
@@ -107,9 +118,7 @@ class OpenAlexClient:
                 continue
             if resp.status_code == 200:
                 body: Json = resp.json()
-                tmp = cached.with_suffix(".tmp")
-                tmp.write_bytes(gzip.compress(resp.content))
-                tmp.replace(cached)
+                write_bytes_durably(cached, gzip.compress(resp.content))
                 return body
             if resp.status_code in (429, 500, 502, 503, 504) and attempt < 7:
                 retry_after = resp.headers.get("Retry-After", "")

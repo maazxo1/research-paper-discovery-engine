@@ -12,6 +12,16 @@ export {
   searchDense,
 } from "./dense.js";
 export {
+  type CitationGraph,
+  type CitationLinks,
+  type Expanded,
+  type ExpandOptions,
+  expandByCitations,
+  MAX_EXPANDED,
+  MAX_SEEDS,
+  MIN_SEED_HITS,
+} from "./expand.js";
+export {
   DELTA_ID_BASE,
   DIVERSIFY_LAMBDA,
   DIVERSIFY_TOP,
@@ -19,6 +29,7 @@ export {
   type Facets,
   facets,
   fuse,
+  needsImpact,
   POOL,
   type PoolEntry,
   RRF_K,
@@ -35,6 +46,14 @@ export {
   searchLexical,
 } from "./lexical.js";
 export {
+  type CitationPrior,
+  ltrReorder,
+  querySignals,
+  type RankedPool,
+  rankPool,
+} from "./ltr.js";
+export { RERANK_TOP, type RerankDecision, rerankDecide } from "./rerank-rule.js";
+export {
   BROWSER_BUDGET,
   BROWSER_FILTERED_BUDGET,
   type RetrievalBudget,
@@ -43,3 +62,4 @@ export {
   retrieve,
   SERVER_BUDGET,
 } from "./retrieve.js";
+export { MIN_TITLE_WORDS, promoteExactTitle, titleKey } from "./title-match.js";

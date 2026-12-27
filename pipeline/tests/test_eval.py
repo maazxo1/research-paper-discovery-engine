@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import math
+from pathlib import Path
 
 import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
-from rpde_pipeline.eval.litsearch import paper_slices
+from rpde_pipeline.eval.litsearch import doc_order, exact_dense, paper_slices, read_run
 from rpde_pipeline.eval.metrics import (
     bootstrap_ci,
     holm,
@@ -76,3 +79,26 @@ def test_paper_slices_follow_the_litsearch_convention() -> None:
     assert math.isnan(author_spec5)  # no author-written specific query in this toy set
     assert all_broad == 50.0
     assert all_spec5 == 100.0
+
+
+def test_exact_dense_scores_every_paper_under_its_doc_id(tmp_path: Path) -> None:
+    rng = np.random.default_rng(3)
+    x = rng.normal(size=(40, 8)).astype(np.float32)
+    x /= np.linalg.norm(x, axis=1, keepdims=True)
+    np.save(tmp_path / "vectors.f16.npy", x.astype(np.float16))
+    ids = {
+        "source": ["openalex"] * 20 + ["litsearch"] * 20,
+        "openalex_id": [*range(100, 120), *([None] * 20)],
+        "s2_corpus_id": [*([None] * 20), *range(20)],
+    }
+    pq.write_table(pa.table(ids), tmp_path / "corpus.parquet")
+    order = rng.permutation(40)  # corpus row of each doc id
+    docs = {k: [v[i] for i in order] for k, v in ids.items()}
+    pq.write_table(pa.table({"doc_id": list(range(40)), **docs}), tmp_path / "docs.parquet")
+    assert doc_order(tmp_path).tolist() == order.tolist()
+
+    q = x[[5, 33]]
+    exact_dense(q, [7, 8], tmp_path / "B.tsv", k=10, corpus=tmp_path)
+    run = read_run(tmp_path / "B.tsv")
+    want = np.argsort(-(q @ x[order].T), axis=1)[:, :10]
+    assert run == {7: want[0].tolist(), 8: want[1].tolist()}

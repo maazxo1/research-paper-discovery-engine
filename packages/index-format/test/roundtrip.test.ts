@@ -6,17 +6,18 @@ import {
   type Card,
   CardBlockReader,
   ClusterReader,
+  CoreFeatures,
   clusterFileBytes,
   clusterOf,
   DocBlockReader,
   type DocRecord,
   decodePostingList,
-  FeatureChunk,
-  type Features,
+  FeatureWriter,
   FormatError,
   GraphBlockReader,
   type GraphNode,
   IdMapReader,
+  ImpactFeatures,
   idBucket,
   idKey,
   NO_TAIL,
@@ -26,6 +27,7 @@ import {
   parseManifest,
   quantizeLogCount,
   readCentroids,
+  readModel,
   readSuggest,
   splitPostings,
   TailFileReader,
@@ -34,13 +36,13 @@ import {
   writeCentroids,
   writeCluster,
   writeDocBlock,
-  writeFeatureChunk,
   writeGraphBlock,
   writeIdMap,
+  writeModel,
   writePack,
   writeSuggest,
 } from "../src/index.js";
-import { sampleManifest } from "./samples.js";
+import { sampleFiles, sampleManifest } from "./samples.js";
 
 const text = fc.string({ unit: "grapheme", maxLength: 80 });
 const u8 = fc.integer({ min: 0, max: 255 });
@@ -83,18 +85,23 @@ const docArb: fc.Arbitrary<DocRecord> = fc
   })
   .map(({ extra, ...d }) => ({ ...d, nAuthors: d.authors.length + extra }));
 
-const featureArb: fc.Arbitrary<Features> = fc.record({
-  year: fc.oneof(fc.constant(0), fc.integer({ min: 1901, max: 2155 })),
-  field: u8,
-  subfield: fc.integer({ min: 0, max: 0xffff }),
-  flags: fc.integer({ min: 0, max: 31 }),
-  citesLog: u8,
-  velocity: u8,
-  citerankP: u8,
-  pagerankP: u8,
-  citePctlAge: u8,
-  venuePrior: u8,
-});
+/** A field per subfield, and documents in those subfields. */
+const featuresArb = fc.array(u8, { minLength: 1, maxLength: 40 }).chain((fields) =>
+  fc.record({
+    fields: fc.constant(fields),
+    docs: fc.array(
+      fc.record({
+        year: fc.oneof(fc.constant(0), fc.integer({ min: 1901, max: 2155 })),
+        subfield: fc.nat(fields.length - 1),
+        flags: fc.integer({ min: 0, max: 31 }),
+        citesLog: u8,
+        velocity: u8,
+        citerankP: u8,
+      }),
+      { maxLength: 300 },
+    ),
+  }),
+);
 
 const postingsArb: fc.Arbitrary<Posting[]> = fc
   .uniqueArray(fc.nat(2_000_000), { minLength: 1, maxLength: 3000 })
@@ -180,18 +187,55 @@ describe("card and doc blocks", () => {
   });
 });
 
-describe("feature chunks", () => {
-  it("round-trip through the zero-copy accessors", () => {
+describe("paper features", () => {
+  it("round-trip column by column, the field through the subfield", () => {
     fc.assert(
-      fc.property(fc.array(featureArb, { maxLength: 300 }), (fs) => {
-        const chunk = new FeatureChunk(writeFeatureChunk(fs), verify);
-        expect(chunk.count).toBe(fs.length);
-        fs.forEach((f, i) => {
-          expect(chunk.get(i)).toEqual(f);
+      fc.property(featuresArb, ({ fields, docs }) => {
+        const w = new FeatureWriter(docs.length);
+        docs.forEach((d, i) => {
+          w.set(i, { ...d, field: fields[d.subfield] as number });
         });
+        const core = new CoreFeatures(w.writeCore(), w.subfieldFields(fields.length), verify);
+        const impact = new ImpactFeatures(w.writeImpact(), verify);
+        expect([core.count, impact.count]).toEqual([docs.length, docs.length]);
+        docs.forEach((d, i) => {
+          expect({
+            year: core.year(i),
+            subfield: core.subfield(i),
+            flags: core.flags(i),
+            citesLog: core.citesLog(i),
+            velocity: impact.velocity(i),
+            citerankP: impact.citerankP(i),
+          }).toEqual(d);
+          expect(core.field(i)).toBe(fields[d.subfield]);
+        });
+        expect(() => core.year(docs.length)).toThrow(RangeError);
+        expect(() => core.flags(-1)).toThrow(RangeError);
       }),
       { numRuns: 50 },
     );
+  });
+
+  it("refuses values that do not fit", () => {
+    const ok = {
+      year: 2020,
+      field: 1,
+      subfield: 0,
+      flags: 0,
+      citesLog: 0,
+      velocity: 0,
+      citerankP: 0,
+    };
+    const w = new FeatureWriter(2);
+    w.set(0, ok);
+    expect(() => w.set(2, ok)).toThrow(/document 2/);
+    expect(() => w.set(1, { ...ok, field: 2 })).toThrow(/subfield 0 is in field 1/);
+    expect(() => w.set(1, { ...ok, subfield: 256 })).toThrow(/subfield/);
+    expect(() => w.set(1, { ...ok, year: 1900 })).toThrow(/year 1900/);
+    expect(() => w.set(1, { ...ok, citesLog: 1.5 })).toThrow(/citesLog/);
+    w.set(1, { ...ok, subfield: 3, field: 4 });
+    expect(w.subfieldFields(5)).toEqual([1, 0, 0, 4, 0]);
+    expect(() => w.subfieldFields(3)).toThrow(/more than 3/);
   });
 
   it("quantises counts like the spec", () => {
@@ -504,5 +548,27 @@ describe("paper keys", () => {
   it("never throws on any input", async () => {
     const { parsePaperKey } = await import("../src/index.js");
     fc.assert(fc.property(fc.string({ maxLength: 300 }), (s) => void parsePaperKey(s)));
+  });
+});
+
+describe("ltr model", () => {
+  it("round-trips a forest exactly, including float64 thresholds", () => {
+    const model = readModel(sampleFiles().model as Uint8Array, { verify: true });
+    expect(model.meta).toEqual({ modelVersion: "sample-1", features: ["a", "b"], asOfYear: 2026 });
+    expect([...model.forest.threshold]).toEqual([0.5, 2.25, 0, 0, 0, 0]);
+    expect([...model.forest.roots]).toEqual([0, 5]);
+    expect([...model.forest.missing]).toEqual([2, 1, 0, 0, 0, 0]);
+    const t = 0.1 + 0.2; // not representable in float32
+    const f = { ...model.forest, threshold: Float64Array.from([t, 2.25, 0, 0, 0, 0]) };
+    const again = readModel(writeModel({ meta: model.meta, forest: f }));
+    expect(again.forest.threshold[0]).toBe(t);
+  });
+
+  it("refuses inconsistent forests and bad structure", () => {
+    const { meta, forest } = readModel(sampleFiles().model as Uint8Array);
+    expect(() => writeModel({ meta, forest: { ...forest, value: new Float64Array(2) } })).toThrow();
+    expect(() => writeModel({ meta: { ...meta, features: ["a"] }, forest })).toThrow();
+    const loop = { ...forest, left: Int32Array.from([0, 2, -1, -1, -1, -1]) };
+    expect(() => readModel(writeModel({ meta, forest: loop }))).toThrow(FormatError);
   });
 });

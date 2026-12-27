@@ -1,0 +1,54 @@
+{
+ "setting": {
+  "model": "graded + known 0.5",
+  "beta": 0.0,
+  "ratio": "0.25"
+ },
+ "passed": true,
+ "checks": {
+  "known_cited improves": true,
+  "graded not worse": true,
+  "little-cited known papers": true,
+  "little-cited graded": true
+ },
+ "known_cited": {
+  "n": 438,
+  "before": 0.7397260273972602,
+  "after": 0.7808219178082192,
+  "p": 9.999000099990002e-05
+ },
+ "known_low": {
+  "n": 289,
+  "before": 0.8408304498269896,
+  "after": 0.8615916955017301,
+  "p": 0.0695930406959304
+ },
+ "graded": {
+  "n": 112,
+  "before": 0.782690778292718,
+  "after": 0.7998521320681763,
+  "p": 0.0005999400059994001
+ },
+ "graded_low": {
+  "n": 43,
+  "before": 0.7547382006215362,
+  "after": 0.7731396319102829,
+  "p": 0.0182981701829817
+ },
+ "known_levels": [
+  {
+   "level": 0,
+   "n": 147,
+   "before": 0.8163265306122449,
+   "after": 0.8367346938775511,
+   "p": 0.37936206379362064
+  },
+  {
+   "level": 1,
+   "n": 142,
+   "before": 0.8661971830985915,
+   "after": 0.8873239436619719,
+   "p": 0.24577542245775422
+  }
+ ]
+}

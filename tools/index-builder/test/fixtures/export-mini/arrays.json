@@ -1,0 +1,32 @@
+{
+ "centroids_q": {
+  "dtype": "int8",
+  "shape": [
+   1,
+   8
+  ],
+  "file": "centroids_q.bin"
+ },
+ "centroids_scale": {
+  "dtype": "float32",
+  "shape": [
+   1
+  ],
+  "file": "centroids_scale.bin"
+ },
+ "first_doc": {
+  "dtype": "uint32",
+  "shape": [
+   2
+  ],
+  "file": "first_doc.bin"
+ },
+ "codes": {
+  "dtype": "uint8",
+  "shape": [
+   20,
+   1
+  ],
+  "file": "codes.bin"
+ }
+}

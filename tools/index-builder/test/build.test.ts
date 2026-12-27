@@ -4,16 +4,18 @@
  */
 import { termHash, termPack } from "@rpde/codecs";
 import {
+  arxivMonth,
   BLOCK_DOCS,
   CardBlockReader,
   CardFlag,
   ClusterReader,
   CODE_BYTES,
+  CoreFeatures,
   DocBlockReader,
   decodePostingList,
-  FeatureChunk,
   GraphBlockReader,
   IdMapReader,
+  ImpactFeatures,
   idBucket,
   idKey,
   NO_TAIL,
@@ -96,12 +98,45 @@ interface Found {
   readonly docs: Map<number, { impact: number; title: boolean }>;
 }
 
+/** A build's lexical files, each opened and verified once. */
+interface LexFiles {
+  pack(i: number): PackReader;
+  tail(i: number): TailFileReader;
+}
+const opened = new WeakMap<BuildResult, LexFiles>();
+
+function lexFiles(res: BuildResult): LexFiles {
+  let lex = opened.get(res);
+  if (lex === undefined) {
+    const byPath = new Map(res.files.map((f) => [f.path, f.bytes]));
+    const once = <T>(open: (bytes: Uint8Array) => T, path: (i: number) => string) => {
+      const readers = new Map<number, T>();
+      return (i: number): T => {
+        const known = readers.get(i);
+        if (known !== undefined) return known;
+        const reader = open(byPath.get(path(i)) ?? new Uint8Array());
+        readers.set(i, reader);
+        return reader;
+      };
+    };
+    lex = {
+      pack: once(
+        (b) => new PackReader(b, { verify: true }),
+        (i) => paths.pack(3, i),
+      ),
+      tail: once(
+        (b) => new TailFileReader(b, { verify: true }),
+        (i) => paths.tail(3, i),
+      ),
+    };
+    opened.set(res, lex);
+  }
+  return lex;
+}
+
 function postings(term: string, res: BuildResult = out): Found | null {
-  const byPath = new Map(res.files.map((f) => [f.path, f.bytes]));
-  const get = (p: string): Uint8Array => byPath.get(p) ?? new Uint8Array();
-  const pack = new PackReader(get(paths.pack(3, termPack(term, res.manifest.lexical.n_packs))), {
-    verify: true,
-  });
+  const lex = lexFiles(res);
+  const pack = lex.pack(termPack(term, res.manifest.lexical.n_packs));
   const e = pack.find(termHash(term));
   if (e === null) return null;
   const docs = new Map<number, { impact: number; title: boolean }>();
@@ -115,8 +150,7 @@ function postings(term: string, res: BuildResult = out): Found | null {
   };
   collect(pack.head(e));
   if (e.tailFile !== NO_TAIL) {
-    const tails = new TailFileReader(get(paths.tail(3, e.tailFile)), { verify: true });
-    collect(tails.list(e.tailOff, e.tailLen));
+    collect(lex.tail(e.tailFile).list(e.tailOff, e.tailLen));
   }
   return { df: e.df, tail: e.tailFile !== NO_TAIL, docs };
 }
@@ -231,20 +265,19 @@ describe("stores", () => {
   });
 
   it("feature records match", () => {
-    const f = new FeatureChunk(file(paths.feature(3, 0)), { verify: true });
-    for (const d of input.docs) {
-      expect(f.get(d.docId)).toEqual({
-        year: d.year,
-        field: d.field,
-        subfield: d.subfield,
-        flags: d.flags,
-        citesLog: d.citesLog,
-        velocity: d.velocity,
-        citerankP: d.citerankP,
-        pagerankP: d.pagerankP,
-        citePctlAge: d.citePctlAge,
-        venuePrior: d.venuePrior,
-      });
+    const fieldOf = out.manifest.features.subfield_fields;
+    const f = new CoreFeatures(file(paths.featureCore(3)), fieldOf, { verify: true });
+    const impact = new ImpactFeatures(file(paths.featureImpact(3)), { verify: true });
+    expect([f.count, impact.count]).toEqual([input.docs.length, input.docs.length]);
+    for (const { docId: i, ...d } of input.docs) {
+      expect([f.year(i), f.field(i), f.subfield(i), f.flags(i), f.citesLog(i)]).toEqual([
+        d.year,
+        d.field,
+        d.subfield,
+        d.flags,
+        d.citesLog,
+      ]);
+      expect([impact.velocity(i), impact.citerankP(i)]).toEqual([d.velocity, d.citerankP]);
     }
   });
 
@@ -267,6 +300,28 @@ describe("stores", () => {
     expect(out.report.graphEdges).toBe([...outs.values()].reduce((s, d) => s + d.size, 0));
   });
 
+  it("graph: similar papers are stored per paper, best first, with their components", () => {
+    const sim = input.arrays.sim;
+    if (sim === undefined) throw new Error("fixture has no similar papers");
+    const want = new Map<number, { doc: number; score: number; components: number }[]>();
+    for (let e = 0; e < sim.src.length; e++) {
+      const s = sim.src[e] as number;
+      const list = want.get(s) ?? [];
+      list.push({
+        doc: sim.dst[e] as number,
+        score: sim.score[e] as number,
+        components: sim.comp[e] as number,
+      });
+      want.set(s, list);
+    }
+    for (const doc of input.docs) {
+      const g = new GraphBlockReader(file(paths.graph(3, doc.docId >> 9)), { verify: true });
+      const exp = (want.get(doc.docId) ?? []).sort((a, b) => b.score - a.score || a.doc - b.doc);
+      expect(g.sim(doc.docId & (BLOCK_DOCS - 1))).toEqual(exp);
+    }
+    expect(out.report.similarPairs).toBe(sim.src.length);
+  });
+
   it("id maps resolve DOIs (any case, with prefix), arXiv ids (any version) and OpenAlex ids", () => {
     const look = (key: bigint): number =>
       new IdMapReader(file(paths.idmap(3, idBucket(key))), { verify: true }).lookup(key);
@@ -280,7 +335,19 @@ describe("stores", () => {
       expect(look(parsePaperKey(paperKey(d)) ?? 0n)).toBe(d.docId);
     }
     expect(look(idKey.doi("10.9999/not-here"))).toBe(-1);
-    expect(out.files.filter((f) => f.path.includes("/idmap/"))).toHaveLength(256);
+    expect(out.files.filter((f) => f.path.includes("/idmap/"))).toHaveLength(256 + 1);
+    // The recent-ids file holds exactly the arXiv papers of the build month and the 3 before.
+    const recent = new IdMapReader(file(paths.recentArxiv(3)), { verify: true });
+    let expected = 0;
+    for (const d of input.docs) {
+      if (!d.arxivId) continue;
+      const isRecent = (arxivMonth(d.arxivId) ?? 0) >= 2026 * 12 + 11 - 3;
+      const hit = recent.lookup(idKey.arxiv(d.arxivId));
+      expect(hit >= 0).toBe(isRecent);
+      if (isRecent) expected++;
+    }
+    expect(expected).toBeGreaterThan(0);
+    expect(recent.count).toBeLessThanOrEqual(expected);
   });
 
   it("suggest: every titled paper is in its prefix partition, heaviest first", () => {

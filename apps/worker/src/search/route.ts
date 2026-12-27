@@ -9,12 +9,19 @@
  *   retrieve  lexical packs ∥ query embedding → dense clusters ∥ navigational id lookups
  *   rank      delta segment, filters, RRF, sort, page, facets (shape.ts)
  */
+
 import { PaperReader } from "@rpde/index-access";
+import { wireLists } from "@rpde/ranking";
 import { AccumulatorPool, retrieve, SERVER_BUDGET } from "@rpde/search";
+import { rerankShareLeft } from "../budget.js";
 import type { Embedder } from "../embed.js";
 import { EMBED_MODEL, embedderMatches } from "../embedder.js";
+import { visitor } from "../http/protect.js";
 import { type Ctx, log, openIndexOr503, prepareSearch, Timer } from "./common.js";
+import { newPapersDb } from "./delta.js";
+import { type ScoredIds, searchDeltaDense } from "./delta-dense.js";
 import { acceptFor } from "./filters.js";
+import { rerankConfig } from "./rerank-token.js";
 import { rankAndShape } from "./shape.js";
 
 export const MAX_PINS = 3;
@@ -57,7 +64,7 @@ export function searchRoute(deps: SearchDeps) {
       }
       const emb = await timer.mark(
         "embed",
-        deps.embedder(c.env).embed(plan.denseText, c.executionCtx),
+        deps.embedder(c.env).embed(plan.denseText, c.executionCtx, visitor(c.req)),
       );
       if (!emb.ok) {
         degraded.add(emb.reason === "budget" ? "dense_budget" : "dense");
@@ -76,6 +83,14 @@ export function searchRoute(deps: SearchDeps) {
       degraded.add("navigational");
       return [];
     });
+
+    const newPapers = newPapersDb(c.env);
+    const deltaDense = vector
+      .then((v) => (v === null || newPapers === null ? null : searchDeltaDense(newPapers, v)))
+      .catch((e: unknown): ScoredIds | null => {
+        warn("delta vectors failed", e);
+        return null;
+      });
 
     const accumulator = accumulators.acquire();
     const [r, pins] = await Promise.all([
@@ -102,7 +117,7 @@ export function searchRoute(deps: SearchDeps) {
 
     const body = await rankAndShape({
       idx,
-      db: c.env.DB,
+      db: newPapersDb(c.env),
       params,
       plan,
       filter,
@@ -113,6 +128,9 @@ export function searchRoute(deps: SearchDeps) {
         pins,
         df: r.lex?.df ?? new Map(),
         terms: r.terms.map((t) => t.term),
+        // Rounded as the browser sends them, so both paths give the model the same inputs.
+        signals: wireLists({ lex: r.lex, dense: r.dense }),
+        deltaDense: await deltaDense,
       },
       degraded,
       partial: r.partial,
@@ -125,6 +143,7 @@ export function searchRoute(deps: SearchDeps) {
       },
       log: warn,
       time: (name, p) => timer.mark(name, p),
+      rerank: rerankConfig(c.env, rerankShareLeft),
     });
 
     c.header("x-index-version", String(handle.v));

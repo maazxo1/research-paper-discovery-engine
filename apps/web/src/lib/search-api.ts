@@ -70,9 +70,12 @@ export function validateSearchState(raw: Record<string, unknown>): SearchState {
   return out;
 }
 
-/** The API query string for a page state (`mode=quick` until the learned ranker ships). */
+/**
+ * The API query string for a page state. The mode is `standard`: learned ranker and refinement
+ * when the index carries a ranker, the fused order when it does not.
+ */
 export function toApiQuery(s: SearchState): string {
-  const p = new URLSearchParams({ q: s.q.trim(), mode: "quick", size: String(PAGE_SIZE) });
+  const p = new URLSearchParams({ q: s.q.trim(), mode: "standard", size: String(PAGE_SIZE) });
   if (s.year_min !== undefined) p.set("year_min", String(s.year_min));
   if (s.year_max !== undefined) p.set("year_max", String(s.year_max));
   for (const f of s.field ?? []) p.append("field", String(f));
@@ -124,6 +127,12 @@ export interface SearchResponse {
     readonly card: InlineCard | null;
     readonly explain?: Explain;
   }[];
+  /** Present when a cross-encoder pass should improve the first page (doc 06 §7). */
+  readonly rerank_token?: string;
+  /** The docs that token reranks: the first page's index papers, in order. */
+  readonly rerank_docs?: readonly number[];
+  /** Deep Search is switched on for this site (doc 16). */
+  readonly deep_search?: boolean;
   readonly facets: {
     readonly year: readonly (readonly [number, number])[];
     readonly field: readonly (readonly [number, number])[];
@@ -199,10 +208,11 @@ export const DEGRADED_NOTES: Readonly<Record<string, string>> = {
   dense_pending: "Showing keyword matches while meaning-based matching finishes…",
   dense_budget:
     "Meaning-based matching has reached today's free limit, so these results match your words only.",
+  dense_rate:
+    "Too many searches in a short time, so these results match your words only. Wait a minute for meaning-based matching.",
   lexical: "Keyword matching failed, so these results are matched by meaning only.",
   delta: "Papers added this week could not be searched.",
   delta_lexical: "Your query is very common, so papers added this week were not keyword-searched.",
-  warming: "Some filters are still being checked for a few results.",
   "partial-exclusion": "Some excluded terms could not be fully applied.",
   hot_set: "Filters and sorting could not be applied to every result.",
   features: "Filters and sorting could not be applied to every result.",

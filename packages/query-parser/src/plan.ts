@@ -3,13 +3,15 @@
  * values become warnings, never errors, so any user input yields a usable plan.
  */
 import { parsePaperKey } from "@rpde/index-format";
-import { analyze, authorTerm, venueTerms } from "@rpde/tokenizer";
+import { analyze, authorTerm, STOPWORDS, venueTerms } from "@rpde/tokenizer";
 import { type Clause, parse, type Query } from "./ast.js";
 
 /** Lexical term cap per query: the read budget has 12 pack reads (doc 06 §9). */
 export const MAX_LEX_TERMS = 12;
 export const MAX_FTS_TOKENS = 16;
 export const MAX_CLAUSES = 32;
+/** Name guesses are made only for queries of at most this many plain words (ADR-044). */
+export const MAX_NAME_QUERY_WORDS = 6;
 
 export type QueryClass = "navigational" | "keyword" | "natural" | "author";
 
@@ -17,6 +19,14 @@ export interface LexTerm {
   readonly term: string;
   /** Only postings with the title bit count (`title:` clauses). */
   readonly titleOnly: boolean;
+}
+
+/** A plain word that may be a surname ("vaswani attention"). */
+export interface NameGuess {
+  /** The author term, `a:vaswani`. */
+  readonly term: string;
+  /** The same word as a text term, to compare how often each occurs. */
+  readonly word: string;
 }
 
 export interface Filters {
@@ -30,6 +40,12 @@ export interface Plan {
   readonly class: QueryClass;
   /** Positive lexical terms, most informative first, at most MAX_LEX_TERMS. */
   readonly lexTerms: readonly LexTerm[];
+  /**
+   * Plain words of a short keyword query as possible surnames, in query order. The lexical
+   * engine uses one only when the index has it as an author more often than as a word, so
+   * they are not part of `lexTerms` (nor of the ranker's query features).
+   */
+  readonly nameGuesses: readonly NameGuess[];
   /** A document containing any of these is excluded. */
   readonly excludeTerms: readonly string[];
   readonly filters: Filters;
@@ -42,6 +58,8 @@ export interface Plan {
   readonly denseText: string;
   /** Safe FTS5 MATCH expression for the delta segment, or null when there is nothing to match. */
   readonly fts: string | null;
+  /** The same, requiring every word instead of any. */
+  readonly ftsAll: string | null;
   /** RRF weights by query class (§2.2). */
   readonly weights: { readonly lexical: number; readonly dense: number };
   readonly warnings: readonly string[];
@@ -82,10 +100,30 @@ function parseYear(v: string): { min?: number; max?: number } | null {
 
 const TYPES = new Set(["article", "preprint", "proceedings"]);
 
+/** Question words are not index stopwords (that list is fixed by the index, doc 04 §7.1). */
+const QUESTION_WORDS: ReadonlySet<string> = new Set(
+  "what which who whose how when where why do does did can could should would from its our we i".split(
+    " ",
+  ),
+);
+const isFiller = (w: string): boolean => STOPWORDS.has(w) || QUESTION_WORDS.has(w);
+
 /** FTS5 string literal: everything inside double quotes is literal except `"` (doubled). */
 const ftsQuote = (s: string): string => `"${s.replace(/"/g, '""')}"`;
 const rawWords = (s: string): string[] =>
   [...s.normalize("NFC").matchAll(RAW_WORDS)].map((m) => m[0]);
+
+function nameGuesses(words: readonly string[], cls: QueryClass): NameGuess[] {
+  if (cls !== "keyword" || words.length < 2 || words.length > MAX_NAME_QUERY_WORDS) return [];
+  const out = new Map<string, NameGuess>();
+  for (const w of words) {
+    if (!/^\p{L}[\p{L}'’-]+$/u.test(w) || isFiller(w.toLowerCase())) continue;
+    const term = authorTerm(w);
+    const word = analyze(w)[0]?.term;
+    if (term !== null && word !== undefined) out.set(term, { term, word });
+  }
+  return [...out.values()];
+}
 
 export function plan(input: string | Query): Plan {
   const ast = typeof input === "string" ? parse(input) : input;
@@ -128,7 +166,8 @@ export function plan(input: string | Query): Plan {
     }
   };
   const ftsText = (text: string, column: string | null, phrase: boolean): string[] => {
-    const words = rawWords(text);
+    // FTS5 indexes stopwords; a query must not require (or exclude) them. Phrases keep theirs.
+    const words = rawWords(text).filter((w) => phrase || !isFiller(w.toLowerCase()));
     if (words.length === 0) return [];
     const prefix = column === null ? "" : `${column} : `;
     return phrase ? [prefix + ftsQuote(words.join(" "))] : words.map((w) => prefix + ftsQuote(w));
@@ -266,18 +305,21 @@ export function plan(input: string | Query): Plan {
 
   const pos = ftsPos.slice(0, MAX_FTS_TOKENS);
   const neg = ftsNeg.slice(0, MAX_FTS_TOKENS);
-  // OR for recall over the small delta segment (BM25 ranks it); NOT applies to the group.
-  const fts =
+  // Any word for recall (BM25 ranks); all words to tell strong matches apart (ADR-040).
+  // NOT applies to the group.
+  const ftsJoin = (op: "OR" | "AND"): string | null =>
     pos.length === 0
       ? null
-      : neg.length === 0
-        ? `(${pos.join(" OR ")})`
-        : `(${pos.join(" OR ")}) NOT (${neg.join(" OR ")})`;
+      : `(${pos.join(` ${op} `)})${neg.length === 0 ? "" : ` NOT (${neg.join(" OR ")})`}`;
 
   return {
     ast,
     class: cls,
     lexTerms,
+    nameGuesses: nameGuesses(
+      hasAuthorVenue ? [] : positive.flatMap((c) => (c.kind === "term" ? [c.text] : [])),
+      cls,
+    ),
     excludeTerms: [...exclude],
     filters: {
       ...(yearMin !== undefined ? { yearMin } : {}),
@@ -288,7 +330,8 @@ export function plan(input: string | Query): Plan {
     citedBy,
     ids,
     denseText,
-    fts,
+    fts: ftsJoin("OR"),
+    ftsAll: ftsJoin("AND"),
     weights: WEIGHTS[cls],
     warnings,
   };

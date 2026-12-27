@@ -4,8 +4,8 @@ export const MAGIC = Uint8Array.of(0x52, 0x50, 0x44, 0x45); // "RPDE"
 export const FORMAT_VERSION = 2;
 export const HEADER_BYTES = 32;
 
-/** File kinds (§3.1). 2–6 were v1 kinds and 7 (projection) was retired by ADR-027; 13 and 14
- * arrive in Phase 3. Retired numbers are never reused. */
+/** File kinds (§3.1). 2–6 were v1 kinds and 7 (projection) was retired by ADR-027, 18
+ * (feature chunks) by ADR-049. Retired numbers are never reused. */
 export const Kind = {
   doc: 1,
   centroids: 8,
@@ -18,7 +18,8 @@ export const Kind = {
   lexpack: 15,
   lextail: 16,
   card: 17,
-  feature: 18,
+  featureCore: 19,
+  featureImpact: 20,
 } as const;
 export type Kind = (typeof Kind)[keyof typeof Kind];
 
@@ -27,11 +28,6 @@ export const FLAG_DEFLATE = 1;
 /** Card, doc and graph blocks hold 512 docs: `blk = doc_id >> 9`. */
 export const BLOCK_SHIFT = 9;
 export const BLOCK_DOCS = 1 << BLOCK_SHIFT;
-
-/** Feature chunks hold 32,768 docs: `chunk = doc_id >> 15` (§6). */
-export const FEATURE_SHIFT = 15;
-export const FEATURE_CHUNK_DOCS = 1 << FEATURE_SHIFT;
-export const FEATURE_RECORD_BYTES = 12;
 
 /** Pack directory: `tail_file` value meaning "no tail" (§7.4). */
 export const NO_TAIL = 0xffff;
@@ -49,7 +45,8 @@ export const paths = {
   centroids: (v: number) => `idx/v${v}/vec/centroids.bin`,
   cluster: (v: number, c: number) => `idx/v${v}/vec/k${pad(c, 4)}.bin`,
   model: (v: number) => `idx/v${v}/model/ltr.bin`,
-  feature: (v: number, chunk: number) => `idx/v${v}/feat/f${pad(chunk, 2)}.bin`,
+  featureCore: (v: number) => `idx/v${v}/feat/core.bin`,
+  featureImpact: (v: number) => `idx/v${v}/feat/impact.bin`,
   pack: (v: number, pack: number) => `idx/v${v}/lex/h${pad(pack, 5)}.bin`,
   tail: (v: number, file: number) => `idx/v${v}/lex/t${pad(file, 4)}.bin`,
   card: (v: number, blk: number) => `idx/v${v}/card/c${pad(blk, 5)}.bin`,
@@ -57,5 +54,7 @@ export const paths = {
   graph: (v: number, blk: number) => `idx/v${v}/graph/g${pad(blk, 5)}.bin`,
   idmap: (v: number, bucket: number) =>
     `idx/v${v}/idmap/${bucket.toString(16).padStart(2, "0")}.bin`,
+  /** arXiv ids of the newest base papers only, so the daily ingest reads one small file. */
+  recentArxiv: (v: number) => `idx/v${v}/idmap/recent-arxiv.bin`,
   suggest: (v: number, prefix: string) => `idx/v${v}/suggest/${encodeURIComponent(prefix)}.bin`,
 } as const;

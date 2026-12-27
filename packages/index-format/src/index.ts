@@ -20,11 +20,12 @@ export {
 } from "./doc.js";
 export { FormatError } from "./errors.js";
 export {
-  FeatureChunk,
+  CoreFeatures,
   FeatureFlag,
   type Features,
+  FeatureWriter,
+  ImpactFeatures,
   quantizeLogCount,
-  writeFeatureChunk,
 } from "./feature.js";
 export {
   GraphBlockReader,
@@ -42,6 +43,7 @@ export {
   writeFile,
 } from "./header.js";
 export {
+  arxivMonth,
   IdMapReader,
   idBucket,
   idKey,
@@ -68,6 +70,13 @@ export {
   writePack,
 } from "./lexicon.js";
 export { type Manifest, ManifestSchema, parseManifest } from "./manifest.js";
+export {
+  type LtrForest,
+  type LtrMeta,
+  type LtrModel,
+  readModel,
+  writeModel,
+} from "./model.js";
 export {
   readSuggest,
   SUGGEST_MAX_ENTRIES,

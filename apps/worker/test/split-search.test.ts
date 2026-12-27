@@ -7,6 +7,7 @@ import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:
 import { decodeVectorB64 } from "@rpde/codecs";
 import { openIndex } from "@rpde/index-access";
 import { plan as makePlan } from "@rpde/query-parser";
+import { wireScore } from "@rpde/ranking";
 import { BROWSER_BUDGET, BROWSER_FILTERED_BUDGET, retrieve } from "@rpde/search";
 import { beforeEach, describe, expect, it } from "vitest";
 import { clearEmbedMemory, EMBED_DIM, type Embedder } from "../src/embed.js";
@@ -59,6 +60,8 @@ async function browserCandidates(q: string, filtered = false) {
   return {
     v: handle.v,
     lex: r.lex === null ? null : [...r.lex.ids],
+    lex_scores: r.lex === null ? undefined : Array.from(r.lex.scores, wireScore),
+    lex_title_hits: r.lex === null ? undefined : [...r.lex.titleHits],
     dense: null,
     df: Object.fromEntries(r.lex?.df ?? []),
     degraded: r.degraded,
@@ -173,6 +176,127 @@ describe("POST /v1/search/rank", () => {
     for (const r of body.results) expect(2015 + (r.doc % 11)).toBeGreaterThanOrEqual(2020);
   });
 
+  it("a new isolate filters, counts and excludes as completely as a warm one", async () => {
+    const q = "language models";
+    const cand = await browserCandidates(q, true);
+    const ask = async () =>
+      (await (
+        await rank(`q=${encodeURIComponent(q)}&year_min=2018&oa=true&size=50`, cand)
+      ).json()) as { results: unknown[]; facets: unknown; degraded: string[] };
+    resetIndexState();
+    const first = await ask();
+    const second = await ask();
+    expect(first.results.length).toBeGreaterThan(0);
+    expect(first.degraded).toEqual(second.degraded);
+    expect(first.results).toEqual(second.results);
+    expect(first.facets).toEqual(second.facets);
+  });
+
+  it("says so when the paper features cannot be read, and recovers", async () => {
+    const q = "language models";
+    const cand = await browserCandidates(q);
+    const broken = {
+      ...env,
+      ASSETS: {
+        fetch: (r: Request | string) => {
+          const url = typeof r === "string" ? r : r.url;
+          return url.endsWith("/feat/core.bin")
+            ? Promise.resolve(new Response("down", { status: 500 }))
+            : env.ASSETS.fetch(r);
+        },
+      },
+    } as unknown as typeof env;
+    const ask = async (bindings: typeof env) => {
+      const res = await call(
+        `/v1/search/rank?q=${encodeURIComponent(q)}`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(cand),
+        },
+        working,
+        bindings,
+      );
+      expect(res.status).toBe(200);
+      return (await res.json()) as { results: unknown[]; degraded: string[] };
+    };
+    resetIndexState();
+    const bad = await ask(broken);
+    expect(bad.degraded).toContain("features");
+    expect(bad.results.length).toBeGreaterThan(0);
+    resetIndexState();
+    expect((await ask(env)).degraded).not.toContain("features");
+  });
+
+  it("the embed request loads the features the rank request needs", async () => {
+    resetIndexState();
+    const paths: string[] = [];
+    const watched = {
+      ...env,
+      ASSETS: {
+        fetch: (r: Request | string) => {
+          paths.push(typeof r === "string" ? r : r.url);
+          return env.ASSETS.fetch(r);
+        },
+      },
+    } as unknown as typeof env;
+    await call("/v1/search/embed?q=transformers", {}, working, watched);
+    expect(paths.filter((p) => p.endsWith("/feat/core.bin"))).toHaveLength(1);
+    resetIndexState();
+  });
+
+  it("orders the candidates by the learned model when the browser sends its scores", async () => {
+    const q = "language models";
+    const cand = await browserCandidates(q);
+    const res = await rank(`q=${encodeURIComponent(q)}&explain=true&size=50`, cand);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      degraded: string[];
+      results: {
+        doc: number;
+        explain: {
+          ltr: { score: number; final: number; citation_level: number } | null;
+          rrf: number;
+        };
+      }[];
+      stats: { ltr_model: string | null };
+    };
+    expect(body.degraded).not.toContain("ltr");
+    expect(body.stats.ltr_model).toBe("ltr-fixture");
+    const scores = body.results.map((r) => r.explain.ltr?.final as number);
+    expect(scores).toEqual([...scores].sort((a, b) => b - a));
+    // The citation boost separates the final score from the model's.
+    const levels = body.results.map((r) => r.explain.ltr?.citation_level as number);
+    expect(levels.every((l) => l >= 0 && l <= 15)).toBe(true);
+    expect(new Set(levels).size).toBeGreaterThan(1);
+    // The model changes the order: it is not the fused (RRF) order.
+    const rrf = body.results.map((r) => r.explain.rrf);
+    expect(rrf).not.toEqual([...rrf].sort((a, b) => b - a));
+  });
+
+  it("an older page that sends no scores gets RRF order and degraded: ltr", async () => {
+    const q = "language models";
+    const { lex_scores: _s, lex_title_hits: _t, ...cand } = await browserCandidates(q);
+    const res = await rank(`q=${encodeURIComponent(q)}&explain=true`, cand);
+    const body = (await res.json()) as {
+      degraded: string[];
+      results: { explain: { ltr: unknown; rrf: number } }[];
+    };
+    expect(body.degraded).toContain("ltr");
+    const rrf = body.results.map((r) => r.explain.rrf);
+    expect(rrf).toEqual([...rrf].sort((a, b) => b - a));
+    for (const r of body.results) expect(r.explain.ltr).toBeNull();
+  });
+
+  it("a non-relevance sort is not reordered by the model", async () => {
+    const q = "language models";
+    const res = await rank(`q=${encodeURIComponent(q)}&sort=recent`, await browserCandidates(q));
+    const body = (await res.json()) as { degraded: string[]; results: { doc: number }[] };
+    expect(body.degraded).not.toContain("ltr");
+    const years = body.results.map((r) => 2015 + (r.doc % 11));
+    expect(years).toEqual([...years].sort((a, b) => b - a));
+  });
+
   it("keeps the browser's degraded flags and adds its own", async () => {
     const res = await rank("q=transformers&mode=standard", {
       v: 1,
@@ -194,6 +318,18 @@ describe("POST /v1/search/rank", () => {
       ["too many ids", { v: 1, lex: Array.from({ length: 1001 }, (_, i) => i), dense: null }],
       ["missing version", { lex: [], dense: null }],
       ["unknown flag", { v: 1, lex: [], dense: null, degraded: ["ltr"] }],
+      [
+        "scores not aligned",
+        { v: 1, lex: [1, 2], lex_scores: [3], lex_title_hits: [0, 0], dense: null },
+      ],
+      [
+        "title hits over 255",
+        { v: 1, lex: [1], lex_scores: [3], lex_title_hits: [256], dense: null },
+      ],
+      [
+        "score not a number",
+        { v: 1, lex: [1], lex_scores: ["x"], lex_title_hits: [0], dense: null },
+      ],
       ["oversized", `{"v":1,"lex":[${"1,".repeat(MAX_BODY_BYTES / 2)}1],"dense":null}`],
     ];
     for (const [name, body] of cases) {

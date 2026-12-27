@@ -5,6 +5,7 @@
 import {
   type AssetSource,
   BROWSER_HEDGE,
+  type EgoGraph,
   fetchSource,
   hedgedFetcher,
   type IndexHandle,
@@ -14,6 +15,7 @@ import {
 } from "@rpde/index-access";
 import { type Centroids, paths, readCentroids } from "@rpde/index-format";
 import { queryOptions } from "@tanstack/react-query";
+import { type FullText, fullText } from "./full-text.js";
 
 export interface IndexClient {
   readonly handle: IndexHandle;
@@ -98,6 +100,29 @@ export function paperQuery(getClient: () => Promise<IndexClient>, key: string) {
     queryKey: ["paper", key],
     queryFn: async (): Promise<PaperView | null> =>
       (await getClient()).papers.paper(key, { neighbours: NEIGHBOURS }),
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+}
+
+/** Where `key` can be read in full (`/read/{key}`): null when the paper is not in the index. */
+export function fullTextQuery(getClient: () => Promise<IndexClient>, key: string) {
+  return queryOptions({
+    queryKey: ["full-text", key],
+    queryFn: async (): Promise<{ title: string; link: FullText | null } | null> => {
+      const rec = await (await getClient()).papers.record(key);
+      if (rec === null) return null;
+      const link = fullText({ oaUrl: rec.oaUrl, arxiv: rec.arxivId, doi: rec.doi });
+      return { title: rec.title, link };
+    },
+    staleTime: Number.POSITIVE_INFINITY,
+  });
+}
+
+/** The citation map's data (PaperReader.ego): immutable per index version. */
+export function egoQuery(getClient: () => Promise<IndexClient>, key: string) {
+  return queryOptions({
+    queryKey: ["ego", key],
+    queryFn: async (): Promise<EgoGraph | null> => (await getClient()).papers.ego(key),
     staleTime: Number.POSITIVE_INFINITY,
   });
 }

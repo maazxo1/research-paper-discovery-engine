@@ -13,6 +13,7 @@
 | 6 | OpenAlex S3 Parquet scan on free compute | ✅ Light-column scan ~15 min; full records via the API (ADR-024). | [spike-06-openalex.md](spike-06-openalex.md) | Optional free OpenAlex key |
 | 7 | DO alarms + WebSocket hibernation on free | ✅ Pass: alarms 0–1 ms late, sockets survive hibernation. | [spike-07-do-alarms-websockets.md](spike-07-do-alarms-websockets.md) | n/a |
 | 8 | Search CPU on Cloudflare (Phase 2 exit diagnosis) | ❌ Server-side quick search costs 15–20 ms CPU (limit 10 ms): ~3.5 ms/MB to receive asset bytes, compute ~3× slower than this PC. Tuning cannot fix it. **Resolved by ADR-031:** retrieval runs in the browser; the Worker embeds and ranks. | [spike-08-search-cpu-on-cloudflare.md](spike-08-search-cpu-on-cloudflare.md) | n/a (gate results: [cloudflare-exit-check.md](../results/cloudflare-exit-check.md)) |
+| 9 | Workers AI models for Deep Search | ✅ The planned model was retired. GLM-4.7-Flash writes, Clef-Flash grades (AUC 0.85 against experts, 1.5 neurons per paper). ADR-043. | [spike-09-deep-search-models.md](spike-09-deep-search-models.md) | n/a |
 
 ## Environment
 - Cloudflare account: free plan, no payment method. Worker `rpde` on workers.dev, D1 `rpde-db` (EEUR). Throwaway spike Workers: `rpde-spike-assets`, `rpde-spike-ai`, `rpde-spike-do` (delete after Phase 0). Wrangler login uses a limited OAuth scope set (no billing, DNS or KV scopes).

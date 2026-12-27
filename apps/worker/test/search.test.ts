@@ -1,13 +1,13 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { DELTA_ID_BASE, SERVER_BUDGET } from "@rpde/search";
 import { beforeEach, describe, expect, it } from "vitest";
+import { reportedNeurons } from "../src/ai/call.js";
 import { BUCKETS, budget, validReservation } from "../src/budget.js";
 import {
   clearEmbedMemory,
   EMBED_DIM,
   type Embedder,
   normalizeQueryText,
-  reportedNeurons,
   workersAiEmbedder,
 } from "../src/embed.js";
 import {
@@ -74,12 +74,14 @@ describe("BudgetDO", () => {
   it("charges reservations up to the daily cap and reconciles to the exact cost", async () => {
     const stub = budget(env);
     const cap = BUCKETS.rerank;
-    const a = await stub.reserve("rerank", cap - 1);
-    expect(a).toMatchObject({ ok: true, used: cap - 1, cap });
-    expect((await stub.reserve("rerank", 2)).ok).toBe(false); // would exceed the cap
+    // Noon UTC: before 18:00 rerank cannot borrow from reserve.
+    const noon = Date.UTC(2026, 11, 23, 12);
+    const a = await stub.reserve("rerank", cap - 1, noon);
+    expect(a).toMatchObject({ ok: true, used: cap - 1, cap, bucket: "rerank" });
+    expect((await stub.reserve("rerank", 2, noon)).ok).toBe(false); // would exceed the cap
     await stub.reconcile("rerank", a.day, cap - 1, cap - 3); // the call cost less
-    expect((await stub.reserve("rerank", 2)).ok).toBe(true);
-    const snap = await stub.snapshot();
+    expect((await stub.reserve("rerank", 2, noon)).ok).toBe(true);
+    const snap = await stub.snapshot(noon);
     expect(snap.rerank.used).toBeCloseTo(cap - 1, 6);
     expect(snap.deep.used).toBe(0); // buckets are independent
   });
@@ -168,7 +170,9 @@ describe("workersAiEmbedder", () => {
     const calls: string[] = [];
     const stub = budget(env);
     const snap = await stub.snapshot();
-    await stub.reserve("embed_query", BUCKETS.embed_query - snap.embed_query.used);
+    await stub.reserve("embed_query", Math.max(0, BUCKETS.embed_query - snap.embed_query.used));
+    // A spent embed_query borrows from rerank (doc 06 §10): spend that too.
+    await stub.reserve("rerank", Math.max(0, BUCKETS.rerank - snap.rerank.used));
     const r = await workersAiEmbedder(fakeAi(calls, () => null)).embed(
       "a query never seen before",
       createExecutionContext(),
@@ -303,9 +307,19 @@ describe("GET /v1/search", () => {
     expect(body.query.warnings.filter((w) => w.includes("search terms"))).toHaveLength(1);
   });
 
-  it("standard mode reports the missing LTR model instead of failing", async () => {
-    const { body } = await search(`q=${q("language models")}`);
-    expect(body.degraded).toContain("ltr");
+  it("standard mode orders by the learned model and explains it", async () => {
+    const { body } = await search(`q=${q("language models")}&explain=true`);
+    expect(body.degraded).not.toContain("ltr");
+    const ex = body.results.map((r) => r.explain as { ltr: { final: number; top: unknown[] } });
+    const scores = ex.map((e) => e.ltr.final);
+    expect(scores).toEqual([...scores].sort((a, b) => b - a));
+    expect(ex[0]?.ltr.top.length).toBeGreaterThan(0);
+  });
+
+  it("quick mode keeps the fused order: no learned ranker", async () => {
+    const { body } = await search(`q=${q("language models")}&mode=quick&explain=true`);
+    expect(body.degraded).not.toContain("ltr");
+    for (const r of body.results) expect((r.explain as { ltr: unknown }).ltr).toBeNull();
   });
 
   it("applies feature filters to every result", async () => {
@@ -317,7 +331,7 @@ describe("GET /v1/search", () => {
       expect(2015 + (doc % 11)).toBeGreaterThanOrEqual(2018);
       expect(2015 + (doc % 11)).toBeLessThanOrEqual(2020);
       expect(doc % 2).toBe(1); // open access = odd ids in the fixture
-      expect(1 + (doc % 3)).toBe(2);
+      expect(1 + ((doc % 7) % 3)).toBe(2);
     }
     for (const [y] of body.facets.year) expect(y >= 2018 && y <= 2020).toBe(true);
   });

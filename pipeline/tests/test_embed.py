@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+from rpde_pipeline import embed
 from rpde_pipeline.embed import (
     BGE_M3,
     EMBEDDER,
@@ -16,6 +18,7 @@ from rpde_pipeline.embed import (
     check_tag,
     embed_texts,
     matrix_tag,
+    paper_tag,
     tag_path,
     write_tag,
 )
@@ -41,7 +44,9 @@ def test_production_embedder_is_qwen3_with_its_query_instruction() -> None:
 def test_worker_pins_the_same_model_and_instruction() -> None:
     """The Worker's constants (apps/worker/src/embedder.ts) must equal the pipeline's."""
     src = (REPO / "apps/worker/src/embedder.ts").read_text(encoding="utf-8")
-    assert f'export const EMBED_MODEL = "{EMBEDDER.workers_ai}";' in src
+    models = (REPO / "apps/worker/src/ai/models.ts").read_text(encoding="utf-8")
+    assert f'embed: "{EMBEDDER.workers_ai}",' in models
+    assert "export const EMBED_MODEL = MODELS.embed;" in src
     assert f'"{EMBEDDER.query_instruction}"' in src
     assert f"export const EMBED_DIM = {EMBEDDER.dim};" in src
 
@@ -81,3 +86,34 @@ def test_refuses_to_resume_chunks_of_another_model(tmp_path: Path) -> None:
 def test_tag_path_sits_beside_the_matrix(tmp_path: Path) -> None:
     assert tag_path(tmp_path / "vectors.f16.npy") == tmp_path / "vectors.f16.meta.json"
     assert tag_path(tmp_path / "query-vectors.f32.npy").name == "query-vectors.f32.meta.json"
+
+
+class _FakeModel:
+    max_seq_length = 0
+
+    def encode(self, texts: list[str], **_: object) -> np.ndarray:
+        assert self.max_seq_length == embed.LONG_SEQ_LENGTH
+        return np.full((len(texts), 1024), 0.5, dtype=np.float32)
+
+
+def test_long_papers_are_embedded_again_at_full_length(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    p = _cached(tmp_path, 3, matrix_tag(QWEN3.hf_name, 1024, None))
+    before = np.load(p)
+    monkeypatch.setattr(embed, "_over_limit", lambda _texts, rows: list(rows))
+    monkeypatch.setattr(embed, "load_model", lambda _name: _FakeModel())
+    monkeypatch.setattr(embed, "_low_memory_attention", contextlib.nullcontext)
+    embed_texts(["a", "word " * 2000, "c"], tmp_path)
+    after = np.load(p)
+    assert (after[1] == 0.5).all()
+    assert (after[[0, 2]] == before[[0, 2]]).all()
+    check_tag(p, paper_tag())
+
+
+def test_a_finished_paper_matrix_is_left_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    p = _cached(tmp_path, 1, paper_tag())
+    monkeypatch.setattr(embed, "_over_limit", lambda *_: pytest.fail("checked again"))
+    assert embed_texts(["word " * 2000], tmp_path) == p

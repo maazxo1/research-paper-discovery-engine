@@ -13,10 +13,12 @@
  */
 import { decodeVectorB64 } from "@rpde/codecs";
 import { plan as makePlan } from "@rpde/query-parser";
+import { wireScore } from "@rpde/ranking";
 import {
   AccumulatorPool,
   BROWSER_BUDGET,
   BROWSER_FILTERED_BUDGET,
+  type DenseResult,
   type LexicalResult,
   retrieve,
 } from "@rpde/search";
@@ -53,7 +55,10 @@ interface EmbedResponse {
   readonly query_instruction: string | null;
   readonly vector: string | null;
   readonly degraded: readonly string[];
+  readonly delta_dense?: { readonly ids: readonly number[]; readonly scores: readonly number[] };
 }
+
+type DeltaDense = NonNullable<EmbedResponse["delta_dense"]>;
 
 /** A failure of the browser's own retrieval (not of the Worker): use the fallback. */
 class RetrievalError extends Error {
@@ -72,6 +77,7 @@ export function browserSearchApi(deps: BrowserSearchDeps): SearchApi {
     client: IndexClient,
     signal: AbortSignal | undefined,
     degraded: Set<string>,
+    onDelta: (d: DeltaDense) => void,
   ): Promise<Float32Array | null> {
     let res: Response;
     try {
@@ -85,7 +91,7 @@ export function browserSearchApi(deps: BrowserSearchDeps): SearchApi {
       return null;
     }
     if (!res.ok) {
-      degraded.add(res.status === 429 ? "dense_budget" : "dense");
+      degraded.add(res.status === 429 ? "dense_rate" : "dense");
       return null;
     }
     const body = (await res.json()) as EmbedResponse;
@@ -101,7 +107,9 @@ export function browserSearchApi(deps: BrowserSearchDeps): SearchApi {
       degraded.add("dense");
       return null;
     }
-    return decodeVectorB64(body.vector, space.dim);
+    const v = decodeVectorB64(body.vector, space.dim);
+    if (body.delta_dense !== undefined) onDelta(body.delta_dense);
+    return v;
   }
 
   async function rank(
@@ -136,8 +144,14 @@ export function browserSearchApi(deps: BrowserSearchDeps): SearchApi {
     const filtered = FILTER_PARAMS.some((k) => params.has(k));
     const degraded = new Set<string>();
 
+    // New papers near the query, found by the Worker (ADR-040): passed on to the rank call.
+    let deltaDense: DeltaDense | undefined;
     const vector =
-      plan.denseText.length === 0 ? Promise.resolve(null) : embed(q, client, signal, degraded);
+      plan.denseText.length === 0
+        ? Promise.resolve(null)
+        : embed(q, client, signal, degraded, (d) => {
+            deltaDense = d;
+          });
     // Fail fast on abort; anything else is already a value (null + degraded).
     vector.catch(() => {});
 
@@ -145,15 +159,25 @@ export function browserSearchApi(deps: BrowserSearchDeps): SearchApi {
       plan.ids.slice(0, MAX_PINS).map((k) => client.papers.resolve(k).catch(() => null)),
     ).then((docs) => docs.filter((d): d is number => d !== null));
 
+    // The engines' scores travel with the ids (rounded by `wireScore`, as in training):
+    // the Worker's learned ranker needs them.
     const body = (
       lex: LexicalResult | null,
-      dense: readonly number[] | null,
+      dense: DenseResult | null,
       extra: { degraded: readonly string[]; partial: boolean; reads: number; bytes: number },
       pins: readonly number[],
     ) => ({
       v: client.handle.v,
       lex: lex === null ? null : [...lex.ids],
-      dense,
+      dense: dense === null ? null : [...dense.ids],
+      ...(lex === null
+        ? {}
+        : {
+            lex_scores: Array.from(lex.scores, wireScore),
+            lex_title_hits: [...lex.titleHits],
+          }),
+      ...(dense === null ? {} : { dense_scores: Array.from(dense.scores, wireScore) }),
+      ...(dense === null || deltaDense === undefined ? {} : { delta_dense: deltaDense }),
       pins,
       df: Object.fromEntries(lex?.df ?? []),
       degraded: extra.degraded,
@@ -220,7 +244,7 @@ export function browserSearchApi(deps: BrowserSearchDeps): SearchApi {
         query,
         body(
           r.lex,
-          r.dense === null ? null : [...r.dense.ids],
+          r.dense,
           { degraded: [...degraded], partial: r.partial, reads: r.reads, bytes: r.bytes },
           pins,
         ),

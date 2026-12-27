@@ -1,0 +1,274 @@
+[
+ {
+  "version": "first deploy, ranking details on",
+  "searches": 400,
+  "endpoints": {
+   "embed": {
+    "n": 339,
+    "p50": 3,
+    "p90": 7,
+    "p99": 12,
+    "max": 20
+   },
+   "rank": {
+    "n": 317,
+    "p50": 7,
+    "p90": 12,
+    "p99": 24,
+    "max": 39
+   },
+   "rerank": {
+    "n": 251,
+    "p50": 2,
+    "p90": 3,
+    "p99": 4,
+    "max": 8
+   }
+  },
+  "failures": {},
+  "errors": {}
+ },
+ {
+  "version": "first deploy",
+  "searches": 200,
+  "endpoints": {
+   "embed": {
+    "n": 142,
+    "p50": 2,
+    "p90": 8,
+    "p99": 15,
+    "max": 38
+   },
+   "rank": {
+    "n": 115,
+    "p50": 6,
+    "p90": 10,
+    "p99": 17,
+    "max": 61
+   }
+  },
+  "failures": {},
+  "errors": {
+   "the browser search fell back to GET /v1/search": 2,
+   "fetch failed": 1
+  }
+ },
+ {
+  "version": "new papers off (ADR-050)",
+  "searches": 400,
+  "endpoints": {
+   "embed": {
+    "n": 251,
+    "p50": 1,
+    "p90": 3,
+    "p99": 5,
+    "max": 6
+   },
+   "rank": {
+    "n": 225,
+    "p50": 4,
+    "p90": 7,
+    "p99": 12,
+    "max": 37
+   },
+   "rerank": {
+    "n": 145,
+    "p50": 1,
+    "p90": 2,
+    "p99": 4,
+    "max": 4
+   }
+  },
+  "failures": {},
+  "errors": {}
+ },
+ {
+  "version": "+ warm-up (ADR-051)",
+  "searches": 400,
+  "endpoints": {
+   "embed": {
+    "n": 337,
+    "p50": 1,
+    "p90": 2,
+    "p99": 5,
+    "max": 21
+   },
+   "rank": {
+    "n": 169,
+    "p50": 3,
+    "p90": 6,
+    "p99": 11,
+    "max": 21
+   },
+   "rerank": {
+    "n": 174,
+    "p50": 1,
+    "p90": 2,
+    "p99": 3,
+    "max": 5
+   }
+  },
+  "failures": {},
+  "errors": {}
+ },
+ {
+  "version": "+ packed files (ADR-052)",
+  "searches": 400,
+  "endpoints": {
+   "embed": {
+    "n": 303,
+    "p50": 1,
+    "p90": 1,
+    "p99": 3,
+    "max": 4
+   },
+   "rank": {
+    "n": 82,
+    "p50": 3,
+    "p90": 4,
+    "p99": 6,
+    "max": 17
+   },
+   "rerank": {
+    "n": 139,
+    "p50": 1,
+    "p90": 2,
+    "p99": 3,
+    "max": 4
+   }
+  },
+  "failures": {},
+  "errors": {}
+ },
+ {
+  "version": "same version, more samples",
+  "searches": 400,
+  "endpoints": {
+   "embed": {
+    "n": 387,
+    "p50": 1,
+    "p90": 2,
+    "p99": 6,
+    "max": 11
+   },
+   "rank": {
+    "n": 102,
+    "p50": 4,
+    "p90": 8,
+    "p99": 11,
+    "max": 15
+   }
+  },
+  "failures": {},
+  "errors": {}
+ },
+ {
+  "version": "+ whole-search warm-up (ADR-053)",
+  "searches": 400,
+  "endpoints": {
+   "embed": {
+    "n": 287,
+    "p50": 1,
+    "p90": 1,
+    "p99": 4,
+    "max": 7
+   },
+   "rank": {
+    "n": 95,
+    "p50": 3,
+    "p90": 4,
+    "p99": 8,
+    "max": 8
+   },
+   "rerank": {
+    "n": 143,
+    "p50": 1,
+    "p90": 2,
+    "p99": 3,
+    "max": 4
+   }
+  },
+  "failures": {},
+  "errors": {}
+ },
+ {
+  "version": "same version, more samples (2)",
+  "searches": 600,
+  "endpoints": {
+   "embed": {
+    "n": 449,
+    "p50": 0,
+    "p90": 1,
+    "p99": 2,
+    "max": 4
+   },
+   "rank": {
+    "n": 102,
+    "p50": 2,
+    "p90": 4,
+    "p99": 5,
+    "max": 6
+   }
+  },
+  "failures": {},
+  "errors": {}
+ },
+ {
+  "version": "424 new papers in searches",
+  "searches": 600,
+  "endpoints": {
+   "embed": {
+    "n": 434,
+    "p50": 1,
+    "p90": 2,
+    "p99": 9,
+    "max": 12
+   },
+   "rank": {
+    "n": 186,
+    "p50": 3,
+    "p90": 5,
+    "p99": 6,
+    "max": 10
+   },
+   "rerank": {
+    "n": 206,
+    "p50": 1,
+    "p90": 2,
+    "p99": 2,
+    "max": 4
+   }
+  },
+  "failures": {},
+  "errors": {}
+ },
+ {
+  "version": "all start-up searches run, about 550 new papers in searches (failed, rolled back)",
+  "searches": 600,
+  "endpoints": {
+   "embed": {
+    "n": 451,
+    "p50": 2,
+    "p90": 4,
+    "p99": 16,
+    "max": 31
+   },
+   "rank": {
+    "n": 190,
+    "p50": 5,
+    "p90": 8,
+    "p99": 13,
+    "max": 20
+   },
+   "rerank": {
+    "n": 204,
+    "p50": 2,
+    "p90": 4,
+    "p99": 5,
+    "max": 12
+   }
+  },
+  "failures": {},
+  "errors": {}
+ }
+]

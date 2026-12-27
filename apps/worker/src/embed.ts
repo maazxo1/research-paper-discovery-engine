@@ -7,7 +7,9 @@
  * the search answers lexically with `degraded: ["dense"]`.
  */
 import { decodeF16Array, encodeF16Array } from "@rpde/codecs";
-import { type Bucket, budget } from "./budget.js";
+import { reportedNeurons, withTimeout } from "./ai/call.js";
+import { logModelFailure } from "./ai/models.js";
+import { budget, type Reservation } from "./budget.js";
 import { EMBED_DIM, EMBED_MODEL, QUERY_INSTRUCTION, queryReserve } from "./embedder.js";
 
 export { EMBED_DIM, EMBED_MODEL, QUERY_INSTRUCTION } from "./embedder.js";
@@ -16,7 +18,6 @@ const CACHE_TTL_S = 2 * 86_400;
 const LRU_SIZE = 512;
 /** Prune expired D1 rows on roughly one cache write in this many. */
 const PRUNE_EVERY = 50;
-const BUCKET: Bucket = "embed_query";
 
 export type EmbedResult =
   | {
@@ -27,8 +28,16 @@ export type EmbedResult =
     }
   | { readonly ok: false; readonly reason: "budget" | "timeout" | "error" };
 
+/** New query embeddings one visitor may cause a day; repeated queries come from the caches. */
+export const EMBEDS_PER_DAY = 2000;
+
 export interface Embedder {
-  embed(text: string, ctx: Pick<ExecutionContext, "waitUntil">): Promise<EmbedResult>;
+  /** `visitor` (`http/protect.ts`) is counted against the daily share; without one, nobody is. */
+  embed(
+    text: string,
+    ctx: Pick<ExecutionContext, "waitUntil">,
+    visitor?: string,
+  ): Promise<EmbedResult>;
 }
 
 /** What the embedding is computed on, and cached under: NFC, single spaces, trimmed. */
@@ -72,13 +81,6 @@ class Lru<V> {
 const memory = new Lru<Float32Array>(LRU_SIZE);
 let writes = 0;
 
-/** The cost a Workers AI response reports (spike 04: `meta.neurons` or `usage.neurons`). */
-export function reportedNeurons(out: unknown): number | null {
-  const o = out as { meta?: { neurons?: unknown }; usage?: { neurons?: unknown } } | null;
-  const n = o?.meta?.neurons ?? o?.usage?.neurons;
-  return typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : null;
-}
-
 function toVector(out: unknown): Float32Array | null {
   const data = (out as { data?: unknown } | null)?.data;
   const row = Array.isArray(data) ? data[0] : undefined;
@@ -87,17 +89,9 @@ function toVector(out: unknown): Float32Array | null {
   return v.every(Number.isFinite) ? v : null;
 }
 
-function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | "timeout"> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const t = new Promise<"timeout">((resolve) => {
-    timer = setTimeout(() => resolve("timeout"), ms);
-  });
-  return Promise.race([p, t]).finally(() => clearTimeout(timer));
-}
-
 export function workersAiEmbedder(env: Env): Embedder {
   return {
-    async embed(raw, ctx) {
+    async embed(raw, ctx, visitor) {
       const text = normalizeQueryText(raw);
       const key = await cacheKey(text);
       const hit = memory.get(key);
@@ -125,8 +119,22 @@ export function workersAiEmbedder(env: Env): Embedder {
 
       const stub = budget(env);
       const reserve = queryReserve(text);
-      const r = await stub.reserve(BUCKET, reserve);
-      if (!r.ok) return { ok: false, reason: "budget" };
+      let r: Reservation | null;
+      try {
+        r = await stub.admitEmbed({
+          neurons: reserve,
+          ...(visitor === undefined
+            ? {}
+            : { visitor: { subject: `embed:${visitor}`, perDay: EMBEDS_PER_DAY } }),
+        });
+      } catch (e) {
+        // Without the budget there is no permission to spend: answer by keywords.
+        console.error(
+          JSON.stringify({ level: "error", msg: "embed budget failed", error: String(e) }),
+        );
+        return { ok: false, reason: "error" };
+      }
+      if (r === null) return { ok: false, reason: "budget" };
 
       let out: unknown;
       try {
@@ -135,7 +143,7 @@ export function workersAiEmbedder(env: Env): Embedder {
           EMBED_TIMEOUT_MS,
         );
       } catch (e) {
-        console.warn(JSON.stringify({ level: "warn", msg: "embed call failed", error: String(e) }));
+        logModelFailure(EMBED_MODEL, e);
         out = null;
       }
       if (out === "timeout") {
@@ -144,7 +152,7 @@ export function workersAiEmbedder(env: Env): Embedder {
       }
       const vector = toVector(out);
       const neurons = reportedNeurons(out) ?? (vector === null ? 0 : reserve);
-      ctx.waitUntil(stub.reconcile(BUCKET, r.day, reserve, neurons));
+      ctx.waitUntil(stub.reconcile(r.bucket, r.day, reserve, neurons));
       if (vector === null) return { ok: false, reason: "error" };
 
       memory.set(key, vector);
@@ -182,7 +190,7 @@ async function storeInD1(env: Env, key: string, v: Float32Array, now: number): P
   }
 }
 
-/** Tests only: empty the isolate cache. */
+/** Empties the isolate cache: for tests, and after the start-up searches. */
 export function clearEmbedMemory(): void {
   memory.clear();
 }

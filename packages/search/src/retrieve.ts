@@ -26,6 +26,10 @@ import { type LexicalResult, packPaths, searchLexical } from "./lexical.js";
 export interface RetrievalBudget {
   /** Lexical terms used, in the plan's order (most informative first). */
   readonly maxTerms: number;
+  /** Words also tried as surnames (each may cost a pack read; terms and guesses ≤ `maxTerms`). */
+  readonly nameGuesses: number;
+  /** See `LexicalOptions.nameRatio`; default `DEFAULT_NAME_RATIO`. */
+  readonly nameRatio?: number;
   /** Lexical candidates returned. */
   readonly lexK: number;
   /** Postings scored before the lexical engine stops. */
@@ -38,17 +42,32 @@ export interface RetrievalBudget {
   readonly waveReads: number;
   /** Cluster-file bytes allowed past the minimum probes. */
   readonly denseBytes: number;
+  /** Most clusters opened; default: the index's `nprobe_max`. */
+  readonly denseProbes?: number;
+  /** How much farther than the nearest cluster one may be to be opened (ADR-048). */
+  readonly denseSlack?: number;
+  /** Hard limits on all reads of the search. */
+  readonly limits: ReadLimits;
 }
 
-/** The evaluated production row (C0): what the web app runs in the browser. */
+/**
+ * The evaluated production row (C0): what the web app runs in the browser. The dense settings
+ * keep 88.8% of the exact top 10 of short queries at 1M papers, for 1 MB on average (ADR-048).
+ */
 export const BROWSER_BUDGET: RetrievalBudget = {
   maxTerms: 12,
+  nameGuesses: 4,
   lexK: 300,
   workBudget: 200_000,
   maxTails: 2,
   denseTop: 100,
-  waveReads: 20,
-  denseBytes: 750 * 1024,
+  waveReads: 36,
+  denseBytes: 1500 * 1024,
+  denseProbes: 24,
+  denseSlack: 0.4,
+  // Static files are free and the browser has no CPU limit, so download time sets these
+  // (ADR-048): 12 packs and 24 clusters, then 2 tails.
+  limits: { maxReads: 38, maxBytes: 3 * 1024 * 1024 },
 };
 
 /**
@@ -67,12 +86,14 @@ export const BROWSER_FILTERED_BUDGET: RetrievalBudget = {
  */
 export const SERVER_BUDGET: RetrievalBudget = {
   maxTerms: 6,
+  nameGuesses: 0,
   lexK: 300,
   workBudget: 20_000,
   maxTails: 0,
   denseTop: 100,
   waveReads: 12,
   denseBytes: 400 * 1024,
+  limits: SEARCH_READ_LIMITS,
 };
 
 export interface RetrieveOptions {
@@ -117,7 +138,7 @@ export async function retrieve(
   opts: RetrieveOptions,
 ): Promise<RetrieveResult> {
   const b = opts.budget;
-  const source = new BudgetedSource(base, opts.limits ?? SEARCH_READ_LIMITS);
+  const source = new BudgetedSource(base, opts.limits ?? b.limits);
   const degraded = new Set<string>();
   const errors: { engine: string; error: unknown }[] = [];
   let partial = false;
@@ -131,10 +152,18 @@ export async function retrieve(
     };
 
   const terms = plan.lexTerms.slice(0, b.maxTerms);
+  const guesses = plan.nameGuesses.slice(
+    0,
+    Math.max(0, Math.min(b.nameGuesses, b.maxTerms - terms.length)),
+  );
   const packCount =
     terms.length === 0
       ? 0
-      : packPaths(handle, [...terms.map((t) => t.term), ...plan.excludeTerms]).length;
+      : packPaths(handle, [
+          ...terms.map((t) => t.term),
+          ...guesses.map((g) => g.term),
+          ...plan.excludeTerms,
+        ]).length;
 
   const lexP: Promise<LexicalResult | null> =
     terms.length === 0
@@ -144,6 +173,8 @@ export async function retrieve(
           workBudget: b.workBudget,
           maxTails: b.maxTails,
           excludeTerms: plan.excludeTerms,
+          nameGuesses: guesses,
+          ...(b.nameRatio === undefined ? {} : { nameRatio: b.nameRatio }),
           ...(opts.accept ? { accept: opts.accept } : {}),
           ...(opts.accumulator ? { accumulator: opts.accumulator } : {}),
         }).catch(soft("lexical"));
@@ -160,6 +191,8 @@ export async function retrieve(
       top: b.denseTop,
       maxReads: Math.max(0, b.waveReads - packCount),
       maxBytes: b.denseBytes,
+      ...(b.denseProbes === undefined ? {} : { maxProbes: b.denseProbes }),
+      ...(b.denseSlack === undefined ? {} : { slack: b.denseSlack }),
       ...(opts.accept ? { accept: opts.accept } : {}),
     });
   })().catch(soft("dense"));

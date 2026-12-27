@@ -2,11 +2,14 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 
+from rpde_pipeline import vectors
 from rpde_pipeline.vectors import (
     ann_quality,
     balanced_kmeans,
     build_ivf,
+    exact_top,
     ivf_search,
     quantize_i8,
     sign_codes,
@@ -83,3 +86,53 @@ def test_ivf_parity_fixture_is_current() -> None:
     import ivf_parity
 
     assert ivf_parity.PATH.read_text(encoding="utf-8") == ivf_parity.dumps(ivf_parity.make())
+
+
+def test_training_sample_is_the_one_faiss_would_draw() -> None:
+    # faiss subsamples a too-large training set itself. Drawing the same rows first must give
+    # the same centroids, so bounding the memory does not change the index.
+    import faiss
+
+    x, k, seed = clustered(9000, 32, 20), 10, 1234
+    whole = faiss.Kmeans(32, k, niter=25, spherical=True, seed=seed)
+    whole.train(x)
+    rows = vectors._training_rows(len(x), k, seed)
+    assert not isinstance(rows, slice)
+    assert len(rows) == len(set(rows.tolist())) == vectors.TRAIN_PER_CENTROID * k
+    sampled = faiss.Kmeans(32, k, niter=25, spherical=True, seed=seed)
+    sampled.train(x[rows])
+    assert np.array_equal(whole.centroids, sampled.centroids)
+
+
+def test_a_float16_memory_map_in_small_blocks_builds_the_same_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    x16 = clustered(5000, 64, 30).astype(np.float16)
+    years = np.random.default_rng(4).integers(2000, 2026, size=len(x16)).astype(np.int64)
+    whole = build_ivf(x16.astype(np.float32), years, docs_per_cluster=100)
+    whole_quality = ann_quality(whole, x16.astype(np.float32), n_queries=40)
+    np.save(tmp_path / "v.npy", x16)
+    monkeypatch.setattr(vectors, "ROW_CHUNK", 1024)
+    mapped = np.load(tmp_path / "v.npy", mmap_mode="r")
+    blocked = build_ivf(mapped, years, docs_per_cluster=100)
+    for field in ("order", "first_doc", "centroids_q", "centroids_scale", "codes"):
+        assert np.array_equal(getattr(whole, field), getattr(blocked, field)), field
+    assert ann_quality(blocked, mapped, n_queries=40) == whole_quality
+
+
+def test_exact_top_matches_a_full_sort_and_breaks_ties_by_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    x = clustered(700, 16, 5, seed=6)
+    x[650] = x[600] = x[3]  # equal scores in different blocks
+    rows = np.array([3, 10, 600, 699])
+    monkeypatch.setattr(vectors, "ROW_CHUNK", 128)
+    got = exact_top(x, rows, 20)
+    assert got[0, :2].tolist() == [600, 650]
+    assert got[2, :2].tolist() == [3, 650]
+    for r, near in zip(rows, got, strict=True):
+        scores = x @ x[r]
+        assert r not in near
+        want = np.sort(np.delete(scores, r))[::-1][:20]
+        assert np.allclose(scores[near], want, atol=1e-6)
+    assert exact_top(x[:5], np.array([0]), 20).shape == (1, 4)  # fewer rows than asked

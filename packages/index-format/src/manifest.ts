@@ -53,11 +53,10 @@ export const ManifestSchema = z.strictObject({
     ann_100_in_100: unit,
   }),
   features: z.object({
-    chunk_docs: posInt,
-    record_bytes: posInt,
-    n_chunks: count,
     fields: z.array(z.string()),
     subfields: z.array(z.string()),
+    /** The field (index into `fields`) of each subfield. */
+    subfield_fields: z.array(count),
   }),
   blocks: z.object({
     block_docs: posInt,
@@ -70,6 +69,8 @@ export const ManifestSchema = z.strictObject({
       features: z.array(z.string()),
     }),
   ),
+  /** The citation boost (ADR-047); absent: no boost. */
+  prior: z.optional(z.object({ beta: posNum })),
   files: z.object({
     count: count,
     bytes: count,

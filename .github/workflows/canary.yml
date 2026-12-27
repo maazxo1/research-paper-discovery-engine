@@ -1,0 +1,53 @@
+# Daily check of the live site (doc 09 §4): 20 fixed searches the way a visitor's browser runs
+# them. Problems open one issue, repeats are added to it, and it closes when the site recovers.
+name: canary
+
+on:
+  workflow_dispatch:
+  schedule:
+    # After the daily paper collection, which starts at 02:00 UTC.
+    - cron: "17 6 * * *"
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: canary
+
+jobs:
+  canary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SITE_URL: ${{ vars.SITE_URL || 'https://rpde.maazmalikmm7.workers.dev' }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: The daily site check found a problem
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Search the live site
+        run: pnpm --filter @rpde/web canary --base "$SITE_URL" --out "$RUNNER_TEMP/report.md"
+      - name: Report
+        if: always()
+        env:
+          OK: ${{ job.status == 'success' }}
+        run: |
+          open=$(gh issue list --state open --search "in:title \"$TITLE\"" --json number --jq '.[0].number // empty')
+          report="$RUNNER_TEMP/report.md"
+          [ -f "$report" ] || echo "The check could not run." > "$report"
+          printf '\n[Full log](%s)\n' "$RUN_URL" >> "$report"
+          if [ "$OK" = true ]; then
+            [ -z "$open" ] || gh issue close "$open" --comment "The site passed today's check."
+          elif [ -n "$open" ]; then
+            gh issue comment "$open" --body-file "$report"
+          else
+            gh issue create --title "$TITLE" --body-file "$report"
+          fi

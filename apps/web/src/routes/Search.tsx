@@ -1,9 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import {
-  type CSSProperties,
   type FormEvent,
-  memo,
   type ReactNode,
   useDeferredValue,
   useEffect,
@@ -11,10 +9,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { CitationRule } from "../components/CitationRule.js";
+import { ReorderableList } from "../components/ReorderableList.js";
+import { ResultItem } from "../components/ResultItem.js";
 import { useIndexClient, useSearchApi } from "../context.js";
-import { highlight } from "../lib/highlight.js";
+import { displayOrder } from "../lib/display-order.js";
 import { indexQuery } from "../lib/index-client.js";
+import { type Refined, refineQuery, rerankItems } from "../lib/rerank.js";
 import {
   degradedNotes,
   MAX_PAGE,
@@ -26,7 +26,7 @@ import {
   YEAR_MAX,
   YEAR_MIN,
 } from "../lib/search-api.js";
-import { type Hit, type SearchResult, searchQuery } from "../lib/search-query.js";
+import { type SearchResult, searchQuery } from "../lib/search-query.js";
 
 const SORT_LABELS: Record<Sort, string> = {
   relevance: "Best match",
@@ -40,8 +40,6 @@ const TYPE_LABELS: Record<PaperType, string> = {
   preprint: "Preprints",
   proceedings: "Conference papers",
 };
-
-const stagger = (i: number) => ({ "--i": Math.min(i, 8) }) as CSSProperties;
 
 /** Applies a change to the URL state; any change other than paging returns to page 1. */
 function useUpdate() {
@@ -65,6 +63,15 @@ export function SearchRoute() {
   const shown = useDeferredValue(q.data);
   const index = useQuery(indexQuery(client));
   const headingRef = useRef<HTMLHeadingElement>(null);
+  // Refinement (doc 06 §6): once every row of the first page is on screen, send their titles
+  // and snippets for a cross-encoder pass; the page reorders if a better order comes back.
+  const complete = shown !== undefined && !shown.loading ? shown : undefined;
+  const token = complete?.response.rerank_token;
+  const items =
+    complete !== undefined && token !== undefined
+      ? rerankItems(complete.response.rerank_docs ?? [], complete.hits)
+      : null;
+  const refined = useQuery(refineQuery(token, items));
 
   useEffect(() => {
     document.title = state.q ? `${state.q} · RPDE search` : "Search · RPDE";
@@ -94,7 +101,16 @@ export function SearchRoute() {
         ) : shown === undefined ? (
           <ResultsSkeleton />
         ) : (
-          <Results state={state} result={shown} stale={q.isPlaceholderData && q.isFetching} />
+          <Results
+            state={state}
+            result={shown}
+            refined={
+              token !== undefined && shown.response.rerank_token === token
+                ? (refined.data ?? null)
+                : null
+            }
+            stale={q.isPlaceholderData && q.isFetching}
+          />
         )}
       </section>
     </div>
@@ -106,13 +122,17 @@ export function SearchRoute() {
 function Results({
   state,
   result,
+  refined,
   stale,
 }: {
   state: SearchState;
   result: SearchResult;
+  /** The cross-encoder's order for the first page, once it has arrived. */
+  refined: Refined | null;
   stale: boolean;
 }) {
-  const { response, hits, terms } = result;
+  const { response, terms } = result;
+  const hits = displayOrder(result.hits, refined, state);
   const notes = degradedNotes(response.degraded, response.partial);
   const pages = Math.min(MAX_PAGE, Math.ceil(response.pool / response.size));
   const hasFilters =
@@ -141,6 +161,14 @@ function Results({
           )}
         </p>
         <output className="font-mono text-xs text-ink-faint" aria-live="polite">
+          {refined !== null && (
+            <span
+              className="refined mr-3 text-accent-deep"
+              title="Reordered by a second, closer reading of each result"
+            >
+              order refined
+            </span>
+          )}
           {response.pool > 0 && `page ${response.page} of ${pages}`}
         </output>
       </div>
@@ -170,14 +198,27 @@ function Results({
           </ul>
         </div>
       ) : (
-        <ol className="mt-2 divide-y divide-rule/70">
+        <ReorderableList
+          className="mt-2 divide-y divide-rule/70"
+          orderKey={hits.map((h) => h.doc).join(",")}
+        >
           {hits.map((h, i) => (
             <ResultItem key={h.doc} hit={h} terms={terms} i={i} />
           ))}
-        </ol>
+        </ReorderableList>
       )}
 
       {pages > 1 && <Pager page={response.page} pages={pages} />}
+
+      {response.deep_search === true && (
+        <p className="mt-10 max-w-xl border-t border-rule pt-5 text-sm text-ink-soft">
+          Need everything on this question?{" "}
+          <Link to="/deep" search={{ q: state.q }} className="link">
+            Try Deep Search
+          </Link>
+          . It searches several wordings, follows citations and reads the abstracts.
+        </p>
+      )}
 
       {state.explain && response.stats && (
         <p className="mt-8 font-mono text-[0.6875rem] leading-relaxed text-ink-faint">
@@ -188,169 +229,6 @@ function Results({
         </p>
       )}
     </div>
-  );
-}
-
-function Marked({ text, terms }: { text: string; terms: ReadonlySet<string> }) {
-  return (
-    <>
-      {highlight(text, terms).map((s, i) =>
-        s.hit ? (
-          // biome-ignore lint/suspicious/noArrayIndexKey: segments are positional and static
-          <mark key={i} className="hl">
-            {s.text}
-          </mark>
-        ) : (
-          // biome-ignore lint/suspicious/noArrayIndexKey: segments are positional and static
-          <span key={i}>{s.text}</span>
-        ),
-      )}
-    </>
-  );
-}
-
-/** A result whose card block is still on its way: same layout, no content yet. */
-function LoadingItem({ hit, i }: { hit: Hit; i: number }) {
-  return (
-    <li
-      className="result-row rise grid grid-cols-[2.25rem_1fr] gap-x-3 py-5 sm:grid-cols-[2.75rem_1fr_auto]"
-      style={stagger(i)}
-      aria-busy="true"
-    >
-      <span
-        className="display pt-0.5 text-right text-xl text-ink-faint tabular-nums"
-        aria-hidden="true"
-      >
-        {hit.rank}
-      </span>
-      <div className="min-w-0 space-y-2 pt-1">
-        <span className="sr-only">Result {hit.rank} is loading</span>
-        <div className="shimmer h-3 w-32" />
-        <div className="shimmer h-5 w-11/12" />
-        <div className="shimmer h-3 w-1/2" />
-        <div className="shimmer h-10 w-full" />
-      </div>
-    </li>
-  );
-}
-
-interface ResultItemProps {
-  readonly hit: Hit;
-  readonly terms: ReadonlySet<string>;
-  readonly i: number;
-}
-
-const termsKey = (t: ReadonlySet<string>) => [...t].join(" ");
-
-/**
- * Whether a row would render the same. Each progressive update builds new hit objects, so
- * identity says nothing; within one index version a doc's card never changes, so a row
- * changes only when its rank, loading state, key, link, explain data or the query terms do.
- */
-function sameRow(a: ResultItemProps, b: ResultItemProps): boolean {
-  return (
-    a.i === b.i &&
-    a.hit.doc === b.hit.doc &&
-    a.hit.rank === b.hit.rank &&
-    a.hit.loading === b.hit.loading &&
-    a.hit.key === b.hit.key &&
-    a.hit.url === b.hit.url &&
-    (a.hit.paper === null) === (b.hit.paper === null) &&
-    a.hit.explain === b.hit.explain &&
-    termsKey(a.terms) === termsKey(b.terms)
-  );
-}
-
-/** Rows re-render only when they change (see `sameRow`), not on every progressive update. */
-const ResultItem = memo(function ResultItem({ hit, terms, i }: ResultItemProps) {
-  if (hit.loading) return <LoadingItem hit={hit} i={i} />;
-  const p = hit.paper;
-  const title = p ? p.title || "Untitled" : "Details unavailable";
-  const heading = <Marked text={title} terms={terms} />;
-  return (
-    <li
-      className="result-row rise grid grid-cols-[2.25rem_1fr] gap-x-3 py-5 sm:grid-cols-[2.75rem_1fr_auto]"
-      style={stagger(i)}
-    >
-      <span
-        className="display pt-0.5 text-right text-xl text-ink-faint tabular-nums"
-        aria-hidden="true"
-      >
-        {hit.rank}
-      </span>
-      <div className="min-w-0">
-        <p className="smallcaps flex flex-wrap gap-x-3 gap-y-1 text-ink-faint">
-          {p?.venue && <span className="truncate">{p.venue}</span>}
-          {p?.year && <span className="font-mono tracking-normal">{p.year}</span>}
-          {p?.openAccess && <span className="text-accent">Open access</span>}
-          {p?.preprint && <span>Preprint</span>}
-          {hit.isNew && <span className="text-accent-deep">New this week</span>}
-        </p>
-        <h2 className="display mt-1 text-[1.25rem] leading-snug font-medium text-balance">
-          {hit.key !== null ? (
-            <Link
-              to="/p/$"
-              params={{ _splat: hit.key }}
-              className="decoration-rule underline-offset-4 hover:text-accent-deep hover:underline"
-            >
-              <span className="sr-only">{hit.rank}. </span>
-              {heading}
-            </Link>
-          ) : hit.url !== null ? (
-            <a
-              href={hit.url}
-              className="decoration-rule underline-offset-4 hover:text-accent-deep hover:underline"
-            >
-              <span className="sr-only">{hit.rank}. </span>
-              {heading}
-              <span className="ml-1 text-base text-ink-faint" aria-hidden="true">
-                ↗
-              </span>
-              <span className="sr-only"> (opens the source site)</span>
-            </a>
-          ) : (
-            heading
-          )}
-        </h2>
-        {p && (
-          <p className="mt-1 truncate text-sm text-ink-soft">
-            {p.authors.length === 0
-              ? "Unknown authors"
-              : `${p.authors.slice(0, 3).join(", ")}${p.nAuthors > 3 ? ` +${p.nAuthors - 3}` : ""}`}
-            {p.retracted && <strong className="smallcaps ml-3 text-warn">Retracted</strong>}
-          </p>
-        )}
-        {hit.snippet && (
-          <p className="mt-2 max-w-[72ch] text-[0.9375rem] leading-relaxed text-ink-soft">
-            <Marked text={hit.snippet} terms={terms} />
-          </p>
-        )}
-        {hit.explain && <ExplainLine e={hit.explain} />}
-      </div>
-      {p && (
-        <span className="col-start-2 mt-3 sm:col-start-3 sm:mt-0 sm:pt-6">
-          <span className="sr-only">{p.cites} citations</span>
-          <CitationRule cites={p.cites} />
-        </span>
-      )}
-    </li>
-  );
-}, sameRow);
-
-function ExplainLine({ e }: { e: NonNullable<Hit["explain"]> }) {
-  const rank = (label: string, r: number | null) => (
-    <span className={r === null ? "text-ink-faint/60" : ""}>
-      {label} {r === null ? "–" : `#${r}`}
-    </span>
-  );
-  return (
-    <p className="mt-2 flex flex-wrap gap-x-4 font-mono text-[0.6875rem] text-ink-faint">
-      {e.pinned && <span className="text-accent">identifier match</span>}
-      {rank("keyword", e.lex_rank)}
-      {rank("meaning", e.dense_rank)}
-      {e.delta_rank !== null && rank("new", e.delta_rank)}
-      <span>rrf {e.rrf.toFixed(4)}</span>
-    </p>
   );
 }
 

@@ -21,6 +21,15 @@ import {
   parsePaperKey,
   paths,
 } from "@rpde/index-format";
+import {
+  EGO_CAPS,
+  type EgoCaps,
+  type EgoEdge,
+  type EgoRole,
+  egoEdges,
+  egoNodes,
+  linkBlocksFor,
+} from "./ego.js";
 import type { IndexHandle } from "./open.js";
 import { type AssetSource, ReadBudgetError } from "./source.js";
 
@@ -52,6 +61,28 @@ export interface PaperView extends PaperSummary {
   readonly nRefsExternal: number;
   readonly references: NeighbourList;
   readonly citations: NeighbourList;
+  /** Similar papers (graph SIM section, doc 04 §9), best first. */
+  readonly similar: SimilarList;
+}
+
+/** Why a paper is similar: each signal whose 2-bit bucket is medium or high. */
+export type SimilarReason = "cited-together" | "shared-references" | "similar-text";
+
+export interface SimilarPaper extends PaperSummary {
+  readonly reasons: readonly SimilarReason[];
+}
+
+export interface SimilarList {
+  readonly total: number;
+  readonly items: readonly SimilarPaper[];
+  readonly partial: boolean;
+}
+
+const REASONS: readonly SimilarReason[] = ["cited-together", "shared-references", "similar-text"];
+
+/** Components byte: cocite | coupling << 2 | emb << 4 (2-bit buckets, 0 = absent). */
+export function similarReasons(components: number): SimilarReason[] {
+  return REASONS.filter((_, k) => ((components >> (2 * k)) & 3) >= 2);
 }
 
 export interface NeighbourList {
@@ -60,6 +91,27 @@ export interface NeighbourList {
   readonly items: readonly PaperSummary[];
   /** True when the read budget ran out before `limit` items were read. */
   readonly partial: boolean;
+}
+
+export interface EgoNode {
+  readonly doc: number;
+  readonly roles: readonly EgoRole[];
+  /** Null when its card could not be read (read budget). */
+  readonly paper: PaperSummary | null;
+}
+
+export interface EgoGraph {
+  readonly center: number;
+  readonly nodes: readonly EgoNode[];
+  readonly edges: readonly EgoEdge[];
+  /** Totals before the caps. */
+  readonly totals: {
+    readonly references: number;
+    readonly citations: number;
+    readonly similar: number;
+  };
+  /** Some neighbour-to-neighbour edges were not read (block cap or read budget). */
+  readonly edgesPartial: boolean;
 }
 
 export interface PaperOptions {
@@ -157,6 +209,19 @@ export class PaperReader {
     );
   }
 
+  /**
+   * In-corpus citation lists of `doc` (ascending ids): one graph block read, shared with
+   * the other papers of its block. Structurally a `CitationGraph` for citation expansion.
+   */
+  async links(doc: number): Promise<{ out: Uint32Array; in: Uint32Array }> {
+    if (!(Number.isInteger(doc) && doc >= 0 && doc < this.index.manifest.corpus.n_docs)) {
+      throw new RangeError(`links: doc ${doc} is not in the index`);
+    }
+    const g = await this.graphBlock(doc);
+    const i = doc & ((1 << BLOCK_SHIFT) - 1);
+    return { out: g.out(i), in: g.in(i).docs };
+  }
+
   /** Doc id for a public key (or a pasted W-id / DOI), or null when unknown or malformed. */
   async resolve(key: string): Promise<number | null> {
     const hash = parsePaperKey(key);
@@ -210,6 +275,93 @@ export class PaperReader {
     return { cards, partial };
   }
 
+  /**
+   * Abstracts for many docs, best effort. A doc block is ~370 KB, so at most `maxBlocks` are
+   * read, those holding the most of `docs` first; docs in the other blocks, or in a block that
+   * could not be read, are missing from the result (Deep Search, doc 16 §3).
+   */
+  async abstractsOf(docs: readonly number[], maxBlocks: number): Promise<Map<number, string>> {
+    const byBlock = new Map<number, number[]>();
+    for (const d of new Set(docs)) {
+      const b = d >>> BLOCK_SHIFT;
+      const ids = byBlock.get(b);
+      if (ids === undefined) byBlock.set(b, [d]);
+      else ids.push(d);
+    }
+    const blocks = [...byBlock.values()].sort(
+      (a, b) => b.length - a.length || (a[0] as number) - (b[0] as number),
+    );
+    const out = new Map<number, string>();
+    await Promise.all(
+      blocks.slice(0, maxBlocks).map(async (ids) => {
+        try {
+          const r = await this.docBlock(ids[0] as number);
+          for (const d of ids) out.set(d, r.doc(d & ((1 << BLOCK_SHIFT) - 1)).abstract);
+        } catch {
+          // The caller has the card's snippet for these.
+        }
+      }),
+    );
+    return out;
+  }
+
+  /**
+   * The ego graph of the paper `key` names (see ego.ts), or null when the key does not
+   * resolve. Reads: its graph block, the nodes' card blocks, up to `caps.linkBlocks` graph
+   * blocks for edges between neighbours.
+   */
+  async ego(key: string, caps: EgoCaps = EGO_CAPS): Promise<EgoGraph | null> {
+    const center = await this.resolve(key);
+    if (center === null) return null;
+    const mask = (1 << BLOCK_SHIFT) - 1;
+    const [docR, g] = await Promise.all([this.docBlock(center), this.graphBlock(center)]);
+    if (!recordHasKey(docR.doc(center & mask), key)) return null;
+    const i = center & mask;
+    const input = { center, out: g.out(i), in: g.in(i), sim: g.sim(i) };
+    const ids = egoNodes(input, caps);
+    const docs = ids.map((n) => n.doc);
+
+    const blocks = linkBlocksFor(
+      docs.filter((d) => d !== center),
+      caps.linkBlocks,
+    );
+    const outOf = new Map<number, Uint32Array>();
+    let edgesPartial = blocks.length < new Set(docs.map((d) => d >>> BLOCK_SHIFT)).size;
+    const readLinks = async (b: number) => {
+      try {
+        const r = await this.graphBlock(b << BLOCK_SHIFT);
+        for (const d of docs) if (d >>> BLOCK_SHIFT === b) outOf.set(d, r.out(d & mask));
+      } catch (e) {
+        if (!(e instanceof ReadBudgetError)) throw e;
+        edgesPartial = true;
+      }
+    };
+    const [cards] = await Promise.all([this.cardsOf(docs), ...blocks.map(readLinks)]);
+    const card = (d: number) => {
+      const c = cards.cards.get(d);
+      return c === undefined ? null : summarize(c);
+    };
+    return {
+      center,
+      nodes: ids.map((n) => ({ ...n, paper: card(n.doc) })),
+      edges: egoEdges(input, ids, outOf),
+      totals: {
+        references: input.out.length,
+        citations: input.in.docs.length,
+        similar: input.sim.length,
+      },
+      edgesPartial,
+    };
+  }
+
+  /** The stored record of a paper (one id-map and one doc block), or null when unknown. */
+  async record(key: string): Promise<DocRecord | null> {
+    const doc = await this.resolve(key);
+    if (doc === null) return null;
+    const rec = (await this.docBlock(doc)).doc(doc & ((1 << BLOCK_SHIFT) - 1));
+    return recordHasKey(rec, key) ? rec : null;
+  }
+
   /** The full paper page data, or null when the key does not resolve. */
   async paper(key: string, opts: PaperOptions = {}): Promise<PaperView | null> {
     const doc = await this.resolve(key);
@@ -235,7 +387,13 @@ export class PaperReader {
       .slice(0, limit)
       .map((x) => x.d);
     const refs = pickByBlock(out, limit);
-    const [refCards, citeCards] = [await this.cardsOf(refs), await this.cardsOf(citers)];
+    const sims = graphR.sim(i);
+    const simTop = sims.slice(0, limit);
+    const [refCards, citeCards, simCards] = [
+      await this.cardsOf(refs),
+      await this.cardsOf(citers),
+      await this.cardsOf(simTop.map((e) => e.doc)),
+    ];
     const list = (
       ids: number[],
       got: { cards: Map<number, Card>; partial: boolean },
@@ -265,6 +423,16 @@ export class PaperReader {
       nRefsExternal: rec.nRefsExternal,
       references: { ...refItems, items: [...refItems.items].sort((a, b) => b.cites - a.cites) },
       citations: list(citers, citeCards, inn.docs.length),
+      similar: {
+        total: sims.length,
+        items: simTop.flatMap((e) => {
+          const c = simCards.cards.get(e.doc);
+          return c === undefined
+            ? []
+            : [{ ...summarize(c), reasons: similarReasons(e.components) }];
+        }),
+        partial: simCards.partial,
+      },
     };
   }
 }

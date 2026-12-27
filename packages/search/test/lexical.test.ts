@@ -158,6 +158,31 @@ describe("searchLexical", () => {
     expect(got.df.get("zzzqqq")).toBe(0);
   });
 
+  it("uses a name guess only when the word is an author more often than a text word", async () => {
+    const p = plan("nakamura learning");
+    const got = await searchLexical(fx.source, fx.handle, p.lexTerms, {
+      nameGuesses: p.nameGuesses,
+    });
+    expect(got.names).toEqual(["a:nakamura"]);
+    // Neither the df the ranker sees nor the search terms change.
+    expect([...got.df.keys()]).toEqual(p.lexTerms.map((t) => t.term));
+    const top = got.ids[0] as number;
+    expect(fx.corpus.docs[top]?.authors.some((a) => a.endsWith("Nakamura"))).toBe(true);
+    const without = await searchLexical(fx.source, fx.handle, p.lexTerms);
+    expect(without.names).toEqual([]);
+    // Every document found without the guess is still scored at least as high with it.
+    const now = new Map([...got.ids].map((d, i) => [d, got.scores[i] as number]));
+    for (const [i, d] of [...without.ids].entries()) {
+      const s = now.get(d);
+      if (s !== undefined) expect(s).toBeGreaterThanOrEqual(without.scores[i] as number);
+    }
+    // A guess whose text word was not searched cannot be compared, so it is not used.
+    const blind = await searchLexical(fx.source, fx.handle, plan("learning").lexTerms, {
+      nameGuesses: p.nameGuesses,
+    });
+    expect(blind.names).toEqual([]);
+  });
+
   it("respects the work budget and the read budget", async () => {
     const p = plan("language models learning data training");
     const capped = await searchLexical(fx.source, fx.handle, p.lexTerms, { workBudget: 50 });

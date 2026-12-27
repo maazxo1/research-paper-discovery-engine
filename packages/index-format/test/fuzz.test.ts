@@ -3,15 +3,17 @@ import { describe, expect, it } from "vitest";
 import {
   CardBlockReader,
   ClusterReader,
+  CoreFeatures,
   DocBlockReader,
   decodePostingList,
-  FeatureChunk,
   FormatError,
   GraphBlockReader,
   IdMapReader,
+  ImpactFeatures,
   PackReader,
   type ReadOptions,
   readCentroids,
+  readModel,
   readSuggest,
   TailFileReader,
 } from "../src/index.js";
@@ -27,9 +29,13 @@ const decoders: Record<string, (b: Uint8Array, o: ReadOptions) => unknown> = {
     const r = new DocBlockReader(b, o);
     for (let i = 0; i < r.count; i++) r.doc(i);
   },
-  feature: (b, o) => {
-    const r = new FeatureChunk(b, o);
-    for (let i = 0; i < r.count; i++) r.get(i);
+  featureCore: (b, o) => {
+    const r = new CoreFeatures(b, [], o);
+    for (let i = 0; i < r.count; i++) r.citesLog(i);
+  },
+  featureImpact: (b, o) => {
+    const r = new ImpactFeatures(b, o);
+    for (let i = 0; i < r.count; i++) r.citerankP(i);
   },
   pack: (b, o) => {
     const r = new PackReader(b, o);
@@ -50,6 +56,7 @@ const decoders: Record<string, (b: Uint8Array, o: ReadOptions) => unknown> = {
     }
   },
   idmap: (b, o) => new IdMapReader(b, o).lookup(1n),
+  model: (b, o) => readModel(b, o),
   suggest: (b, o) => readSuggest(b, o),
 };
 

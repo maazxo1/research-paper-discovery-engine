@@ -1,37 +1,39 @@
 /**
- * Builds the whole format v2 index in memory and checks the build gates (plan step 1.5,
- * doc 04). `main.ts` loads the pipeline output and writes the result; tests call
- * `buildIndex` directly on a fixture corpus.
+ * Builds the format v2 index (doc 04) and checks the build gates (doc 05 §7).
+ *
+ * `IndexBuilder` streams: documents are added in doc-id order, files go to the sink as they
+ * are completed, and only per-document numbers stay in memory, so the 1M corpus builds in a
+ * few GB (the weekly merge runs on a 16 GB machine). `main.ts` runs it on disk; `buildIndex`
+ * is the same builder in memory, for tests and fixtures.
  */
-import { createHash } from "node:crypto";
 import {
   BLOCK_DOCS,
-  FEATURE_CHUNK_DOCS,
-  FEATURE_RECORD_BYTES,
   FORMAT_VERSION,
-  MAX_FILE_BYTES,
-  MAX_FILES,
   type Manifest,
-  openFile,
   paperKey,
   parseManifest,
   paths,
   readCentroids,
-  readHeader,
 } from "@rpde/index-format";
 import { TOKENIZER_VERSION } from "@rpde/tokenizer";
-import { buildLexical, DEFAULT_LEXICAL, type LexicalParams, type LexicalStats } from "./lexical.js";
-import type { SampleInput } from "./load.js";
+import { DEFAULT_LEXICAL, type LexicalParams, type LexicalStats } from "./lexical.js";
+import { LexicalBuilder, type LexicalBuildOptions } from "./lexical-build.js";
+import type { SampleArrays, SampleDoc, SampleInput, SampleMeta } from "./load.js";
+import { buildModel, type LtrInput, type ModelBuild } from "./model.js";
+import { ReadBack } from "./readback.js";
+import { CheckedSink, type FileSink, MemorySink, type OutFile } from "./sink.js";
+import { MemorySpill, type Spill } from "./spill.js";
 import {
-  buildCardsAndDocs,
-  buildFeatures,
   buildGraph,
-  buildIdMaps,
-  buildSuggest,
+  DocStoreBuilder,
+  FeatureBuilder,
+  IdMapBuilder,
   type IdMapStats,
-  type OutFile,
+  SuggestBuilder,
 } from "./stores.js";
 import { buildVectors } from "./vectors.js";
+
+export { type OutFile, sha256Tree } from "./sink.js";
 
 /** ANN 10@100 the pipeline must reach before an index is published (doc 04 §8, ADR-027). */
 export const MIN_ANN_10_IN_100 = 0.8;
@@ -54,11 +56,26 @@ export interface BuildOptions {
   readonly evalQueries?: readonly EvalQuery[];
   /** Tests build tiny corpora whose IVF cannot be meaningful; never set it for real builds. */
   readonly skipAnnGate?: boolean;
+  /** The learned ranker; without it the manifest has no `ltr` and serving uses RRF order. */
+  readonly ltr?: LtrInput;
+  /** Strength of the citation boost (ADR-047); none unless given. */
+  readonly boost?: number;
+  /** Working-set knobs; they never change the output. */
+  readonly working?: LexicalBuildOptions;
 }
 
 export interface BuildReport {
   readonly lexical: LexicalStats;
   readonly graphEdges: number;
+  /** Similar-paper pairs stored in the SIM sections. */
+  readonly similarPairs: number;
+  /** The learned ranker's parity check, when a model was shipped. */
+  readonly ltr: {
+    readonly modelVersion: string;
+    readonly trees: number;
+    readonly parityRows: number;
+    readonly parityMaxDelta: number;
+  } | null;
   readonly idmap: IdMapStats;
   readonly files: number;
   readonly bytes: number;
@@ -66,8 +83,7 @@ export interface BuildReport {
   readonly bytesByDir: Readonly<Record<string, number>>;
 }
 
-export interface BuildResult {
-  readonly files: readonly OutFile[];
+export interface IndexSummary {
   readonly manifest: Manifest;
   readonly report: BuildReport;
 }
@@ -79,151 +95,199 @@ export class GateError extends Error {
   }
 }
 
-const sha256 = (b: Uint8Array | string): string => createHash("sha256").update(b).digest("hex");
-
-/** Hash of the sorted `(path, sha256)` list: one value that changes if any file changes. */
-export function sha256Tree(files: readonly OutFile[]): string {
-  const lines = [...files]
-    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
-    .map((f) => `${f.path}\0${sha256(f.bytes)}\n`);
-  return sha256(lines.join(""));
+/** The inputs that are not documents: small enough to hold, needed once all documents are in. */
+export interface CorpusArrays {
+  /** In-corpus citations: `src[i]` cites `dst[i]`. */
+  readonly edges: { readonly src: Uint32Array; readonly dst: Uint32Array };
+  readonly arrays: SampleArrays;
 }
 
+export class IndexBuilder {
+  private readonly out: CheckedSink;
+  private readonly params: LexicalParams;
+  private readonly lexical: LexicalBuilder;
+  private readonly docStore: DocStoreBuilder;
+  private readonly features: FeatureBuilder;
+  private readonly ids: IdMapBuilder;
+  private readonly suggest: SuggestBuilder;
+  private readonly readBack: ReadBack;
+  private readonly citerankP: Uint8Array;
+  private nDocs = 0;
+  private keyless = 0;
+
+  constructor(
+    private readonly meta: SampleMeta,
+    private readonly opts: BuildOptions,
+    sink: FileSink,
+    spill: Spill,
+  ) {
+    const v = opts.indexVersion;
+    this.out = new CheckedSink(sink);
+    this.params = { ...DEFAULT_LEXICAL, ...opts.lexical };
+    this.lexical = new LexicalBuilder(this.params, spill, opts.working);
+    this.docStore = new DocStoreBuilder(v, this.out);
+    this.features = new FeatureBuilder(v, meta.n_docs, this.out);
+    this.ids = new IdMapBuilder(v, this.out, opts.builtAt);
+    this.suggest = new SuggestBuilder(v, this.out);
+    this.readBack = new ReadBack(meta.n_docs);
+    this.citerankP = new Uint8Array(meta.n_docs);
+  }
+
+  /** Adds the next document; they must come in doc-id order from 0. */
+  add(d: SampleDoc): void {
+    if (d.docId !== this.nDocs) {
+      throw new Error(`document ${d.docId} is out of order (expected ${this.nDocs})`);
+    }
+    if (this.nDocs >= this.meta.n_docs) throw new Error(`more documents than meta.n_docs`);
+    this.citerankP[this.nDocs++] = d.citerankP;
+    if (paperKey(d) === "") this.keyless++;
+    this.lexical.add(d);
+    this.docStore.add(d);
+    this.features.add(d);
+    this.ids.add(d);
+    this.suggest.add(d);
+    this.readBack.add(d);
+  }
+
+  /** Writes everything that needs the whole corpus, checks the gates, returns the manifest. */
+  finish({ edges, arrays }: CorpusArrays): IndexSummary {
+    const { meta, opts, out, params, nDocs } = this;
+    const v = opts.indexVersion;
+    if (nDocs !== meta.n_docs) throw new Error(`${nDocs} documents, meta.n_docs ${meta.n_docs}`);
+
+    this.docStore.finish();
+    const subfieldFields = this.features.finish(meta.subfields.length);
+    const idmap = this.ids.finish();
+    this.suggest.finish();
+    buildVectors(v, arrays, meta, out);
+    const graph = buildGraph(v, this.citerankP, edges, arrays.sim, out);
+    const lex = this.lexical.finish({
+      tail: (i, bytes) => out.write({ path: paths.tail(v, i), bytes }),
+      pack: (i, bytes) => out.write({ path: paths.pack(v, i), bytes }),
+    });
+    const failures: string[] = [];
+    let model: ModelBuild | null = null;
+    if (opts.ltr !== undefined) {
+      try {
+        model = buildModel(v, opts.ltr);
+        out.write(model.file);
+      } catch (e) {
+        failures.push((e as Error).message);
+      }
+    }
+
+    failures.push(
+      ...out.gate(1),
+      ...this.corpusGates(readCentroids(out.read(paths.centroids(v)), { verify: true })),
+      ...this.readBack.check(v, lex.nPacks, params, out),
+    );
+    if (failures.length > 0) throw new GateError(failures);
+
+    const manifest = parseManifest({
+      index_version: v,
+      format_version: FORMAT_VERSION,
+      tokenizer_version: TOKENIZER_VERSION,
+      built_at: opts.builtAt,
+      git_sha: opts.gitSha,
+      corpus: { n_docs: nDocs, snapshot: opts.snapshot, delta_watermark: opts.builtAt },
+      lexical: {
+        avgdl_title: lex.avgdlTitle,
+        avgdl_abstract: lex.avgdlAbstract,
+        k1: params.k1,
+        b: params.b,
+        field_weights: { title: params.wTitle, abstract: params.wAbstract },
+        impact_scale: lex.impactScale,
+        n_terms: lex.nTerms,
+        n_packs: lex.nPacks,
+        n_tail_files: lex.nTailFiles,
+        head_cap_bytes: params.headCapBytes,
+        prune_threshold_df: params.pruneThresholdDf,
+        prune_keep: params.pruneKeep,
+        bigram_min_df: params.bigramMinDf,
+      },
+      vector: {
+        model: meta.model,
+        dim: meta.dim,
+        query_instruction: meta.query_instruction,
+        k: meta.k,
+        code_bits: CODE_BITS,
+        nprobe_default: meta.nprobe_default,
+        nprobe_max: meta.nprobe_max,
+        ann_10_in_100: meta.ann.at_10_in_100,
+        ann_100_in_100: meta.ann.at_100_in_100,
+      },
+      features: {
+        fields: meta.fields,
+        subfields: meta.subfields,
+        subfield_fields: subfieldFields,
+      },
+      blocks: { block_docs: BLOCK_DOCS, n_blocks: Math.ceil(nDocs / BLOCK_DOCS) },
+      ...(model === null ? {} : { ltr: model.manifest }),
+      ...(opts.boost === undefined ? {} : { prior: { beta: opts.boost } }),
+      // The manifest itself is counted, but not hashed (it holds the hash).
+      files: { count: out.count + 1, bytes: out.bytes, sha256_tree: out.sha256Tree },
+    });
+    return {
+      manifest,
+      report: {
+        lexical: lex,
+        graphEdges: graph.nEdges,
+        similarPairs: graph.nSim,
+        ltr:
+          model === null
+            ? null
+            : {
+                modelVersion: model.manifest.model_version,
+                trees: model.manifest.n_trees,
+                parityRows: model.parity.rows,
+                parityMaxDelta: model.parity.maxDelta,
+              },
+        idmap,
+        files: out.count + 1,
+        bytes: out.bytes,
+        largestFile: out.largest,
+        bytesByDir: out.bytesByDir,
+      },
+    };
+  }
+
+  /** Every gate is checked, so one failing build reports all of its problems at once. */
+  private corpusGates(centroids: { dim: number; k: number; firstDoc: Uint32Array }): string[] {
+    const { meta, opts, nDocs } = this;
+    const fail: string[] = [];
+    if (meta.dim !== CODE_BITS) {
+      fail.push(`vector dim ${meta.dim} != ${CODE_BITS} (one code bit per dim)`);
+    }
+    if (centroids.dim !== meta.dim || centroids.k !== meta.k) fail.push("centroid shape != meta");
+    if (centroids.firstDoc[centroids.k] !== nDocs) fail.push("centroids do not cover every doc");
+    if (this.keyless > 0) {
+      fail.push(`${this.keyless} papers have no OpenAlex, arXiv, DOI or S2 id`);
+    }
+    if (!opts.skipAnnGate && !(meta.ann.at_10_in_100 >= MIN_ANN_10_IN_100)) {
+      fail.push(`ANN 10@100 ${meta.ann.at_10_in_100} < ${MIN_ANN_10_IN_100}`);
+    }
+    if (opts.evalQueries !== undefined) {
+      let missing = 0;
+      let outOfRange = 0;
+      for (const q of opts.evalQueries) {
+        missing += q.missing_corpusids.length;
+        for (const d of q.gold_doc_ids) if (d < 0 || d >= nDocs) outOfRange++;
+      }
+      if (missing > 0) fail.push(`${missing} LitSearch gold papers are not in the corpus`);
+      if (outOfRange > 0) fail.push(`${outOfRange} gold doc ids are out of range`);
+    }
+    return fail;
+  }
+}
+
+export interface BuildResult extends IndexSummary {
+  readonly files: readonly OutFile[];
+}
+
+/** Builds a small corpus entirely in memory. */
 export function buildIndex(input: SampleInput, opts: BuildOptions): BuildResult {
-  const v = opts.indexVersion;
-  const { docs, meta } = input;
-  const params: LexicalParams = { ...DEFAULT_LEXICAL, ...opts.lexical };
-
-  const lex = buildLexical(docs, params);
-  const files: OutFile[] = [];
-  for (const [i, bytes] of lex.packs.entries()) files.push({ path: paths.pack(v, i), bytes });
-  for (const [i, bytes] of lex.tails.entries()) files.push({ path: paths.tail(v, i), bytes });
-  files.push(...buildVectors(v, input.arrays, meta));
-  files.push(...buildFeatures(v, docs));
-  files.push(...buildCardsAndDocs(v, docs));
-  const graph = buildGraph(v, docs, input.edges);
-  files.push(...graph.files);
-  const idmap = buildIdMaps(v, docs);
-  files.push(...idmap.files);
-  files.push(...buildSuggest(v, docs));
-
-  const failures = checkGates(files, input, opts);
-  if (failures.length > 0) throw new GateError(failures);
-
-  const bytes = files.reduce((s, f) => s + f.bytes.length, 0);
-  const manifest = parseManifest({
-    index_version: v,
-    format_version: FORMAT_VERSION,
-    tokenizer_version: TOKENIZER_VERSION,
-    built_at: opts.builtAt,
-    git_sha: opts.gitSha,
-    corpus: { n_docs: docs.length, snapshot: opts.snapshot, delta_watermark: opts.builtAt },
-    lexical: {
-      avgdl_title: lex.stats.avgdlTitle,
-      avgdl_abstract: lex.stats.avgdlAbstract,
-      k1: params.k1,
-      b: params.b,
-      field_weights: { title: params.wTitle, abstract: params.wAbstract },
-      impact_scale: lex.stats.impactScale,
-      n_terms: lex.stats.nTerms,
-      n_packs: lex.stats.nPacks,
-      n_tail_files: lex.stats.nTailFiles,
-      head_cap_bytes: params.headCapBytes,
-      prune_threshold_df: params.pruneThresholdDf,
-      prune_keep: params.pruneKeep,
-      bigram_min_df: params.bigramMinDf,
-    },
-    vector: {
-      model: meta.model,
-      dim: meta.dim,
-      query_instruction: meta.query_instruction,
-      k: meta.k,
-      code_bits: CODE_BITS,
-      nprobe_default: meta.nprobe_default,
-      nprobe_max: meta.nprobe_max,
-      ann_10_in_100: meta.ann.at_10_in_100,
-      ann_100_in_100: meta.ann.at_100_in_100,
-    },
-    features: {
-      chunk_docs: FEATURE_CHUNK_DOCS,
-      record_bytes: FEATURE_RECORD_BYTES,
-      n_chunks: Math.ceil(docs.length / FEATURE_CHUNK_DOCS),
-      fields: meta.fields,
-      subfields: meta.subfields,
-    },
-    blocks: { block_docs: BLOCK_DOCS, n_blocks: Math.ceil(docs.length / BLOCK_DOCS) },
-    // The manifest itself is counted, but not hashed (it holds the hash).
-    files: { count: files.length + 1, bytes, sha256_tree: sha256Tree(files) },
-  });
-
-  const largest = files.reduce((m, f) => (f.bytes.length > m.bytes.length ? f : m));
-  const bytesByDir: Record<string, number> = {};
-  for (const f of files) {
-    const dir = f.path.split("/")[2] ?? "";
-    bytesByDir[dir] = (bytesByDir[dir] ?? 0) + f.bytes.length;
-  }
-  return {
-    files,
-    manifest,
-    report: {
-      lexical: lex.stats,
-      graphEdges: graph.nEdges,
-      idmap: idmap.stats,
-      files: files.length + 1,
-      bytes,
-      largestFile: { path: largest.path, bytes: largest.bytes.length },
-      bytesByDir,
-    },
-  };
-}
-
-/** Every gate is checked, so one failing build reports all of its problems at once. */
-function checkGates(files: readonly OutFile[], input: SampleInput, opts: BuildOptions): string[] {
-  const fail: string[] = [];
-  const { docs, meta } = input;
-
-  if (files.length + 1 > MAX_FILES) fail.push(`${files.length + 1} files > ${MAX_FILES}`);
-  const seen = new Set<string>();
-  for (const f of files) {
-    if (seen.has(f.path)) fail.push(`duplicate path ${f.path}`);
-    seen.add(f.path);
-    if (f.bytes.length > MAX_FILE_BYTES) fail.push(`${f.path}: ${f.bytes.length} B > 20 MiB`);
-    if (!f.path.endsWith(".bin")) continue;
-    // Checksums: re-open every binary file exactly as a browser would (verify on).
-    try {
-      openFile(f.bytes, readHeader(f.bytes).kind, { verify: true });
-    } catch (e) {
-      fail.push(`${f.path}: ${(e as Error).message}`);
-    }
-  }
-
-  const v = opts.indexVersion;
-  const get = (p: string): Uint8Array | undefined => files.find((f) => f.path === p)?.bytes;
-  const cents = get(paths.centroids(v));
-  if (meta.dim !== CODE_BITS)
-    fail.push(`vector dim ${meta.dim} != ${CODE_BITS} (one code bit per dim)`);
-  if (cents === undefined) fail.push("missing centroids.bin");
-  else {
-    const c = readCentroids(cents, { verify: true });
-    if (c.dim !== meta.dim || c.k !== meta.k) fail.push("centroid shape != meta");
-    if (c.firstDoc[c.k] !== docs.length) fail.push("centroids do not cover every doc");
-  }
-
-  if (meta.n_docs !== docs.length) fail.push("meta.n_docs != docs");
-  const keyless = docs.filter((d) => paperKey(d) === "").length;
-  if (keyless > 0) fail.push(`${keyless} papers have no OpenAlex, arXiv, DOI or S2 id`);
-  if (!opts.skipAnnGate && !(meta.ann.at_10_in_100 >= MIN_ANN_10_IN_100)) {
-    fail.push(`ANN 10@100 ${meta.ann.at_10_in_100} < ${MIN_ANN_10_IN_100}`);
-  }
-  if (opts.evalQueries !== undefined) {
-    let missing = 0;
-    let outOfRange = 0;
-    for (const q of opts.evalQueries) {
-      missing += q.missing_corpusids.length;
-      for (const d of q.gold_doc_ids) if (d < 0 || d >= docs.length) outOfRange++;
-    }
-    if (missing > 0) fail.push(`${missing} LitSearch gold papers are not in the corpus`);
-    if (outOfRange > 0) fail.push(`${outOfRange} gold doc ids are out of range`);
-  }
-  return fail;
+  const sink = new MemorySink();
+  const builder = new IndexBuilder(input.meta, opts, sink, new MemorySpill());
+  for (const d of input.docs) builder.add(d);
+  return { files: sink.files, ...builder.finish(input) };
 }

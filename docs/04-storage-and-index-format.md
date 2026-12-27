@@ -25,17 +25,17 @@ erDiagram
 ### 1.1 Logical → physical mapping
 | Logical entity | Base segment (immutable, static assets) | Delta / mutable (D1, DO) |
 |---|---|---|
-| PAPER display data (result cards) | Card store (§5.1), read by the browser and by the rerank call | `delta_papers` |
+| PAPER display data (result cards) | Card store (§5.1), read by the browser | `delta_papers` |
 | PAPER full record (paper page) | Doc store (§5.2), read by the browser | `delta_papers` |
 | PAPER ranking attributes | Feature store (§6), Worker hot set | `delta_papers` columns |
 | PAPER text index | Hashed postings packs + tails (§7) | `delta_fts` (FTS5) |
-| PAPER embedding | IVF index (§8) | `delta_vec_pack`, `delta_papers.vec_i8` |
+| PAPER embedding | IVF index (§8) | `delta_vec_pack`, `delta_papers.vec` |
 | CITATION | CSR graph (§9) | `delta_papers.refs_json` |
 | SIMILAR | Graph block `sim` section (§9) | — (computed at compaction) |
 | EXTERNAL_ID | ID map (§10) | `delta_papers.doi`, `arxiv_id`, `openalex_id` |
 | AUTHOR, VENUE, TOPIC | Entity blocks (§11) | — |
 | USER, LIBRARY, SAVED_SEARCH | — | D1 (§13) |
-| Budgets, events, deep runs | — | Durable Objects (§14), D1 |
+| Budgets, rate limits | — | Durable Object (§14) |
 
 ## 2. Segment layout and file budget (format v2, ≈ 1M papers)
 Format v2 (ADR-025) is designed around what [spike 02](spikes/spike-02-static-assets.md) measured on Workers Free: every `ASSETS.fetch` counts toward the **50-subrequest** cap, `Range` is ignored (each read costs the whole file), and receiving data costs **~1.5–2 ms CPU per MB**. Each file therefore has one reader: the **Worker** (W) reads only what candidate generation and ranking need, and the **browser** (B) reads everything used for display, which is free, unlimited and kept by the HTTP cache. Format v1 was never built.
@@ -46,13 +46,14 @@ path                                   content                                  
 -- Worker hot set: loaded lazily, once per isolate, cached by index_version
 /idx/v{N}/vec/centroids.bin            ~2,050 int8 centroids (1024-d) + ranges   1         ~2.1 MB   W
 /idx/v{N}/model/ltr.bin                GBDT model (flattened)                    1         <1 MB     W
-/idx/v{N}/feat/f{chunk:02}.bin         ranking features, 12 B/doc × 32,768       32        ~12 MB    W
+/idx/v{N}/feat/core.bin                year, flags, subfield, citations (§6)     1         ~4.2 MB   W
+/idx/v{N}/feat/impact.bin              only for two sort orders (§6)             1         ~2.1 MB   W
 -- Worker per-search reads
 /idx/v{N}/lex/h{pack:05}.bin           hashed packs: term directory + heads      ~3,900    ~250 MB   W
 /idx/v{N}/lex/t{file:04}.bin           long-list tails (~128 KB)                 ~1,200    ~150 MB   W
 /idx/v{N}/vec/k{cluster:04}.bin        1024-bit sign codes, ~488 docs (~62 KB)   ~2,050    ~128 MB   W
 -- Browser reads (and the separate rerank call, §5.1)
-/idx/v{N}/card/c{blk:05}.bin           result cards, 512 docs (~150 KB)          ~1,960    ~290 MB   B, W(rerank)
+/idx/v{N}/card/c{blk:05}.bin           result cards, 512 docs (~150 KB)          ~1,960    ~290 MB   B
 /idx/v{N}/docs/b{blk:05}.bin           full records, 512 docs                    ~1,960    ~750 MB   B
 /idx/v{N}/graph/g{blk:05}.bin          out + in + sim, 512 nodes                 ~1,960    ~200 MB   B, W(deep)
 /idx/v{N}/idmap/{hh}.bin               external id → doc id                      256       ~40 MB    W, B
@@ -63,23 +64,25 @@ TOTAL index ≈ 14,000 files, ≈ 1.9 GB  (+ SPA ≈ 60 files)  → headroom ≈
 ```
 The builder **MUST** fail the build if the total file count exceeds **19,000** or any file exceeds **20 MiB** (safety margins under 20,000 and 25 MiB).
 
-### 2.1 Per-search read budget (normative, Worker)
+### 2.1 Per-search read budget (normative)
+This table is the **Worker's** budget, used by the server fallback (`SEARCH_READ_LIMITS`). The browser has no CPU limit, so it has its own, larger budget (ADR-048): **≤ 38 reads and ≤ 3 MB**, with cluster files within 1.5 MB. Which clusters it opens is described in [06](06-search-ranking.md) §3.2.
+
 | Wave | Reads | Bytes | When |
 |---|---|---|---|
 | A | ≤ 12 hashed packs + 8–12 cluster files, ≤ 20 reads | ≤ 1.3 MB | always, in parallel with the query embedding and the D1 delta batch |
 | B | ≤ 2 tail files | ≤ 256 KB | only when early termination shows a tail could still change the top 300 |
 | Hot set | ≤ 4 files | ≤ 2.5 MB | only in a cold isolate (§2.3) |
 
-The Worker always probes the best 8 clusters and adds probes 9–12 while wave A stays within 20 reads and the cluster files within 0.75 MB; it knows every cluster file's size from `first_doc` before reading (`clusterFileBytes`). A standard search therefore makes **≤ 22 asset reads** and **≤ 1.6 MB** in **≤ 2 dependent waves**, leaving room under the 50-subrequest cap for AI, D1 and DO calls. Measured with dummy files of these sizes (spike 02b): **4 ms CPU p50, 5 ms max** for waves A + B.
+The server fallback always probes the best 8 clusters and adds probes 9–12 while wave A stays within 20 reads and the cluster files within 0.75 MB; it knows every cluster file's size from `first_doc` before reading (`clusterFileBytes`). A standard search therefore makes **≤ 22 asset reads** and **≤ 1.6 MB** in **≤ 2 dependent waves**, leaving room under the 50-subrequest cap for AI, D1 and DO calls. Measured with dummy files of these sizes (spike 02b): **4 ms CPU p50, 5 ms max** for waves A + B.
 
 ### 2.2 Doc-id order
 Doc ids are assigned **cluster-major**: papers are sorted by IVF cluster, then by year descending. Papers that are similar end up in the same card, doc and graph blocks, so a results page touches few blocks, and each cluster file covers one contiguous id range (stored in `centroids.bin`).
 
-### 2.3 Hot-set warm-up (normative)
-Loading the whole hot set (~15 MB at 1M papers) in one request would cost ~20–27 ms CPU (spike 02b). A new isolate therefore loads it in stages, each stage within one request's budget:
-1. First request: `centroids` and `ltr` (≤ 3 MB at 1M papers, ~0.2 MB for the 100k sample) plus the feature chunks of the current candidates, at most **2** chunks.
-2. Each later request loads at most **4** more missing chunks that its candidates need.
-Until a chunk is loaded, its documents get **missing** feature values. The GBDT's default-direction handling scores them, and the response carries `degraded:["warming"]`. Measured: a cold request loading 4 chunks plus a full search read pattern costs 9–10 ms CPU.
+### 2.3 Hot set (normative)
+An isolate reads each hot file once, **whole or not at all**, and keeps it (ADR-049). Results must never depend on which papers an isolate happens to know.
+- `GET /v1/search/embed` starts loading `feat/core.bin` in the background, so the rank request that follows usually finds it in memory and the load is not added to the ranking's CPU.
+- `POST /v1/search/rank` needs `feat/core.bin` and `model/ltr.bin`; only the sorts "influential now" and "seminal" need `feat/impact.bin`. The server fallback also loads `centroids`.
+- Concurrent requests share a load. If one fails, the response carries `degraded:["features"]` (no filters, no facets, missing feature values) and the next request tries again.
 
 ## 3. Conventions
 - Byte order: **little-endian**. Types: `u8, u16, u32, u64, i8, f16, f32`. `f16` is IEEE binary16, rounded to nearest-even from f32 (identical to numpy's `float32 → float16` cast; `@rpde/codecs` `f32ToF16`).
@@ -88,7 +91,7 @@ Until a chunk is loaded, its documents get **missing** feature values. The GBDT'
 - **Bit-packed blocks (BP128):** integers in groups of 128, each group prefixed with a `u8` bit width `b`, then `ceil(128·b/8)` bytes. The final partial group is varint-encoded.
 - **Delta coding:** sorted ID lists store `id[0]` and then the gaps `id[i]−id[i−1]`.
 - Strings: UTF-8, length-prefixed with `varint`. Text is NFC-normalised.
-- Compression: a whole payload **MAY** be raw-deflated (`flags.bit0`). Files the Worker reads (feature chunks, centroids, packs, tails, clusters) are stored raw: on Cloudflare, inflating a payload in JavaScript costs more CPU than receiving the extra bytes (Phase 2 exit profile: inflating two 384 KiB feature chunks was ~3 ms of a fresh isolate's first search). Only files the browser alone reads (suggest) deflate the whole payload. Block stores compress per record instead (§5). Writers and readers both use fflate (`@rpde/codecs` `deflateRecord` / `inflateRecord`) so rebuilds are byte-identical on any Node version; readers inflate into a buffer pre-sized from `raw_len`.
+- Compression: a whole payload **MAY** be raw-deflated (`flags.bit0`). Files the Worker reads (features, centroids, packs, tails, clusters) are stored raw: on Cloudflare, inflating a payload in JavaScript costs more CPU than receiving the extra bytes (Phase 2 exit profile: inflating two 384 KiB feature chunks was ~3 ms of a fresh isolate's first search). Only files the browser alone reads (suggest) deflate the whole payload. Block stores compress per record instead (§5). Writers and readers both use fflate (`@rpde/codecs` `deflateRecord` / `inflateRecord`) so rebuilds are byte-identical on any Node version; readers inflate into a buffer pre-sized from `raw_len`.
 - Checksum: xxHash32 (seed 0) of header bytes 0–23 followed by the payload as stored (compressed or not), so a flipped bit anywhere in the file is detected, before any inflate. Readers **MUST** reject a non-zero `reserved` field. Term hashes are xxHash64 (seed 0) of the term's UTF-8 bytes. Both are pure TypeScript in `@rpde/codecs`, checked against the official xxHash sanity vectors.
 
 ### 3.1 Common file header (32 bytes, every `.bin`)
@@ -125,8 +128,9 @@ Readers **MUST** reject unknown `magic` or a `format_version` greater than they 
               "k": 2049, "code_bits": 1024,
               "nprobe_default": 8, "nprobe_max": 12,
               "ann_10_in_100": 0.84, "ann_100_in_100": 0.59 },
-  "features": { "chunk_docs": 32768, "record_bytes": 12 },
+  "features": { "fields": ["…"], "subfields": ["…"], "subfield_fields": [17, 17, 26] },
   "ltr": { "model_version": "ltr-2026-12-26", "n_trees": 120, "features": ["…"] },
+  "prior": { "beta": 1 },   // optional: citation boost (§6.1)
   "files": { "count": 16012, "bytes": 2147483648, "sha256_tree": "…" }
 }
 ```
@@ -151,7 +155,7 @@ Everything a result card shows, and the text the cross-encoder scores.
 
 The `key` was added in Phase 1 (before any deploy): without it, a result list, reference list or citation list could only link to paper pages after reading each paper's doc block (~480 KB, mostly abstracts). It costs ~14 bytes per card. The builder fails if any paper has no key.
 
-Block ≈ 150 KB (measured: 167 KB for 512 recent arXiv papers). Cluster-major doc ids (§2.2) keep a results page to a few blocks. The separate rerank call ([06](06-search-ranking.md) §6) reads the cards of the top 25 in its own invocation.
+Block ≈ 150 KB (measured: 167 KB for 512 recent arXiv papers). Cluster-major doc ids (§2.2) keep a results page to a few blocks. For the rerank call ([06](06-search-ranking.md) §6) the browser sends the titles and snippets from these cards; the Worker does not read them.
 
 ### 5.2 Doc store (`docs/b{blk}.bin`, kind 1)
 The full record for the paper page.
@@ -171,24 +175,18 @@ The full record for the paper page.
 
 Typical block ≈ 400 KB (measured: 479 KB for 512 recent arXiv papers, whose abstracts run long; re-measured on the corpus in step 1.5).
 
-## 6. Feature store (`feat/f{chunk}.bin`, kind 18, Worker hot set)
-Chunk `c = doc_id >> 15` (32,768 docs). Payload = a packed array of **12-byte records**, viewed zero-copy as `Uint8Array`/`DataView`. It holds everything filters and LTR need, so ranking never touches text.
+## 6. Paper features (Worker hot set)
+Two files, one byte per document and column, whole columns one after another, stored raw. `item_count` is the number of documents.
 
-| Offset | Type | Feature |
-|---|---|---|
-| 0 | u8 | `year` − 1900 (0 = unknown) |
-| 1 | u8 | `field` index (dictionary in the manifest) |
-| 2 | u16 | `subfield` index |
-| 4 | u8 | `flags`: bit0 is_oa, bit1 retracted, bit2 has_abstract, bit3 preprint, bit4 survey-like title |
-| 5 | u8 | `cites_log` = round(16·log2(1+cited_by_total)) |
-| 6 | u8 | `velocity` = round(16·log2(1+cites_last_2y)) |
-| 7 | u8 | `citerank_p` (percentile ×255) |
-| 8 | u8 | `pagerank_p` (percentile ×255) |
-| 9 | u8 | `cite_pctl_age` (within year and field, ×255) |
-| 10 | u8 | `venue_prior` (quantised) |
-| 11 | u8 | reserved (0) |
+| File | Columns, in order |
+|---|---|
+| `feat/core.bin` (kind 19) | `year` − 1900 (0 = unknown) · `flags` (bit0 is_oa, bit1 retracted, bit2 has_abstract, bit3 preprint, bit4 survey-like title) · `subfield` index · `cites_log` = round(16·log2(1+cited_by_total)) |
+| `feat/impact.bin` (kind 20) | `velocity` = round(16·log2(1+cites_last_2y)) · `citerank_p` (percentile ×255) |
 
-The IVF cluster of a document is implied by its id range (§2.2, §8), so it is not stored. Filters are predicates over these records, with no per-document object allocation.
+A document's field follows from its subfield: `features.subfield_fields[subfield]` in the manifest. The builder refuses a corpus where one subfield lies in two fields, or with more than 256 subfields (there are 124). The pipeline still computes `pagerank_p`, `cite_pctl_age` and `venue_prior`, but they are not shipped, and no served ranker may use them. Kind 18 (12-byte records in chunks) is retired.
+
+### 6.1 Citation boost
+The boost (ADR-047) uses `cites_log` scaled to 16 levels, 0–15. Its strength is the manifest's `prior.beta`; an index without `prior` has no boost.
 
 ## 7. Inverted index
 
@@ -259,7 +257,7 @@ The early-termination test only applies once the top 300 is full. After an early
 ## 8. IVF vector index
 Amended by ADR-027 after the Phase 1 sample build measured the original layout (§8.1).
 - Model: **Qwen3-Embedding-0.6B** (`@cf/qwen/qwen3-embedding-0.6b`, 1024-d, L2-normalised), the bake-off winner (ADR-030). Papers are embedded without a prompt; queries with the instruction recorded in `vector.query_instruction`. The Worker uses the index's vectors only if `vector.model`, `dim` and `query_instruction` equal its own embedder (`apps/worker/src/embedder.ts`); otherwise it answers lexically with `degraded: ["dense"]`. Parity with the local GPU build is verified ([spike 05b](spikes/spike-05b-qwen3-parity.md); bge-m3 in [spike 05](spikes/spike-05-embedding-parity.md)).
-- **Clustering:** balanced spherical k-means on the **full** 1024-d vectors, ~488 docs per cluster (K ≈ N / 488: 213 for the 98,821-paper sample, ~2,050 at 1M). Clusters over 2× the mean size are split during build. Clusters are numbered along the first principal direction of the centroids, so neighbouring clusters share card, doc and graph blocks.
+- **Clustering:** balanced spherical k-means on the **full** 1024-d vectors, ~488 docs per cluster (K ≈ N / 488: 211 for the 98,821-paper sample after splitting, ~2,140 for the 1,044,636-paper corpus). K-means trains on 256 vectors per centroid and assigns every vector, reading the float16 file in blocks (ADR-037). Clusters over 2× the mean size are split during build. Clusters are numbered along the first principal direction of the centroids, so neighbouring clusters share card, doc and graph blocks.
 - **Centroids** (`vec/centroids.bin`, kind 8, hot set): `u32 K, u16 D, f16 scale[K], i8 C[K×D], u32 first_doc[K+1]`, symmetric int8 per centroid. `first_doc` gives each cluster's contiguous doc-id range (§2.2) and, through `clusterFileBytes(n)`, its file size.
 - **Cluster file** (`vec/k{c}.bin`, kind 9), ~62 KB at 488 docs, stored uncompressed and read as a zero-copy view:
 ```
@@ -310,9 +308,11 @@ section OUT:  u32 off[n+1]; per node: varint count, BP128 delta-coded ascending 
 section IN:   u32 off[n+1]; per node: varint count, BP128 delta-coded ascending doc_ids, u8 in-score[count] (citerank_p of the citing paper)
 section SIM:  u32 off[n+1]; per node: varint count, count × (u32 doc_id, u8 score, u8 components: cocite, coupling, emb_sim as 3 × 2-bit buckets + 2 spare), best first
 ```
-Only **in-corpus** edges are stored. External reference counts live in the doc store. Readers: the browser (paper page, graph view, "similar papers") and DeepSearchDO steps (citation expansion), never the standard search path.
+Only **in-corpus** edges are stored. External reference counts live in the doc store. Readers: the browser (paper page, graph view, "similar papers") and Deep Search, also in the browser (citation expansion), never the standard search path.
 
 ## 10. ID map (`idmap/{hh}.bin`, kind 11)
+`idmap/recent-arxiv.bin` has the same layout and holds only the arXiv ids submitted in the build month and the three months before it, so the daily ingest can skip known papers with one small read (ADR-040).
+
 Key = `xxhash64("doi:" + lower(doi))` (a `https://doi.org/` or `doi:` prefix is removed first), `"arxiv:" + lower(id_without_version)`, `"oa:W" + n`, or `"s2:" + corpus_id` (Semantic Scholar; LitSearch papers that have no other id). Every id a paper has is indexed. The paper's **public key** (`paperKey` in `@rpde/index-format`, stored on its card) is the first of OpenAlex, arXiv, DOI and S2 it has; `parsePaperKey` maps a public key, or a pasted `W…` id, DOI or DOI URL, back to its id-map key. Bucket = high byte of the hash (256 files). Payload: sorted `u64 key[]`, then `u32 doc_id[]`. Lookup is a binary search. Collisions are verified against the doc record.
 
 ## 11. Entities (authors, topics, venues)
@@ -321,6 +321,8 @@ Key = `xxhash64("doi:" + lower(doi))` (a `https://doi.org/` or `doi:` prefix is 
 - Author external IDs (OpenAlex A-ids) → entity IDs through the same ID-map mechanism (`"oa:A" + n`).
 
 ## 12. Suggest (`suggest/{prefix}.bin`, kind 12)
+**Not used yet:** the builder writes these files (papers only), but the web app has no autocomplete.
+
 Partitioned by the first 2 normalised characters (≈ 260 files, merging rare prefixes). Entries are sorted by weight descending, ties by label: `(label string, kind u8 [paper|author|topic|venue], ref u32, weight u16)`. Up to 2,000 per file; the payload is raw-deflated. The browser filters by the full typed prefix.
 
 ## 13. D1 schema (`rpde-db`, mutable data only)
@@ -333,8 +335,7 @@ CREATE TABLE delta_papers (
   authors       TEXT NOT NULL DEFAULT '',       -- space-joined names; FTS5 external content reads it by name (ADR-022)
   year          INTEGER, pub_date TEXT, field INTEGER, subfield INTEGER, flags INTEGER NOT NULL DEFAULT 0,
   refs_json     TEXT,                           -- base doc ids this paper cites (resolved at ingest)
-  vec_bin       BLOB,                           -- 128 bytes
-  vec_i8        BLOB,                           -- 128 bytes (D' = 128) + 2-byte f16 scale
+  vec           TEXT,                           -- base64 float16 LE, 1,024 values; NULL = not embedded yet (ADR-040)
   embed_model   TEXT,
   source        TEXT NOT NULL,                  -- arxiv|openalex
   source_updated_at TEXT NOT NULL,
@@ -342,7 +343,7 @@ CREATE TABLE delta_papers (
 );
 CREATE UNIQUE INDEX ux_delta_doi   ON delta_papers(doi)      WHERE doi IS NOT NULL;
 CREATE UNIQUE INDEX ux_delta_arxiv ON delta_papers(arxiv_id) WHERE arxiv_id IS NOT NULL;
-CREATE INDEX ix_delta_embed ON delta_papers(id) WHERE vec_bin IS NULL;
+CREATE INDEX ix_delta_embed ON delta_papers(id) WHERE vec IS NULL;
 
 CREATE VIRTUAL TABLE delta_fts USING fts5(
   title, abstract, authors,
@@ -353,14 +354,13 @@ CREATE VIRTUAL TABLE delta_fts USING fts5(
 -- Every delta_fts column must exist by name in delta_papers: remote D1 rejects every MATCH otherwise
 -- (spike 03; enforced by a schema test).
 
--- Packed delta vectors: one row per chunk of ≤ 8,192 papers, rebuilt by the daily cron after embedding.
--- A search reads 1–2 rows here instead of one row per delta paper (ADR-022).
+-- Sign codes of embedded delta papers, one row per 1,024 provisional ids (ADR-022, ADR-040).
+-- recs: 176-character records, base64 of u32 LE (id - 2^31) + 128 code bytes, appended with ||.
 CREATE TABLE delta_vec_pack (
-  chunk      INTEGER PRIMARY KEY,
-  first_id   INTEGER NOT NULL,
-  ids        BLOB NOT NULL,               -- u32 LE doc ids (low 31 bits), count = length/4
-  bins       BLOB NOT NULL,               -- count × 128 bytes, same order as ids (≤ 1 MiB, D1 row limit 2 MB)
-  built_at   TEXT NOT NULL
+  chunk INTEGER PRIMARY KEY,
+  n     INTEGER NOT NULL,
+  model TEXT NOT NULL,
+  recs  TEXT NOT NULL
 );
 
 CREATE TABLE ingest_state (source TEXT PRIMARY KEY, watermark TEXT NOT NULL, cursor TEXT, updated_at TEXT NOT NULL);
@@ -372,7 +372,7 @@ CREATE TABLE delta_stats (k TEXT PRIMARY KEY, v INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE query_embed_cache (key TEXT PRIMARY KEY, vec BLOB NOT NULL, created INTEGER NOT NULL) WITHOUT ROWID;
 CREATE INDEX ix_query_embed_created ON query_embed_cache(created);
 
--- ===== users =====
+-- ===== users (planned: these tables exist but nothing uses them yet) =====
 CREATE TABLE users (
   id TEXT PRIMARY KEY,                        -- uuid v7
   github_id INTEGER UNIQUE NOT NULL, login TEXT NOT NULL, display_name TEXT,
@@ -402,6 +402,7 @@ CREATE TABLE saved_searches (
   query TEXT NOT NULL, filters_json TEXT, feed_token TEXT UNIQUE NOT NULL,   -- for private RSS URL
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
+-- unused: Deep Search keeps its state in the page (ADR-043)
 CREATE TABLE deep_runs (
   id TEXT PRIMARY KEY, user_id TEXT, mode TEXT NOT NULL CHECK (mode IN ('deep','ask')),
   question TEXT NOT NULL, status TEXT NOT NULL, result_json TEXT,
@@ -413,9 +414,7 @@ CREATE TABLE deep_runs (
 ## 14. Durable Object storage
 | DO | Tables (SQLite) | Key |
 |---|---|---|
-| `BudgetDO` (singleton `"global"`) | `budget(day, bucket, used, cap)`, `quota(day, subject, feature, used)`, `rate(subject, window_start, count)` | Atomic reserve/reconcile. Rows older than 7 days are purged by an alarm. |
-| `DeepSearchDO` (per run) | `state(k, v)`, `candidates(doc_key, score, judged, reason)`, `events(seq, json)` | Alarm-driven steps. The final result is copied to D1 `deep_runs`. |
-| `EventDO` (4 shards by hash of `query_hash`) | `impr(day, qh, doc_key, pos, n)`, `click(day, qh, doc_key, pos, n)`, `queries(day, qh, text_sample, n)` | Aggregates only, no raw per-user logs. Pulled weekly by CI via an admin endpoint. |
+| `BudgetDO` (singleton `"global"`) | `spend(day, bucket, used)`, `nonces(n, exp)`, `rates(subject, until, n)` | Atomic reserve/reconcile. Expired nonces and windows are purged by an alarm, old days on the first charge of a new day. |
 
 ## 15. Size and write-budget math (summary)
 | Item | Estimate | Budget |

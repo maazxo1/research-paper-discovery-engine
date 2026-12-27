@@ -1,13 +1,15 @@
 /**
  * Which embedding model the Worker uses for queries, and whether a deployed index was built
- * with it (ADR-009 as amended by ADR-030). No imports, so Node-side test tooling can read it.
+ * with it (ADR-009 as amended by ADR-030). Imports only constants, so Node-side test tooling can
+ * read it.
  *
  * Papers are embedded once on the local GPU without a prompt; queries go to Workers AI as
  * `queries` with the instruction below. Spike 05b measured local ↔ Workers AI parity at
  * cosine ≥ 0.9967 (papers) and ≥ 0.9995 (queries).
  */
+import { MODELS } from "./ai/models.js";
 
-export const EMBED_MODEL = "@cf/qwen/qwen3-embedding-0.6b";
+export const EMBED_MODEL = MODELS.embed;
 export const EMBED_DIM = 1024;
 
 /**
@@ -30,6 +32,12 @@ const INSTRUCTION_TOKENS = 32;
  */
 export function queryReserve(text: string): number {
   return ((INSTRUCTION_TOKENS + Math.ceil(text.length / 2)) * NEURONS_PER_M_TOKENS) / 1e6;
+}
+
+/** Neurons to reserve before embedding papers: at most one token per three characters. */
+export function documentReserve(texts: readonly string[]): number {
+  const chars = texts.reduce((s, t) => s + t.length, 0);
+  return ((chars / 3) * NEURONS_PER_M_TOKENS) / 1e6;
 }
 
 /** The manifest fields that identify the embedding space of the paper vectors. */

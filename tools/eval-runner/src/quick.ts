@@ -15,6 +15,7 @@ import {
   fuse,
   type LexicalResult,
   type PoolEntry,
+  type RetrievalBudget,
   retrieve,
 } from "@rpde/search";
 
@@ -38,11 +39,12 @@ export async function quickSearch(
   plan: Plan,
   vector: Float32Array | null,
   pool: AccumulatorPool,
+  budget: RetrievalBudget = BROWSER_BUDGET,
 ): Promise<QuickRun> {
   const t0 = performance.now();
   const accumulator = pool.acquire();
   const r = await retrieve(base, handle, plan, {
-    budget: BROWSER_BUDGET,
+    budget,
     vector: Promise.resolve(plan.denseText.length === 0 ? null : vector),
     centroids: async () => hot.centroids,
     accumulator,

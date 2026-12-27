@@ -10,7 +10,9 @@
   // Static assets: the SPA and the index (doc 03 §5, doc 04 §2). Asset requests are free and
   // never invoke the Worker; only /v1/* runs the Worker first (ADR-025).
   "assets": {
-    "directory": "./public",
+    // The assembled site: app plus index. Never ./public, which has no index: deploying that
+    // took search down on 2026-12-26. Deploy with `pnpm deploy:site` (doc 09 §4).
+    "directory": "./.deploy-site",
     "binding": "ASSETS",
     "run_worker_first": ["/v1/*"],
     "not_found_handling": "single-page-application"
@@ -23,10 +25,20 @@
       "migrations_dir": "migrations"
     }
   ],
-  // Workers AI: query embeddings (bge-m3), metered by BudgetDO (doc 06 §10).
+  // Workers AI: query and new-paper embeddings, reranking (src/ai/models.ts), metered by BudgetDO (doc 06 §10).
   "ai": { "binding": "AI" },
   // SQLite-backed Durable Objects are the only kind Workers Free allows (doc 09).
   "durable_objects": { "bindings": [{ "name": "BUDGET", "class_name": "BudgetDO" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["BudgetDO"] }],
-  "vars": { "ENVIRONMENT": "development" }
+  // Requests to /v1/* per visitor (src/http/protect.ts, ADR-045). The id only has to be unique
+  // within the account.
+  "ratelimits": [
+    { "name": "RATE_LIMIT", "namespace_id": "4501", "simple": { "limit": 300, "period": 60 } }
+  ],
+  // Daily new papers (ADR-040): one small step per run; idle runs cost one D1 row.
+  "triggers": { "crons": ["*/2 * * * *"] },
+  // `pnpm dev` overrides this with "development".
+  // DELTA_SEARCH_ENABLED "1": searches include the daily new papers (ADR-050). Off until ranking
+  // has CPU to spare on slow servers; they are still collected, for the weekly update (ADR-056).
+  "vars": { "ENVIRONMENT": "production", "DELTA_SEARCH_ENABLED": "0" }
 }

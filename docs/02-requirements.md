@@ -80,22 +80,22 @@ Full-text indexing beyond a small optional subset, non-English UI, user-uploaded
 | NFR-1 | **Cost** | **$0/month.** Free tiers only, no payment method. Limits fail closed into documented degradations. |
 | NFR-2 | Latency: search | Server p95 ≤ 600 ms (standard), p95 ≤ 400 ms (quick) |
 | NFR-3 | Latency: paper page | Time-to-content p95 ≤ 800 ms (static fetches) |
-| NFR-4 | CPU | Worker `cpuTime` p99 ≤ 9 ms (Free limit 10 ms) |
+| NFR-4 | CPU | Worker `cpuTime` median ≤ 5 ms and p90 ≤ 9 ms per endpoint, and no request stopped (Free limit 10 ms, with room for infrequent overruns; ADR-055) |
 | NFR-5 | Deep Search | First results streamed ≤ 8 s, complete ≤ 60 s |
 | NFR-6 | Quality | Hybrid + LTR beats the BM25F baseline on LitSearch Recall@20 and nDCG@10 by a statistically significant margin (target ≥ +15 pts R@20) |
 | NFR-7 | ANN quality | IVF 10@100 ≥ 0.80 vs exact search (held-out paper queries); gold-paper recall vs exact dense search reported on LitSearch (ADR-027) |
-| NFR-8 | Freshness | New arXiv papers searchable ≤ 24 h after announcement |
+| NFR-8 | Freshness | New arXiv papers collected daily and searchable after the next weekly update (Phase 4). The earlier target, ≤ 24 h, needs daily papers in searches, which is off for CPU reasons (ADR-056) |
 | NFR-9 | Capacity | ≥ 40k searches/day and ≥ 1,000 reranked searches/day within the free limits |
 | NFR-10 | Availability | Search 99.5% (7-day). Static browsing keeps working when the Worker quota is exhausted. |
 | NFR-11 | Security | OWASP ASVS L1 baseline ([13](13-engineering-standards.md) §8) |
 | NFR-12 | Privacy | No per-user raw query logs. Export and delete supported. |
 | NFR-13 | Accessibility | WCAG 2.2 AA |
-| NFR-14 | Reproducibility | Every index version is rebuildable from pinned inputs (HF revisions + git SHA) |
+| NFR-14 | Reproducibility | Every index version is rebuildable from pinned inputs (stored pipeline output + git SHA) |
 | NFR-15 | Maintainability | Standards in [13](13-engineering-standards.md), with CI gates |
 
 ## 6. Constraints
 - Cloudflare Workers Free: 100k requests/day, 10 ms CPU/invocation, 20k static files × 25 MiB, D1 100k writes/day, Workers AI 10k neurons/day ([03](03-architecture.md) §3).
-- Free external compute only: the developer's machine (incl. its RTX 4060 GPU), GitHub Actions (public repo), Hugging Face.
+- Free external compute only: the developer's machine (incl. its RTX 4060 GPU), GitHub Actions (public repo) and releases (private data repo).
 - Data licensing ([05](05-data-pipeline.md) §9).
 
 ## 7. Acceptance criteria (course demo)

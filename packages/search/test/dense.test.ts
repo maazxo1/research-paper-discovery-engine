@@ -180,6 +180,19 @@ describe("probe budgets", () => {
     });
     expect(tight.clusters).toEqual(order.slice(0, 4));
   });
+
+  it("opens a cluster past the minimum only while it is close enough to the nearest", () => {
+    const open = { minProbes: 2, maxProbes: 12, maxReads: 12, maxBytes: 1e9 };
+    const cents = { ...parityCents, scale: parityCents.scale.map((x) => x / 4) };
+    const s = centroidScores(cents, q);
+    const far = [...s].sort((a, b) => b - a).map((x) => 1 - x);
+    // Just enough slack to reach the fifth cluster and no further.
+    const slack = ((far[4] as number) + 1e-9) / (far[0] as number) - 1;
+    expect(chooseProbes(cents, q, { ...open, slack }).clusters).toEqual(order.slice(0, 5));
+    expect(chooseProbes(cents, q, { ...open, slack: 0 }).clusters).toEqual(order.slice(0, 2));
+    expect(chooseProbes(cents, q, open).clusters).toEqual(order.slice(0, 12));
+    expect(chooseProbes(cents, q, { ...open, slack: 1e6 }).clusters).toHaveLength(12);
+  });
 });
 
 describe("searchDense", () => {
