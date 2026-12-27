@@ -4,7 +4,7 @@
  * the base index's own scorer, so the scores compare directly with the base candidates'.
  *
  * Cost control: the pack list is re-read at most every 10 minutes, one request loads at most
- * two packs (newest first), and only the newest MAX_PACKS are searched.
+ * one pack (newest first), and only the newest MAX_PACKS are searched.
  */
 import { CODE_BYTES } from "@rpde/index-format";
 import { TopK } from "@rpde/ranking";
@@ -14,7 +14,7 @@ import { EMBED_MODEL } from "../embedder.js";
 /** New papers one search may add to the vector list. */
 export const DELTA_DENSE_TOP = 20;
 export const MAX_PACKS = 12;
-export const LOADS_PER_REQUEST = 2;
+export const LOADS_PER_REQUEST = 1;
 const TTL_MS = 10 * 60_000;
 const RECORD_CHARS = 176;
 const RECORD_BYTES = 4 + CODE_BYTES;

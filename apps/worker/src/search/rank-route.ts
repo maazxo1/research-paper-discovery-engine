@@ -37,11 +37,30 @@ export const CLIENT_DEGRADED = [
   "navigational",
 ] as const;
 
+/**
+ * A list of at most `max` numbers that all pass `ok`. One plain loop: a schema per number cost
+ * about a fifth of a ranking request's CPU, for the 1,400 numbers a body may hold (ADR-055).
+ */
+const numbers = (max: number, ok: (x: number) => boolean, message: string) =>
+  z.custom<number[]>((xs) => {
+    if (!Array.isArray(xs) || xs.length > max) return false;
+    for (let i = 0; i < xs.length; i++) {
+      const x: unknown = xs[i];
+      if (typeof x !== "number" || !ok(x)) return false;
+    }
+    return true;
+  }, message);
+
+const isId = (x: number): boolean => Number.isSafeInteger(x) && x >= 0;
+const isTitleHits = (x: number): boolean => Number.isInteger(x) && x >= 0 && x <= 255;
+const isNewPaperId = (x: number): boolean =>
+  Number.isInteger(x) && x >= DELTA_ID_BASE && x < 2 * DELTA_ID_BASE;
+
 const ids = (max: number, name: string) =>
-  z.array(z.int().check(z.nonnegative())).check(z.maxLength(max, `${name}: at most ${max} ids`));
+  numbers(max, isId, `${name}: at most ${max} ids, all whole numbers from 0`);
 
 const scores = (max: number, name: string) =>
-  z.array(z.number()).check(z.maxLength(max, `${name}: at most ${max} scores`));
+  numbers(max, Number.isFinite, `${name}: at most ${max} scores, all numbers`);
 
 const Body = z.strictObject({
   /** The index version the candidates come from: doc ids are only meaningful within it. */
@@ -51,17 +70,21 @@ const Body = z.strictObject({
   /** The engines' scores and title hits, aligned with `lex` / `dense` (learned ranker). */
   lex_scores: z.optional(scores(BROWSER_FILTERED_BUDGET.lexK, "lex_scores")),
   lex_title_hits: z.optional(
-    z
-      .array(z.int().check(z.nonnegative(), z.lte(255)))
-      .check(z.maxLength(BROWSER_FILTERED_BUDGET.lexK)),
+    numbers(
+      BROWSER_FILTERED_BUDGET.lexK,
+      isTitleHits,
+      `lex_title_hits: at most ${BROWSER_FILTERED_BUDGET.lexK} counts from 0 to 255`,
+    ),
   ),
   dense_scores: z.optional(scores(BROWSER_FILTERED_BUDGET.denseTop, "dense_scores")),
   /** New papers near the query, as `/embed` returned them (ADR-040). */
   delta_dense: z.optional(
     z.strictObject({
-      ids: z
-        .array(z.int().check(z.gte(DELTA_ID_BASE), z.lt(2 * DELTA_ID_BASE)))
-        .check(z.maxLength(DELTA_DENSE_TOP)),
+      ids: numbers(
+        DELTA_DENSE_TOP,
+        isNewPaperId,
+        `delta_dense.ids: at most ${DELTA_DENSE_TOP} ids of new papers`,
+      ),
       scores: scores(DELTA_DENSE_TOP, "delta_dense.scores"),
     }),
   ),

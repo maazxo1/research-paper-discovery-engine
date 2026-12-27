@@ -30,7 +30,7 @@
 | Resource | Free limit | Our allocation |
 |---|---|---|
 | Worker requests | 100,000/day | ≤ 45k searches (two requests each, three with reranking) + headroom |
-| Worker CPU | 10 ms/invocation (I/O wait excluded) | Search path target ≤ 8 ms p99 ([06](06-search-ranking.md) §9) |
+| Worker CPU | 10 ms/invocation (I/O wait excluded) | Median ≤ 5 ms and p90 ≤ 9 ms per endpoint, none stopped ([06](06-search-ranking.md) §9, ADR-055) |
 | Subrequests | **50 per invocation, and asset reads count** (spike 02) | ≤ 30 asset reads + ≤ 3 AI + 1 D1 + 1 DO per search (ADR-025, proposed) |
 | Static assets | 20,000 files/version, 25 MiB/file, requests free and unlimited | ~19k files, ~1.9 GB index + SPA ([04](04-storage-and-index-format.md) §2) |
 | D1 | 5 GB total, **5M rows read/day**, **100k rows written/day** | Writes: delta ≤ 20k/day (3 rows/paper measured), users/libraries ≤ 5k/day (planned). Reads: ≤ 60 rows/search average via packed vectors, a match guard and edge caching (ADR-022). |

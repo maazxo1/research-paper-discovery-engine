@@ -72,7 +72,7 @@ Query embedding (Workers AI, budget bucket `embed_query`) → float query agains
 Included in searches only with `DELTA_SEARCH_ENABLED=1` (ADR-050).
 
 1. **Keywords** (`/rank`): FTS5 MATCH on any query word except filler words, ordered by `bm25(delta_fts, 3.0, 1.0, 0.5)`, top 50. Only ids and fields are read; the cards follow for the new papers on the page shown (ADR-050). A match enters the fusion only if the paper contains every such word or is also in the merged vector list, because this list's best paper is fused beside the base index's best.
-2. **Vectors** (`/embed`, ADR-040): the packed sign codes are kept in memory per isolate (list re-read every 10 minutes, at most two packs loaded per request, newest first) and scanned with the base index's scorer (§3.2). The 20 nearest go to the browser with the query vector, come back in the `/rank` body, and are merged into the vector list by score, after filters. The list keeps its length, so a new paper enters only by beating a base candidate.
+2. **Vectors** (`/embed`, ADR-040): the packed sign codes are kept in memory per isolate (list re-read every 10 minutes, at most one pack loaded per request, newest first) and scanned with the base index's scorer (§3.2). The 20 nearest go to the browser with the query vector, come back in the `/rank` body, and are merged into the vector list by score, after filters. The list keeps its length, so a new paper enters only by beating a base candidate.
 
 **Read budget (ADR-022).** D1 Free allows 5M rows read/day, and D1 counts every row a query touches. Target: **≤ 60 rows read per search on average** (60k searches ≈ 3.6M). Measured in [spike 03](spikes/spike-03-d1-fts5.md): an FTS5 MATCH reads about 2 rows per matching paper. Controls:
 - **Match guard:** before step 1, estimate delta matches as `df_base(term) / N_base × N_delta` using the base index statistics (free, already loaded). If the estimate exceeds 150, check only the 20 new papers nearest to the query vector for every word of the query (ADR-054). A match still needs a place in the merged vector list. Without a query vector, skip the step (`degraded:["delta_lexical"]`).
@@ -151,7 +151,7 @@ Spike 08 measured the full in-Worker search on Cloudflare at ~15–20 ms CPU p50
 
 The browser budget is exactly the configuration evaluated on LitSearch (row C0), so moving retrieval did not change result quality: the evaluation runner calls the same `retrieve()` with `BROWSER_BUDGET` and its rankings are identical. `SERVER_BUDGET` is smaller because `GET /v1/search` still runs under the 10 ms limit; its cost is measured and reported, not gated.
 
-**Worker CPU per search (ADR-031 gate: p99 ≤ 9 ms each, zero failures over 400 searches):**
+**Worker CPU per search (rule of ADR-055: median ≤ 5 ms, p90 ≤ 9 ms, none stopped, not slower than the live version):**
 | Request | Work | I/O |
 |---|---|---|
 | `GET /v1/search/embed` | parse, BudgetDO reserve, cache lookup, base64 encode | 1 AI call or 1 D1 read, 1 DO call |

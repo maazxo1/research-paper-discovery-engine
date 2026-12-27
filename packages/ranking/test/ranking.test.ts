@@ -112,6 +112,32 @@ describe("GBDT (LightGBM semantics)", () => {
     expect(visited).toBe(3);
   });
 
+  it("batch scoring equals single scoring for every kind of split and value", () => {
+    const value = fc.oneof(
+      fc.double({ noNaN: false }),
+      fc.constantFrom(0, -0, Number.NaN, 1e-35, -1e-35, 1e-34, 0.5, 2),
+    );
+    fc.assert(
+      fc.property(
+        fc.array(fc.tuple(value, value), { minLength: 1, maxLength: 20 }),
+        fc.tuple(...[0, 1].map(() => fc.constantFrom(0, 1, 2))),
+        fc.tuple(...[0, 1].map(() => fc.constantFrom(0, 1))),
+        fc.constantFrom(-1, 0, 0.5),
+        (rows, missing, defaults, cut) => {
+          const f: FlatForest = {
+            ...forest,
+            missing: Uint8Array.from([...missing, 0, 0, 0]),
+            defaultLeft: Uint8Array.from([...defaults, 0, 0, 0]),
+            threshold: Float64Array.from([cut, 2, 0, 0, 0]),
+          };
+          const out = new Float64Array(rows.length);
+          predictBatch(f, Float64Array.from(rows.flat()), rows.length, out);
+          expect(Array.from(out)).toEqual(rows.map((r) => predict(f, r)));
+        },
+      ),
+    );
+  });
+
   it("contributions plus bias sum to the prediction (Saabas)", () => {
     fc.assert(
       fc.property(

@@ -241,5 +241,34 @@
   },
   "failures": {},
   "errors": {}
+ },
+ {
+  "version": "all start-up searches run, about 550 new papers in searches (failed, rolled back)",
+  "searches": 600,
+  "endpoints": {
+   "embed": {
+    "n": 451,
+    "p50": 2,
+    "p90": 4,
+    "p99": 16,
+    "max": 31
+   },
+   "rank": {
+    "n": 190,
+    "p50": 5,
+    "p90": 8,
+    "p99": 13,
+    "max": 20
+   },
+   "rerank": {
+    "n": 204,
+    "p50": 2,
+    "p90": 4,
+    "p99": 5,
+    "max": 12
+   }
+  },
+  "failures": {},
+  "errors": {}
  }
 ]

@@ -80,7 +80,7 @@ Full-text indexing beyond a small optional subset, non-English UI, user-uploaded
 | NFR-1 | **Cost** | **$0/month.** Free tiers only, no payment method. Limits fail closed into documented degradations. |
 | NFR-2 | Latency: search | Server p95 ≤ 600 ms (standard), p95 ≤ 400 ms (quick) |
 | NFR-3 | Latency: paper page | Time-to-content p95 ≤ 800 ms (static fetches) |
-| NFR-4 | CPU | Worker `cpuTime` p99 ≤ 9 ms (Free limit 10 ms) |
+| NFR-4 | CPU | Worker `cpuTime` median ≤ 5 ms and p90 ≤ 9 ms per endpoint, and no request stopped (Free limit 10 ms, with room for infrequent overruns; ADR-055) |
 | NFR-5 | Deep Search | First results streamed ≤ 8 s, complete ≤ 60 s |
 | NFR-6 | Quality | Hybrid + LTR beats the BM25F baseline on LitSearch Recall@20 and nDCG@10 by a statistically significant margin (target ≥ +15 pts R@20) |
 | NFR-7 | ANN quality | IVF 10@100 ≥ 0.80 vs exact search (held-out paper queries); gold-paper recall vs exact dense search reported on LitSearch (ADR-027) |

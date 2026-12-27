@@ -72,19 +72,32 @@ export function predictBatch(
   out: Float64Array,
 ): number {
   let visited = 0;
-  const { roots, feature, nFeatures } = f;
+  const { roots, feature, nFeatures, threshold, left, right, defaultLeft, missing, value } = f;
+  const nTrees = roots.length;
   for (let d = 0; d < count; d++) {
     const off = d * nFeatures;
     let sum = 0;
-    for (let t = 0; t < roots.length; t++) {
+    for (let t = 0; t < nTrees; t++) {
       let n = roots[t] as number;
       let feat = feature[n] as number;
       while (feat >= 0) {
         visited++;
-        n = next(f, n, xs[off + feat] as number);
+        // `next`, written out: a call per node costs most of the time until V8 has optimised
+        // it, and a new isolate ranks its first searches before that. A test compares the two.
+        const v = xs[off + feat] as number;
+        const mt = missing[n] as number;
+        let goLeft: boolean;
+        if (Number.isNaN(v)) {
+          goLeft = mt === MissingType.none ? 0 <= (threshold[n] as number) : defaultLeft[n] === 1;
+        } else if (mt === MissingType.zero && Math.abs(v) <= ZERO_THRESHOLD) {
+          goLeft = defaultLeft[n] === 1;
+        } else {
+          goLeft = v <= (threshold[n] as number);
+        }
+        n = (goLeft ? left[n] : right[n]) as number;
         feat = feature[n] as number;
       }
-      sum += f.value[n] as number;
+      sum += value[n] as number;
     }
     out[d] = sum;
   }

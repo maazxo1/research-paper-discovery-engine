@@ -68,7 +68,7 @@ Scheduled workflows run only from `main`. The browser tests (`pnpm --filter @rpd
 | Search server latency p95 (standard) | ≤ 600 ms | 7 days |
 | Paper page (static) p95 time-to-content | ≤ 800 ms | measured by Playwright in CI |
 | Fresh papers searchable | ≤ 24 h after arXiv announcement | daily |
-| Worker CPU p99 | ≤ 9 ms | 7 days |
+| Worker CPU per endpoint | median ≤ 5 ms, p90 ≤ 9 ms, none stopped (ADR-055) | 7 days |
 
 ## 7. Runbooks
 | Situation | Action |

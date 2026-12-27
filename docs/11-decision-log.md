@@ -68,6 +68,7 @@
 | 052 | The files every isolate needs are packed into the Worker | Accepted |
 | 053 | The warm-up runs whole searches, on the real index | Accepted |
 | 054 | Common words are looked up only in the new papers near the query | Accepted |
+| 055 | The CPU pass rule follows Cloudflare's own, and versions are compared side by side | Accepted |
 
 ---
 
@@ -568,7 +569,7 @@
 - **Rejected:** *fewer features per paper* (the four columns are all used by filters, facets or the ranker); *a cron that keeps isolates warm* (Cloudflare chooses where isolates run).
 
 ## ADR-053: The warm-up runs whole searches, on the real index
-- **Status:** Accepted · 2026-12-27 (replaces the made-up model and data of ADR-051). It passed the live gate.
+- **Status:** Accepted · 2026-12-27 (replaces the made-up model and data of ADR-051). Its first form passed the live gate of the time (p99 ≤ 9 ms); the corrected form failed it (below). ADR-055 replaces that gate.
 - **Context:** With ADR-050 to 052 live, embed took 1 ms at the median and rank 3–4 ms, with a p99 of 6 ms in one run and 11 ms in the next. Timed on the dev PC as complete requests in a fresh process, the first rank request still cost 13 ms, the second 5 ms, and later ones 1.6 ms. ADR-051 had warmed the ranking functions one by one, but not the code around them: request handling, middleware, body reading, building the response and signing the rerank token.
 - **Decision:** `warmUp` sends 24 made-up searches (embed, then rank) through the app's own `fetch`, on the index and ranker packed into the Worker (ADR-052). They differ in query class, filters, page size and `explain`. Global scope forbids I/O and random values, so the request is a plain object, there is no reranking key in the environment, and token signing is run by itself with a fixed nonce. Half of the searches include new papers, answered by a stand-in for D1. Without packed files (tests, local development) nothing is warmed.
 - **Evidence** (dev PC, median of 9–12 fresh processes, whole request in Node):
@@ -591,6 +592,7 @@
   **Passed.** Both runs count together, because ADR-052's version had passed one run and failed the next: 197 rank samples, none above 8 ms.
 - **With new papers** (424 in D1, 600 searches): embed 1 / **9** / 12 (434), rank 3 / 6 / 10 (186), rerank 1 / 2 / 4 (206), 0 failed. It passes, with nothing to spare on embed, whose work grows with the new papers: each isolate decodes and scores their codes. So the codes are now decoded by the runtime (`Uint8Array.fromBase64`) and the start-up searches run the embed route as well. With 6,144 new papers on the dev PC, the first embed request of a process went from 6.3 to 2.9 ms and the second from 7.4 to 4.3 ms.
 - **Correction (27 December):** global scope also refuses to create a `Response`, which local development without packed files did not show. In the versions measured above, the start-up searches therefore stopped inside the first one, so those numbers are real but come from a partial warm-up. A stand-in now replaces `Response` while the searches run. `/v1/health` reports `start_up_searches`, and a deploy is rolled back if it is 0. In the packed build all 24 complete.
+- **Failed with that correction** (27 December, about 550 new papers, 600 searches): embed 2 / **16** / 31 (451), rank 5 / **13** / 20 (190), rerank 2 / 5 / 12 (204), 0 failed searches. Every endpoint took about twice as long, also rerank, whose code had not changed. Rolled back to the version of runs 1 and 2, with new papers off.
 - **Consequences:** + no ranking code changed, so results are the same. + a change to the route is warmed without touching the warm-up. − the start-up searches must not reach anything global scope forbids; a test checks random values, timers and warnings. − start-up grows by about 45 ms of its 1 second.
 
 ## ADR-054: Common words are looked up only in the new papers near the query
@@ -600,6 +602,22 @@
 - **Decision:** above the guard, only the 20 new papers nearest to the query vector are checked for every word of the query. The reads no longer depend on the size of the delta. Such a paper joins the keyword list only if it also has a place in the merged vector list: in a common query, having every word is weak evidence, and nothing here has been tested for letting many new papers onto the first page.
 - **Consequences:** + a new paper's exact title finds it by words and by meaning. + the guard no longer turns the feature off as papers arrive. − for common words, a new paper that vector search does not find stays out. − without a query vector (budget used up, `GET /v1/search`) the step is still skipped.
 - **Rejected:** *every word, over all new papers* (cheap now, but reads grow with the delta, and a common query could fill a page with new papers); *a higher guard* (at 1,200 rows a search, 4,000 searches use up the day).
+
+## ADR-055: The CPU pass rule follows Cloudflare's own, and versions are compared side by side
+- **Status:** Accepted · 2026-12-27, by the project owner. Replaces the gate of ADR-031 ("p99 ≤ 9 ms on embed and rank"). Written before any run judged by it.
+- **Context:** Versions with the same ranking code passed the old gate in one run and failed it in the next. Three reasons:
+  1. *The gate rested on one or two requests.* `wrangler tail` drops events above about one a second: 190 of 600 rank requests were reported, so p99 was the second-slowest. A version with exactly 1% of its requests over the limit passes such a test 43% of the time.
+  2. *Runs at different times are not comparable.* In the last failed run every endpoint took about twice as long, also rerank, whose code had not changed. Cloudflare says that shared servers vary and that reruns land on the same machines ([post](https://blog.cloudflare.com/unpacking-cloudflare-workers-cpu-performance-benchmarks/)).
+  3. *It measured something Cloudflare does not enforce.* The limit tolerates infrequent overruns ([limits](https://developers.cloudflare.com/workers/platform/limits/#cpu-time)) and lets unused CPU time roll over ([metrics](https://developers.cloudflare.com/workers/observability/metrics-and-analytics/)). In an independent test a Worker with a 16 ms *median* ran for 4 minutes before it was stopped ([measurements](https://dev.to/devopsdaily/cloudflare-workers-free-plan-limits-measured-1phj)). In our live runs of the 1M index, none of about 6,200 reported requests was stopped.
+- **Decision:** a version may serve visitors when, on each of embed, rank and rerank:
+  1. no request was stopped (error 1102, `exceededCpu`) or failed, and no search failed, over every request sent, including 5 minutes of steady load;
+  2. median ≤ 5 ms and p90 ≤ 9 ms, on at least 300 reported requests;
+  3. median and p90 are at most 1 ms above the live version's, measured in the same minutes (Cloudflare reports whole milliseconds).
+
+  p99 is still reported. The candidate is deployed at 0% of traffic and reached with the [version override](https://developers.cloudflare.com/workers/versions-and-deployments/version-overrides/) header, so visitors never get an untested version. Tool: `probe:split --compare <live>,<candidate>`; the rule is `tools/eval-runner/src/cpu-gate.ts`.
+- **This is looser than the old gate, and was changed after a failure.** The version rolled back on 27 December (p99 16 and 13 ms) meets rule 2, and nothing of it was stopped. The old limit was our own margin, not Cloudflare's; the results under it stay in the record.
+- **Consequences:** + a result no longer depends on the hour. + a real slowdown is still caught, by rule 3. − rare slow requests are accepted. − a comparison takes about 15 to 30 minutes.
+- **Tried, and dropped:** a compact node layout for tree scoring, scored tree by tree. Same scores, no faster than the plain loop.
 
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).

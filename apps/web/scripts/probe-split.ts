@@ -13,6 +13,11 @@
  * Writes docs/results/cloudflare-exit-check.{md,json}. Cost: one query embedding per new query
  * (~0.03–0.05 neurons; repeats are served from the Worker's embedding cache).
  *
+ * `--compare <live>,<candidate>` judges a candidate version by the rule of ADR-055 instead: both
+ * versions must be in the current deployment (the candidate at 0% of traffic), searches
+ * alternate between them, and the result is written to docs/results/cpu-compare.json only.
+ * Use `--gap-ms`: the tail drops events above about one a second.
+ *
  * `--rerank` also sends the refinement request the page sends after its first results, with the
  * same titles and snippets (~0.9 neurons each). The Worker allows 30 a minute per client, so a
  * search that comes sooner than that after the last refinement goes without one. A refinement
@@ -21,6 +26,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { cpuGate, type VersionRun } from "@rpde/eval-runner/cpu-gate";
 import { type Dist, dist } from "@rpde/eval-runner/json-stream";
 import { loadProbeQueries, type ProbeQuery } from "@rpde/eval-runner/queries";
 import {
@@ -53,6 +59,8 @@ interface Call {
 }
 
 interface Sample {
+  /** The Worker version asked for (`--compare`). */
+  readonly version: string | null;
   readonly pass: number;
   readonly kind: ProbeQuery["kind"];
   readonly q: string;
@@ -84,6 +92,10 @@ async function main(): Promise<void> {
       /** Pause between searches: wrangler tail samples events when requests come back to back. */
       "gap-ms": { type: "string", default: "0" },
       rerank: { type: "boolean", default: false },
+      /** Seconds between two refinements (visitors have 1,000 a day). */
+      "rerank-every-ms": { type: "string", default: String(RERANK_EVERY_MS) },
+      compare: { type: "string" },
+      worker: { type: "string", default: "rpde" },
       /** "Show ranking details", which the page has off by default. */
       details: { type: "boolean", default: false },
     },
@@ -93,6 +105,11 @@ async function main(): Promise<void> {
   const passes = Number(values.passes);
   const gap = Number(values["gap-ms"]);
   const work = await loadProbeQueries(resolve(values.in), Number(values.n));
+  const versions = values.compare?.split(",") ?? [];
+  if (values.compare !== undefined && versions.length !== 2) {
+    throw new Error("--compare needs two version ids: <live>,<candidate>");
+  }
+  let version: string | null = null;
 
   // One index client for the whole run, as in one browser tab (manifest and centroids are
   // read once). Node has no HTTP cache, so every search downloads its packs and clusters.
@@ -102,7 +119,11 @@ async function main(): Promise<void> {
   const recorded = async (input: unknown, init?: RequestInit): Promise<Response> => {
     const path = String(input);
     const t0 = performance.now();
-    const res = await fetch(base + path, init);
+    const headers = new Headers(init?.headers);
+    if (version !== null) {
+      headers.set("cloudflare-workers-version-overrides", `${values.worker}="${version}"`);
+    }
+    const res = await fetch(base + path, { ...init, headers });
     let failure: string | null = null;
     if (!res.ok) {
       const text = await res.clone().text();
@@ -151,7 +172,9 @@ async function main(): Promise<void> {
   const samples: Sample[] = [];
   let lastRerank = Number.NEGATIVE_INFINITY;
   for (let pass = 1; pass <= passes; pass++) {
-    for (const w of work) {
+    for (const [i, w] of work.entries()) {
+      // Every query goes to both versions over two passes, and neighbours in time to different ones.
+      version = versions[(i + pass) % 2] ?? null;
       calls = [];
       fallback = false;
       const query = toApiQuery({ q: w.q, ...(values.details ? { explain: true } : {}) });
@@ -165,7 +188,11 @@ async function main(): Promise<void> {
       }
       const ms = performance.now() - t0; // the first results: refinement comes after them
       let refined: Rerank | null = null;
-      if (values.rerank && r !== null && performance.now() - lastRerank >= RERANK_EVERY_MS) {
+      if (
+        values.rerank &&
+        r !== null &&
+        performance.now() - lastRerank >= Number(values["rerank-every-ms"])
+      ) {
         lastRerank = performance.now();
         try {
           refined = await rerank(r);
@@ -175,6 +202,7 @@ async function main(): Promise<void> {
       }
       const stats = (r as { stats?: { reads?: number; bytes?: number } } | null)?.stats;
       samples.push({
+        version,
         pass,
         kind: w.kind,
         q: w.q,
@@ -194,10 +222,73 @@ async function main(): Promise<void> {
   await sleep(10_000); // tail events arrive a few seconds after the response
   stopTail(tail.proc);
 
+  if (values.compare !== undefined) {
+    const [live, candidate] = versions as [string, string];
+    await compare(live, candidate, samples, tail.events);
+    return;
+  }
   const summary = summarize(base, samples, tail.events, passes, gap, values.rerank, values.details);
   await writeReport(summary);
   console.log(JSON.stringify(summary.gates));
   if (!Object.values(summary.gates).every((g) => g.pass)) process.exitCode = 1;
+}
+
+/** One version's share of a `--compare` run. Its CPU comes from the events that name it. */
+function versionRun(id: string, samples: readonly Sample[], events: readonly TailEvent[]) {
+  const own = samples.filter((s) => s.version === id);
+  const calls = own.flatMap((s) => s.calls);
+  const evs = events.filter((e) => e.scriptVersion?.id === id);
+  const at = (p: Endpoint) => evs.filter((e) => tailPath(e) === p);
+  const asked = ENDPOINTS.filter((p) => calls.some((c) => c.path === p));
+  const cpuOf = (xs: readonly TailEvent[]) =>
+    dist(xs.map((e) => e.cpuTime).filter((x): x is number => typeof x === "number"));
+  const failures = calls.filter((c) => c.failure !== null);
+  const bad = asked.flatMap(at).filter((e) => (e.outcome ?? "ok") !== "ok");
+  const run: VersionRun = {
+    cpu: Object.fromEntries(asked.map((p) => [p, cpuOf(at(p))])),
+    stopped: Math.max(failures.length, bad.length),
+    failedSearches: own.filter((s) => s.error !== null || s.fallback).length,
+  };
+  return {
+    id,
+    searches: own.length,
+    ...run,
+    requests: Object.fromEntries(asked.map((p) => [p, calls.filter((c) => c.path === p).length])),
+    data_centres: count(asked.flatMap(at), (e) => e.event?.request?.cf?.colo ?? "unknown"),
+    fresh_isolates: cpuOf(asked.flatMap(at).filter(isFreshIsolate)),
+    failures: count(failures, (c) => `${c.path} ${c.failure}`),
+    errors: count(own, (s) => s.error),
+    degraded: count(
+      own.flatMap((s) => s.degraded),
+      (d) => d,
+    ),
+  };
+}
+
+async function compare(
+  liveId: string,
+  candidateId: string,
+  samples: readonly Sample[],
+  events: readonly TailEvent[],
+): Promise<void> {
+  const live = versionRun(liveId, samples, events);
+  const candidate = versionRun(candidateId, samples, events);
+  const gate = cpuGate(candidate, live);
+  const out = { when: new Date().toISOString(), live, candidate, gate };
+  await writeFile(join(REPO, "docs/results/cpu-compare.json"), `${JSON.stringify(out, null, 1)}\n`);
+  for (const v of [live, candidate]) {
+    console.log(`${v === live ? "live     " : "candidate"} ${v.id}  ${v.searches} searches`);
+    for (const [p, d] of Object.entries(v.cpu)) {
+      console.log(`  ${p}: ${fmt(d, " ms")} of ${v.requests[p]} requests`);
+    }
+    console.log(
+      `  ${list(v.data_centres)}; failures ${list(v.failures)}; errors ${list(v.errors)}`,
+    );
+  }
+  for (const c of gate.checks) {
+    console.log(`${c.pass ? "pass" : "FAIL"}  ${c.name}: ${c.value} (${c.limit})`);
+  }
+  if (!gate.pass) process.exitCode = 1;
 }
 
 type Summary = ReturnType<typeof summarize>;

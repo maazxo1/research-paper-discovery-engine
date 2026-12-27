@@ -13,7 +13,14 @@ export interface TailEvent {
   readonly wallTime?: number;
   /** "ok", or e.g. "exceededCpu" / "exception" / "canceled". */
   readonly outcome?: string;
-  readonly event?: { readonly request?: { readonly url?: string; readonly method?: string } };
+  readonly scriptVersion?: { readonly id?: string };
+  readonly event?: {
+    readonly request?: {
+      readonly url?: string;
+      readonly method?: string;
+      readonly cf?: { readonly colo?: string };
+    };
+  };
   readonly logs?: readonly { readonly message?: readonly unknown[] }[];
 }
 
@@ -31,11 +38,15 @@ export interface Tail {
 /** Starts `wrangler tail <worker>` in `workerDir` (where its wrangler config is). */
 export function startTail(workerDir: string, worker = "rpde"): Tail {
   const events: TailEvent[] = [];
-  const proc = spawn("npx", ["wrangler", "tail", worker, "--format", "json"], {
-    cwd: workerDir,
-    shell: process.platform === "win32",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
+  const proc = spawn(
+    "npx",
+    ["wrangler", "tail", worker, "--format", "json", "--method", "GET", "--method", "POST"],
+    {
+      cwd: workerDir,
+      shell: process.platform === "win32",
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
   let buf = "";
   proc.stdout?.setEncoding("utf8");
   proc.stdout?.on("data", (chunk: string) => {
