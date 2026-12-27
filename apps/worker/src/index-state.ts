@@ -51,11 +51,13 @@ export function bundledFirst(
  * Opens the index while the Worker starts, when its files are packed in (ADR-052). Reading 4 MB
  * from the static assets cost the first searches of an isolate 13–21 ms of their 10 ms.
  * Must stay free of I/O: global scope allows none, so only packed files may be touched.
+ * Null when nothing is packed (tests, local development).
  */
-export async function preloadIndex(): Promise<void> {
-  if (Object.keys(BUNDLED).length === 0) return;
-  const { hot } = await getIndex(workerEnv as Env);
-  await Promise.all([hot.loadFeatures(), hot.loadModel()]);
+export async function preloadIndex(): Promise<IndexState | null> {
+  if (Object.keys(BUNDLED).length === 0) return null;
+  const idx = await getIndex(workerEnv as Env);
+  await Promise.all([idx.hot.loadFeatures(), idx.hot.loadModel()]);
+  return idx;
 }
 
 export function getIndex(env: Env): Promise<IndexState> {

@@ -76,9 +76,6 @@ const Body = z.strictObject({
 });
 export type RankBody = z.infer<typeof Body>;
 
-/** The body check alone, for the warm-up. */
-export const parseRankBody = (json: unknown): RankBody => Body.parse(json);
-
 export async function readRankBody(c: Ctx, v: number, nDocs: number): Promise<RankBody> {
   const data = await readJson(c.req, Body, MAX_BODY_BYTES);
   if (data.v !== v) {

@@ -1,9 +1,27 @@
-import { expect, it } from "vitest";
-import { parseRankBody, signalsOf } from "../src/search/rank-route.js";
-import { warmUp } from "../src/search/warm-up.js";
+import { env } from "cloudflare:test";
+import { expect, it, vi } from "vitest";
+import { app } from "../src/index.js";
+import { getIndex } from "../src/index-state.js";
+import { WARM_UP_ROUNDS, warmUp } from "../src/search/warm-up.js";
 
-it("the start-up warm-up runs the real ranking path to the end", () => {
-  // 8 rounds of a full pool: a change that makes a round fail or skip shows here, because in
-  // production a failed warm-up is only logged.
-  expect(warmUp({ parse: parseRankBody, signalsOf })).toBe(8 * 200);
+it("the start-up searches run the real rank route to the end, without I/O or random values", async () => {
+  const { handle, hot } = await getIndex(env);
+  await Promise.all([hot.loadFeatures(), hot.loadModel()]);
+  // Global scope forbids these. In production a failed warm-up is only logged, so a change
+  // that starts to need one, or makes a search fail, has to show here.
+  const random = vi.spyOn(crypto, "getRandomValues");
+  const uuid = vi.spyOn(crypto, "randomUUID");
+  const timer = vi.spyOn(globalThis, "setTimeout");
+  const warned = vi.spyOn(console, "warn");
+  try {
+    const answered = await warmUp({
+      fetch: app.fetch,
+      indexVersion: handle.v,
+      nDocs: handle.manifest.corpus.n_docs,
+    });
+    expect(answered).toBe(WARM_UP_ROUNDS);
+    for (const spy of [random, uuid, timer, warned]) expect(spy).not.toHaveBeenCalled();
+  } finally {
+    vi.restoreAllMocks();
+  }
 });

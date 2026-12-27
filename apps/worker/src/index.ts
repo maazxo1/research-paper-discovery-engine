@@ -8,7 +8,7 @@ import { scheduled } from "./ingest/scheduled.js";
 import { getPaper } from "./routes/papers.js";
 import { getStatus } from "./routes/status.js";
 import { embedRoute } from "./search/embed-route.js";
-import { parseRankBody, rankRoute, signalsOf } from "./search/rank-route.js";
+import { rankRoute } from "./search/rank-route.js";
 import { rerankRoute } from "./search/rerank-route.js";
 import { type SearchDeps, searchRoute } from "./search/route.js";
 import { warmUp } from "./search/warm-up.js";
@@ -23,6 +23,8 @@ type AppEnv = { Bindings: Env; Variables: { requestId: string } };
  * apart from warm (doc 08: cold vs warm isolates).
  */
 let served = 0;
+/** True while the start-up searches run; they are not requests. */
+let starting = true;
 
 /** Production wiring; tests pass their own dependencies (e.g. a deterministic embedder). */
 export const PROD_DEPS: SearchDeps = { embedder: workersAiEmbedder };
@@ -35,7 +37,7 @@ export function createApp(deps: SearchDeps = PROD_DEPS): Hono<AppEnv> {
     const incoming = c.req.header("x-request-id");
     const requestId = incoming && /^[\w-]{8,64}$/.test(incoming) ? incoming : crypto.randomUUID();
     c.set("requestId", requestId);
-    if (served++ === 0) {
+    if (!starting && served++ === 0) {
       console.log(JSON.stringify({ msg: "isolate_start", request_id: requestId }));
     }
     await next();
@@ -111,11 +113,15 @@ export function createApp(deps: SearchDeps = PROD_DEPS): Hono<AppEnv> {
 export const app = createApp();
 
 try {
-  warmUp({ parse: parseRankBody, signalsOf });
-  await preloadIndex();
+  const idx = await preloadIndex();
+  if (idx !== null) {
+    const { v, manifest } = idx.handle;
+    await warmUp({ fetch: app.fetch, indexVersion: v, nDocs: manifest.corpus.n_docs });
+  }
 } catch (e) {
   // Only optimisations: without them the first searches of an isolate cost more CPU.
   console.warn(JSON.stringify({ level: "warn", msg: "start-up work failed", error: String(e) }));
 }
+starting = false;
 
 export default { fetch: app.fetch, scheduled } satisfies ExportedHandler<Env>;

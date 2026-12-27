@@ -535,7 +535,7 @@
 - **Lesson:** a load test must include every data source that will be filled in production.
 
 ## ADR-051: The Worker warms its ranking code while it starts
-- **Status:** Accepted · 2026-12-26. The effect on Cloudflare is recorded in ADR-050's follow-up measurement.
+- **Status:** Accepted · 2026-12-26; the warm-up's inputs were replaced by ADR-053. Live results are in ADR-052.
 - **Context:** With new papers out of the searches (ADR-050), embed met the CPU gate in a live sample, but some rank requests still took 11–12 ms. Timed on the dev PC with the real model and 1M feature file, the first ranking of a fresh process costs 12–17 ms and every later one 1–2 ms. Three parts make up nearly all of the first one: scoring 200 papers with 79 trees (6.6 ms), parsing the query (4.2 ms) and checking the request body (3.4 ms). It is the price of running JavaScript that is not compiled yet. A site with few visitors runs mostly on new isolates.
 - **Decision:** `search/warm-up.ts` runs the real functions 8 times on made-up data in global scope. [Cloudflare allows 1 second](https://developers.cloudflare.com/workers/platform/limits/#worker-startup-time) for that, separately from the 10 ms of a request. If it throws, the Worker starts anyway and logs it.
 - **Evidence:** first ranking 12–17 ms → 1.2–1.5 ms on the dev PC, for about 30 ms of start-up.
@@ -561,6 +561,22 @@
   Cloudflare reports only some of the requests (n). The packed version passed its first run, but with 82 rank samples the p99 is the second-highest value, so the same version was measured again. The second run failed. **Together the two runs do not show that rank stays under 9 ms, so the version was rolled back.** Embed and rerank pass. No request was stopped by Cloudflare in any run.
 - **Next:** lower the ordinary cost of a rank request (median 3–4 ms on Cloudflare, about 1 ms of it accounted for by the ranking code timed on the dev PC).
 - **Rejected:** *fewer features per paper* (the four columns are all used by filters, facets or the ranker); *a cron that keeps isolates warm* (Cloudflare chooses where isolates run).
+
+## ADR-053: The warm-up runs whole searches, on the real index
+- **Status:** Accepted · 2026-12-27 (replaces the made-up model and data of ADR-051). The live gate decides whether it is enough.
+- **Context:** With ADR-050 to 052 live, embed took 1 ms at the median and rank 3–4 ms, with a p99 of 6 ms in one run and 11 ms in the next. Timed on the dev PC as complete requests in a fresh process, the first rank request still cost 13 ms, the second 5 ms, and later ones 1.6 ms. ADR-051 had warmed the ranking functions one by one, but not the code around them: request handling, middleware, body reading, building the response and signing the rerank token.
+- **Decision:** `warmUp` sends 20 made-up searches through the app's own `fetch`, on the index and ranker packed into the Worker (ADR-052). They differ in query class, filters, page size and `explain`. Global scope forbids I/O and random values, so the request is a plain object, there is no reranking key in the environment, and token signing is run by itself with a fixed nonce. Without packed files (tests, local development) nothing is warmed.
+- **Evidence** (dev PC, median of 9–12 fresh processes, whole request in Node):
+
+| Warm-up | Start-up | 1st request | 2nd | 3rd | 60th |
+|---|---|---|---|---|---|
+| ADR-051 | 51 ms | 12.9 ms | 4.9 ms | 3.6 ms | 1.6 ms |
+| 8 whole searches | 76 ms | 7.6 ms | 2.4 ms | 2.3 ms | 1.5 ms |
+| **20** | 95 ms | 5.5 ms | 2.1 ms | 2.0 ms | 1.7 ms |
+| 40 | 117 ms | 5.8 ms | 2.0 ms | 1.9 ms | 1.6 ms |
+| 100 | 180 ms | 5.3 ms | 2.2 ms | 1.8 ms | 1.5 ms |
+
+- **Consequences:** + no ranking code changed, so results are the same. + a change to the route is warmed without touching the warm-up. − the start-up searches must not reach anything global scope forbids; a test checks random values, timers and warnings. − start-up grows by about 45 ms of its 1 second.
 
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).
