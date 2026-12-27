@@ -183,7 +183,7 @@ Two files, one byte per document and column, whole columns one after another, st
 | `feat/core.bin` (kind 19) | `year` − 1900 (0 = unknown) · `flags` (bit0 is_oa, bit1 retracted, bit2 has_abstract, bit3 preprint, bit4 survey-like title) · `subfield` index · `cites_log` = round(16·log2(1+cited_by_total)) |
 | `feat/impact.bin` (kind 20) | `velocity` = round(16·log2(1+cites_last_2y)) · `citerank_p` (percentile ×255) |
 
-A document's field follows from its subfield: `features.subfield_fields[subfield]` in the manifest. The builder refuses a corpus where one subfield lies in two fields, or with more than 256 subfields (there are 124). The pipeline still computes `pagerank_p`, `cite_pctl_age` and `venue_prior`, but they are not shipped, and no served ranker may use them. Kind 18 (12-byte records in chunks) is retired.
+A document's field follows from its subfield: `features.subfield_fields[subfield]` in the manifest. A subfield entry is therefore a (field, subfield) pair: a name used in two fields has two entries, and papers with a field but no subfield get an entry with an empty name. The pipeline keeps the 255 most frequent pairs (there are 124), and the builder refuses an entry with two fields. The pipeline still computes `pagerank_p`, `cite_pctl_age` and `venue_prior`, but they are not shipped, and no served ranker may use them. Kind 18 (12-byte records in chunks) is retired.
 
 ### 6.1 Citation boost
 The boost (ADR-047) uses `cites_log` scaled to 16 levels, 0–15. Its strength is the manifest's `prior.beta`; an index without `prior` has no boost.

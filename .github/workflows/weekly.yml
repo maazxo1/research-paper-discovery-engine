@@ -58,7 +58,11 @@ jobs:
           [ -n "$GH_REPO" ] && [ "$GH_REPO" != "$GITHUB_REPOSITORY" ]
           [ "$(gh repo view "$GH_REPO" --json visibility --jq .visibility)" = PRIVATE ]
           live=$(curl -fsS "$SITE_URL/idx/manifest.json" | jq -er .index_version)
-          echo "NEXT=$((live + 1))" >> "$GITHUB_ENV"
+          # Browsers cache /idx/vN forever, so a number may never name two builds: not after a
+          # rollback, and not when a failed run is repeated (ADR-061).
+          next=$((1000 + 10 * GITHUB_RUN_NUMBER + GITHUB_RUN_ATTEMPT))
+          [ "$GITHUB_RUN_ATTEMPT" -lt 10 ] && [ "$next" -gt "$live" ]
+          echo "NEXT=$next" >> "$GITHUB_ENV"
           mkdir -p state out/live
           gh release download "index-v$live" --dir state
           cat state/state.tar.part-* | tar -x -C out/live
@@ -83,6 +87,11 @@ jobs:
             --index-version "$NEXT" --snapshot "weekly-$(date -u +%F)"
       - name: Quality gate
         run: uv run --project pipeline --no-sync rpde weekly check --base out/live --out out/next --site out/site
+      - name: Free the space of finished inputs
+        # The runner promises 14 GB. What stays in out/next is stored after the deploy.
+        run: |
+          rm -r out/live out/next/arrays out/next/docs.parquet out/next/graph.parquet
+          df -h .
       - name: Assemble the site
         run: |
           pnpm --filter @rpde/web build

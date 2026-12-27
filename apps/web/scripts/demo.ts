@@ -55,9 +55,9 @@ export const STEPS: readonly Step[] = [
   },
   {
     name: "operators",
-    q: 'title:"graph neural networks" year:2019..2022',
-    title: "How Powerful Are Graph Neural Networks?",
-    within: 10,
+    q: "author:hinton year:2014..2017 distillation",
+    title: "Distilling the Knowledge in a Neural Network",
+    within: 3,
   },
   { name: "retracted", path: "/p/doi:10.1002/jgt.22177", text: "has been retracted" },
 ];

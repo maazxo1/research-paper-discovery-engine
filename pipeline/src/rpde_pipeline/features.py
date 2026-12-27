@@ -215,6 +215,31 @@ def _dictionary(corpus: pa.Table, column: str, limit: int) -> tuple[list[str], I
     return ["", *(values[c] for c in ranked)], index[codes]
 
 
+def _topics(corpus: pa.Table) -> tuple[list[str], I64, list[str], I64]:
+    """Field and subfield names, and each row's index into them.
+
+    The index stores a paper's field only through its subfield (doc 04 §4), so a subfield
+    entry is a (field, subfield) pair: the same name under two fields is two entries, and a
+    field whose papers have no subfield gets an entry with an empty name. Entry 0 is a paper
+    with neither; pairs beyond one byte, the rarest, join it.
+    """
+    fields, field = _dictionary(corpus, "field_name", 256)
+    names, sub = _codes(corpus, "subfield_name")
+    pairs, row_pair, counts = np.unique(
+        field * len(names) + sub, return_inverse=True, return_counts=True
+    )
+    labels = [(names[p % len(names)], fields[p // len(names)]) for p in pairs.tolist()]
+    ranked = sorted(
+        (i for i, label in enumerate(labels) if any(label)),
+        key=lambda i: (-counts[i], labels[i]),
+    )[: 256 - 1]
+    index = np.zeros(len(labels), dtype=np.int64)
+    index[ranked] = np.arange(1, len(ranked) + 1)
+    subfield = index[row_pair]
+    field[subfield == 0] = 0
+    return fields, field, ["", *(labels[i][0] for i in ranked)], subfield
+
+
 def _venue_prior(venues: list[str], codes: I64, cited: I64) -> U8:
     """Percentile of the venue's mean log-citations (venues with >= MIN_VENUE_PAPERS papers;
     128 for the others). Spellings that differ only in case are one venue."""
@@ -264,8 +289,7 @@ def compute(corpus: pa.Table, edges: tuple[I64, I64], as_of_year: int) -> Featur
     cited = _ints(corpus, "cited_by")
     # LitSearch papers OpenAlex did not match have no count of their own.
     cited = np.where(cited > 0, cited, np.bincount(dst, minlength=n))
-    fields, field = _dictionary(corpus, "field_name", 256)
-    subfields, subfield = _dictionary(corpus, "subfield_name", 65536)
+    fields, field, subfields, subfield = _topics(corpus)
     venues, venue_codes = _codes(corpus, "venue")
 
     return FeatureTable(

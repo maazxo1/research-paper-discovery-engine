@@ -704,3 +704,31 @@
 - **Change before the live run, 2026-12-27:** a 15-second try from the owner's connection (about 6.5 MB/s) timed out on index files, because two searches a second download about that much. One file at a time took 0.1 to 0.8 s, so the line was the limit and not the site. The live run therefore reads the index files from an identical copy on disk (`--files`) and sends only the server requests to the live site. It tests the Worker, D1 and Workers AI under load, not Cloudflare's file delivery. The limits stay the same.
 - **Live result, 2026-12-27** (`load-live.json`): 1,200 searches, none failed and none degraded. Later searches: p50 617 ms, p95 809 ms, without file downloads. Rank: p95 51 ms. **It misses the same line: query vectors have a p95 of 726 ms against 600.** The load is not the cause: twelve new queries sent one at a time to the idle site took 0.53 to 0.69 s, of which 0.43 to 0.58 s was spent on the server waiting for the model. Repeated queries come from the cache in 0.1 s.
 - **Consequence:** the limit of NFR-2 is missed for the vector of a new query, at any load, and the model's answer time is not ours to change. The page already shows keyword results first when the vector is late (ADR-031). The limit is not raised; the miss is stated in doc 02 and the report.
+
+## ADR-061: The weekly merge fits GitHub's machine at 1M papers
+
+- **Status:** Accepted, 2026-12-27. Answers the open points of ADR-042 on memory, time and files. It has still not run on GitHub.
+- **Context:** The merge had only been rehearsed on the 98,821-paper sample. GitHub's free machine has 16 GB of memory, 14 GB of disk, 4 cores and no GPU, and stops a job after 6 hours. Our targets, set in the plan: 12 GB, 12 GB, 4 hours, under 19,000 files.
+- **Method:** `tools/rehearse-weekly.py` runs the workflow's own commands on the full corpus and the papers waiting in the live D1. It starts from only the files a data release would hold, on four cores, without the GPU, and samples the memory of all processes four times a second. It never writes to D1 and does not deploy.
+- **Result** (`weekly-rehearsal.json`), after the fixes below:
+
+| Step | Time | Peak memory |
+|---|---|---|
+| Merge 672 papers | 64 s | 7.2 GB |
+| Clusters, features, similar papers | 477 s | 8.7 GB |
+| Index build | 815 s | 2.0 GB |
+| Quality gate | 10 s | 0.9 GB |
+| Assemble the site | 10 s | under 0.1 GB |
+| **Total** | **23 min** | **8.7 GB** |
+
+  Disk peaked at 9.7 GB, and the site has 15,921 files. LitSearch R@20 went from 0.546 to 0.550 and nDCG@10 from 0.354 to 0.351, inside the allowed 0.02. In the built site, 30 of 30 randomly drawn new papers came first for their own title. This PC's cores and disk differ from GitHub's, so the times are a guide.
+- **What it found, and the fixes:**
+  1. *The build crashed.* A new arXiv paper has arXiv's field but takes its subfield from OpenAlex, so "Mathematics" could get "Artificial Intelligence" (171 of the first 648 papers). The index stores a field through its subfield and refused. Field and subfield are now merged as one value, and the dictionary numbers (field, subfield) pairs, which also covers papers with only a field and names used in two fields. The numbers of the live index do not change.
+  2. *The quality gate had no reference* for the 1M index and would have stopped with an error. `rpde weekly reference` has now been run on it.
+  3. *Memory was 12.5 GB*, because converting the k-means sample held four copies of it. It is converted in blocks now; every output file is identical.
+  4. *A version number could name two builds.* "Live + 1" repeats after a rollback, and browsers cache `/idx/vN` forever. The number now comes from the workflow run and attempt.
+  5. *Disk:* the workflow deletes finished inputs before the deploy step.
+- **Vector drift:** none can build up, because every merge clusters all vectors again. The planned weekly drift check is dropped; the build gate (10@100 of at least 0.80, now 0.929) already covers it.
+- **How long the file limit lasts:** about 13.5 files are added per 1,000 papers (three block files per 512 papers, one cluster per 460, 5.4 word packs). The 3,160 files left hold about 235,000 papers: some 42 weeks of arXiv papers alone (5,600 a week), or 22 weeks if the 5,000 journal papers a week are all used. Before then, the 1,047 autocomplete files can be merged into fewer and abstracts stored 1,024 to a file, which frees about 1,800 files. After that the collection needs a cap.
+- **Not covered:** the purge, the intake, the release upload and the deploy itself. The first two were rehearsed on the sample (ADR-042).
+- **Backlog:** collection started at 28 November, so about four weeks of papers arrive at once. The `embed_delta` budget (900 neurons a day) embeds about 1,600 papers a day and about 800 new ones appear, so the backlog clears in roughly four weeks. Each merge takes what is ready.
