@@ -78,7 +78,7 @@ test("a run from the results page: early list, grades, reasons, and still there 
   await expect(rows.first()).toContainText("Strong match");
   await expect(rows.first()).toContainText("Trains on whole documents.");
   await expectSound(page);
-  await page.screenshot({ path: info.outputPath("deep.png"), fullPage: true });
+  if (!process.env.CI) await page.screenshot({ path: info.outputPath("deep.png"), fullPage: true });
 
   await rows.first().getByRole("link").first().click();
   await expect(page).toHaveURL(/\/p\//);

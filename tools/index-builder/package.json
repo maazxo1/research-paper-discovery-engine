@@ -8,6 +8,9 @@
     ".": "./src/build.ts",
     "./fixture": "./test/fixture.ts",
     "./lexical": "./src/lexical.ts",
+    "./lexical-build": "./src/lexical-build.ts",
+    "./spill": "./src/spill.ts",
+    "./stores": "./src/stores.ts",
     "./load": "./src/load.ts",
     "./npy": "./src/npy.ts"
   },

@@ -61,10 +61,11 @@ test("a visitor saves papers, sorts them, takes notes and exports them", async (
     client: document.documentElement.clientWidth,
   }));
   expect(scroll, "page overflows horizontally").toBeLessThanOrEqual(client);
-  await page.screenshot({
-    path: `test-results/library-${test.info().project.name}.png`,
-    fullPage: true,
-  });
+  if (!process.env.CI)
+    await page.screenshot({
+      path: `test-results/library-${test.info().project.name}.png`,
+      fullPage: true,
+    });
   const axe = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
     .analyze();

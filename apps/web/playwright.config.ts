@@ -15,6 +15,8 @@ export default defineConfig({
   fullyParallel: true,
   // One local Worker serves every test; more browsers at once only starve it as it starts.
   workers: 3,
+  // Full-page pictures, for the author to look at, are only taken outside CI: a slow runner
+  // needs over 30 s for one.
   reporter: [["list"]],
   use: { baseURL: `http://localhost:${PORT}`, trace: "retain-on-failure" },
   projects: [

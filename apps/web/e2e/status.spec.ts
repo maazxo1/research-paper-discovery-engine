@@ -31,7 +31,8 @@ test("the footer leads to the data sources and their terms", async ({ page }, in
   }
   await expect(page.getByText("The index holds 600 papers")).toBeVisible();
   await expectSound(page);
-  await page.screenshot({ path: info.outputPath("data-sources.png"), fullPage: true });
+  if (!process.env.CI)
+    await page.screenshot({ path: info.outputPath("data-sources.png"), fullPage: true });
 });
 
 test("the status page asks for its token, refuses a wrong one and forgets it", async ({
@@ -50,7 +51,8 @@ test("the status page asks for its token, refuses a wrong one and forgets it", a
   await expect(page.getByText("Refining results")).toBeVisible();
   await expect(page.getByText("Has not run yet.")).toBeVisible();
   await expectSound(page);
-  await page.screenshot({ path: info.outputPath("status.png"), fullPage: true });
+  if (!process.env.CI)
+    await page.screenshot({ path: info.outputPath("status.png"), fullPage: true });
 
   await page.reload(); // same tab: still signed in
   await expect(page.getByRole("heading", { name: "Index" })).toBeVisible();

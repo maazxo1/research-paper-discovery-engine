@@ -358,6 +358,9 @@ importers:
 
   tools/eval-runner:
     dependencies:
+      '@rpde/codecs':
+        specifier: workspace:*
+        version: link:../../packages/codecs
       '@rpde/index-access':
         specifier: workspace:*
         version: link:../../packages/index-access
