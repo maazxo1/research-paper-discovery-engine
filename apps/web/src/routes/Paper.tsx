@@ -106,7 +106,9 @@ export function PaperPage({ paper }: { paper: PaperView }) {
           style={stagger(0)}
         >
           {paper.venue && <span>{displayVenue(paper.venue)}</span>}
-          {paper.year && <span className="font-mono tracking-normal">{paper.year}</span>}
+          {paper.year && (
+            <span className="font-mono font-medium tracking-normal">{paper.year}</span>
+          )}
           {paper.openAccess && <span className="text-accent">Open access</span>}
           {paper.preprint && <span>Preprint</span>}
         </p>

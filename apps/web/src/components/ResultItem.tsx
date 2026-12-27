@@ -114,7 +114,7 @@ export const ResultItem = memo(function ResultItem({
         <p className="smallcaps flex flex-wrap gap-x-3 gap-y-1 text-ink-faint">
           {grade && <span className="text-accent-deep">{grade}</span>}
           {p?.venue && <span className="truncate">{displayVenue(p.venue)}</span>}
-          {p?.year && <span className="font-mono tracking-normal">{p.year}</span>}
+          {p?.year && <span className="font-mono font-medium tracking-normal">{p.year}</span>}
           {p?.openAccess && <span className="text-accent">Open access</span>}
           {p?.preprint && <span>Preprint</span>}
           {hit.isNew && <span className="text-accent-deep">New this week</span>}
@@ -187,7 +187,7 @@ export const ResultItem = memo(function ResultItem({
       {p && (
         <span className="col-start-2 mt-3 sm:col-start-3 sm:mt-0 sm:pt-6">
           <span className="sr-only">{p.cites} citations</span>
-          <CitationRule cites={p.cites} />
+          <CitationRule cites={p.cites} label />
         </span>
       )}
     </li>

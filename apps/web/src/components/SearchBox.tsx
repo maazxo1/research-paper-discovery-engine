@@ -1,6 +1,7 @@
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { type FormEvent, startTransition, useEffect, useId, useState } from "react";
 import { toPaperKey } from "../lib/paper-key.js";
+import { SearchIcon } from "./icons.js";
 
 /**
  * One box for both jobs: an identifier (DOI, arXiv, OpenAlex id, or their URLs) opens that
@@ -38,14 +39,12 @@ export function SearchBox({
 
   const hero = variant === "hero";
   return (
-    <search className={hero ? "block max-w-2xl" : "block w-full max-w-md"}>
+    <search className={hero ? "block max-w-2xl" : "block w-full"}>
       <form onSubmit={submit}>
-        <label htmlFor={inputId} className={hero ? "smallcaps text-ink-soft" : "sr-only"}>
+        <label htmlFor={inputId} className="sr-only">
           Search papers, or paste a DOI, arXiv or OpenAlex id
         </label>
-        <div
-          className={`flex border-b-2 focus-within:border-accent ${hero ? "mt-2 border-ink" : "border-ink/70"}`}
-        >
+        <div className={`flex border border-ink bg-card ${hero ? "min-h-14" : "min-h-10"}`}>
           <input
             id={inputId}
             type="search"
@@ -53,30 +52,34 @@ export function SearchBox({
             value={value}
             onChange={(e) => setValue(e.target.value)}
             aria-describedby={hero ? hintId : undefined}
-            placeholder={hero ? "dense retrieval for scientific papers" : "Search papers"}
+            placeholder={hero ? "Title, topic or author" : "Search papers"}
             autoComplete="off"
             spellCheck={false}
             maxLength={500}
             // biome-ignore lint/a11y/noAutofocus: only on the home page, whose sole job is this box
             autoFocus={autoFocus}
             enterKeyHint="search"
-            className={`w-0 min-w-0 flex-1 line-field bg-transparent placeholder:text-ink-faint/70 ${
-              hero ? "py-3 text-lg" : "py-1.5 text-sm"
+            className={`box-field w-0 min-w-0 flex-1 bg-transparent placeholder:text-ink-faint ${
+              hero ? "px-4 text-lg" : "px-3 text-[0.9375rem]"
             } [&::-webkit-search-cancel-button]:hidden`}
           />
           <button
             type="submit"
-            className={`smallcaps text-ink transition-colors hover:text-accent ${hero ? "px-4" : "min-h-6 px-2"}`}
+            aria-label="Search"
+            className={`inline-flex cursor-pointer items-center justify-center gap-2 bg-accent-deep font-medium text-card transition-colors hover:bg-ink ${
+              hero ? "px-4 sm:px-6" : "px-3"
+            }`}
           >
-            {hero ? "Search →" : "Go"}
+            <SearchIcon size={hero ? 20 : 17} />
+            {hero && <span className="hidden sm:inline">Search</span>}
           </button>
         </div>
         {hero && (
-          <p id={hintId} className="mt-2 text-xs leading-relaxed text-ink-faint">
-            Try <code className="font-mono">title:</code>,{" "}
-            <code className="font-mono">author:</code>,{" "}
-            <code className="font-mono">year:2019..2023</code>, "exact phrases" and{" "}
-            <code className="font-mono">-exclude</code>.
+          <p id={hintId} className="mt-2.5 text-sm leading-relaxed text-ink-faint">
+            You can also paste a DOI or an arXiv link.{" "}
+            <Link to="/help" className="link">
+              More search tips
+            </Link>
           </p>
         )}
       </form>

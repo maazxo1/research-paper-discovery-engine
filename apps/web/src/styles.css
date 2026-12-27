@@ -60,6 +60,12 @@
     box-shadow: 0 2px 0 0 var(--color-accent);
   }
 
+  /* A field in a box: the outline runs along its edge. */
+  input.box-field:focus-visible {
+    outline-offset: 0;
+    border-radius: 0;
+  }
+
   ::selection {
     background: color-mix(in oklab, var(--color-accent) 22%, transparent);
   }
@@ -102,6 +108,26 @@
   .link:hover {
     color: var(--color-accent-deep);
     text-decoration-color: currentColor;
+  }
+
+  .footer-link {
+    display: inline-flex;
+    min-height: 1.875rem;
+    align-items: center;
+    color: var(--color-ink-soft);
+    text-underline-offset: 0.2em;
+  }
+  .footer-link:hover {
+    color: var(--color-accent-deep);
+    text-decoration-line: underline;
+  }
+
+  /* The home page's citation arcs draw themselves once, oldest first. */
+  .lineage-arc {
+    stroke-dasharray: 1;
+    transition: stroke 160ms ease;
+    animation: draw 700ms ease-out both;
+    animation-delay: calc(300ms + var(--i, 0) * 60ms);
   }
 
   /* Editorial drop cap on the abstract's first letter. */
@@ -161,6 +187,15 @@
   }
 }
 
+@keyframes draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
 @keyframes shimmer {
   from {
     background-position: 100% 0;
@@ -172,6 +207,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .rise,
+  .lineage-arc,
   .shimmer {
     animation: none;
   }

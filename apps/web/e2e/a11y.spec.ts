@@ -37,6 +37,7 @@ async function states(): Promise<{ name: string; open: (page: Page) => Promise<v
     { name: "citation map", open: at(`/graph/${paper42.key}`, paper42.title) },
     { name: "deep search", open: at("/deep", "Deep Search") },
     { name: "empty library", open: at("/library", "Your library") },
+    { name: "search tips", open: at("/help", "Search tips") },
     { name: "data sources", open: at("/about/data", "Data sources") },
     { name: "status", open: at("/status", "Status") },
     { name: "unknown page", open: at("/nowhere", "There's nothing on this shelf.") },

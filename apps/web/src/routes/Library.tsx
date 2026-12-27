@@ -298,7 +298,9 @@ function PaperRow({
     <li className="py-5">
       <p className="smallcaps flex flex-wrap gap-x-3 text-ink-faint">
         {p.info.venue && <span>{displayVenue(p.info.venue)}</span>}
-        {p.info.year && <span className="font-mono tracking-normal">{p.info.year}</span>}
+        {p.info.year && (
+          <span className="font-mono font-medium tracking-normal">{p.info.year}</span>
+        )}
         {p.info.openAccess && <span className="text-accent">Open access</span>}
         {p.info.retracted && <strong className="text-warn">Retracted</strong>}
       </p>

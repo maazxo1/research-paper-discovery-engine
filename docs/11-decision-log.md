@@ -77,6 +77,7 @@
 | 061 | The weekly merge fits GitHub's machine at 1M papers | Accepted |
 | 062 | The D1 clean-up can be repeated; the index ships only files the app reads | Accepted |
 | 063 | Excluded phrases in all their spellings, checked again on the page | Accepted |
+| 064 | Page structure: a visible search box, a figure of real citations, labelled footer groups | Accepted |
 
 ---
 
@@ -773,3 +774,16 @@
   3. *It says when it cannot be sure.* A pruned list now sets `partial-exclusion`.
 - **Not covered:** a paper with a very common phrase only deep in its abstract can still appear. The API (`GET /v1/search`) returns no card text for papers in the index, so its callers do not get the second check. A word pair in fewer than 10 papers is not in the index, so only the second check applies.
 - **Also in this change:** titles typed in capitals and venues typed in lower case are shown in normal case (`apps/web/src/lib/display-text.ts`): 13,000 titles and 16,000 papers' venues. The stored text, exact-title matching and exported titles do not change. The spelling of acronyms comes from the corpus itself (`tools/word-forms/build.py`). An acronym that it does not list and that has a vowel is shown as a word ("BiBERT" becomes "Bibert").
+
+## ADR-064: Page structure: a visible search box, a figure of real citations, labelled footer groups
+
+- **Status:** Accepted, 2026-12-27.
+- **Context:** the owner found the header, footer and options weak and the right side of the home page useless. It listed raw identifiers and a technical note. The footer was one licence sentence, and the header showed the index version to people who came to search. Colours and fonts stay.
+- **Basis:** Nielsen Norman Group on [search boxes](https://www.nngroup.com/articles/search-visible-and-simple/), [placeholders](https://www.nngroup.com/articles/form-design-placeholders/), [home pages](https://www.nngroup.com/articles/homepage-design-principles/) and [footers](https://www.nngroup.com/articles/footers/), and the front pages of Semantic Scholar, arXiv and PubMed.
+- **Decision:**
+  1. *Search box:* a bordered field with a button, on every page. Hints stand outside the field.
+  2. *Home page:* says what is searched and how much. Beside it, nine well-known papers with an arc for each citation between them. The arcs were read from index v5. BERT's citation of the Transformer is missing from the source data, so it is not drawn. Below, 24 subject searches.
+  3. *Results:* filters in force are shown above the results, each with its own remove button. Sorting sits beside the results. A field filter with one choice is hidden.
+  4. *`/help`:* states what each operator does. `title:`, `author:` and `venue:` raise matching papers and do not filter; only `-`, `year:` and `type:` leave papers out.
+  5. *Footer:* labelled groups, the paper count, index version and build date.
+- **Consequence:** the figure is fixed in the code (`Lineage.tsx`). If a later index loses one of the nine papers, its link breaks.

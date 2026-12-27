@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { CloseIcon } from "../components/icons.js";
 import { ReorderableList } from "../components/ReorderableList.js";
 import { ResultItem } from "../components/ResultItem.js";
 import { useIndexClient, useSearchApi } from "../context.js";
@@ -110,6 +111,7 @@ export function SearchRoute() {
                 : null
             }
             stale={q.isPlaceholderData && q.isFetching}
+            fields={fields}
           />
         )}
       </section>
@@ -124,12 +126,14 @@ function Results({
   result,
   refined,
   stale,
+  fields,
 }: {
   state: SearchState;
   result: SearchResult;
   /** The cross-encoder's order for the first page, once it has arrived. */
   refined: Refined | null;
   stale: boolean;
+  fields: readonly string[];
 }) {
   const { response, terms } = result;
   const hits = displayOrder(result.hits, refined, state);
@@ -168,6 +172,7 @@ function Results({
             </>
           )}
         </p>
+        <SortSelect state={state} />
         <output className="font-mono text-xs text-ink-faint" aria-live="polite">
           {refined !== null && (
             <span
@@ -180,6 +185,8 @@ function Results({
           {response.pool > 0 && `page ${response.page} of ${pages}`}
         </output>
       </div>
+
+      <ActiveFilters state={state} fields={fields} />
 
       {(notes.length > 0 || response.query.warnings.length > 0 || result.missingCards) && (
         <ul className="mt-4 space-y-1 border-l-2 border-accent/60 pl-3 text-sm text-ink-soft">
@@ -265,6 +272,88 @@ function Pager({ page, pages }: { page: number; pages: number }) {
   );
 }
 
+/** Beside the results, where the order shows. */
+function SortSelect({ state }: { state: SearchState }) {
+  const update = useUpdate();
+  const id = useId();
+  return (
+    <div className="order-last flex items-center gap-2 text-sm">
+      <label htmlFor={id} className="text-ink-faint">
+        Sort by
+      </label>
+      <select
+        id={id}
+        value={state.sort ?? "relevance"}
+        onChange={(e) => update({ sort: e.target.value })}
+        className="line-field min-h-8 border-b border-ink/70 bg-transparent font-medium focus:border-accent"
+      >
+        {Object.entries(SORT_LABELS).map(([v, l]) => (
+          <option key={v} value={v}>
+            {l}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+const NO_FILTERS = {
+  year_min: undefined,
+  year_max: undefined,
+  field: undefined,
+  oa: undefined,
+  type: undefined,
+};
+
+/** The filters in force, each with its own way out: on a phone the panel itself is folded. */
+function ActiveFilters({ state, fields }: { state: SearchState; fields: readonly string[] }) {
+  const update = useUpdate();
+  const { year_min: from, year_max: to } = state;
+  const active: { label: string; off: Partial<Record<keyof SearchState, unknown>> }[] = [];
+  if (from !== undefined || to !== undefined) {
+    active.push({
+      label:
+        from === undefined ? `Up to ${to}` : to === undefined ? `Since ${from}` : `${from}–${to}`,
+      off: { year_min: undefined, year_max: undefined },
+    });
+  }
+  for (const f of state.field ?? []) {
+    active.push({
+      label: fields[f] || `Field ${f}`,
+      off: { field: (state.field ?? []).filter((x) => x !== f) },
+    });
+  }
+  if (state.oa) active.push({ label: "Open access", off: { oa: undefined } });
+  if (state.type) active.push({ label: TYPE_LABELS[state.type], off: { type: undefined } });
+  if (active.length === 0) return null;
+  return (
+    <fieldset className="mt-4 flex flex-wrap items-center gap-2 text-sm">
+      <legend className="sr-only">Filters in use</legend>
+      {active.map((a) => (
+        <button
+          key={a.label}
+          type="button"
+          onClick={() => update(a.off)}
+          className="inline-flex min-h-8 cursor-pointer items-center gap-1.5 border border-ink/60 bg-card px-2.5 hover:border-accent hover:text-accent-deep"
+        >
+          <span className="sr-only">Remove filter: </span>
+          {a.label}
+          <CloseIcon size={12} />
+        </button>
+      ))}
+      {active.length > 1 && (
+        <button
+          type="button"
+          onClick={() => update(NO_FILTERS)}
+          className="link min-h-8 cursor-pointer px-1"
+        >
+          Clear all
+        </button>
+      )}
+    </fieldset>
+  );
+}
+
 // ---- filters --------------------------------------------------------------------------------
 
 function Filters({
@@ -277,7 +366,6 @@ function Filters({
   fields: readonly string[];
 }) {
   const update = useUpdate();
-  const sortId = useId();
   const typeId = useId();
   const facets = result?.response.facets;
   // Selected fields stay listed even when the current pool has none of them.
@@ -291,8 +379,7 @@ function Filters({
     (state.field?.length ?? 0) +
     (state.year_min !== undefined || state.year_max !== undefined ? 1 : 0) +
     (state.oa ? 1 : 0) +
-    (state.type ? 1 : 0) +
-    (state.sort ? 1 : 0);
+    (state.type ? 1 : 0);
 
   return (
     <aside aria-label="Refine results" className="text-sm lg:sticky lg:top-6 lg:self-start">
@@ -303,31 +390,13 @@ function Filters({
         onClick={() => setOpen((o) => !o)}
         className="smallcaps flex min-h-10 w-full items-center justify-between border-y border-ink/70 text-ink lg:hidden"
       >
-        <span>Refine{active > 0 && <span className="ml-2 text-accent">{active} on</span>}</span>
+        <span>Filters{active > 0 && <span className="ml-2 text-accent">{active} on</span>}</span>
         <span aria-hidden="true">{open ? "−" : "+"}</span>
       </button>
       <div id={panelId} className={`space-y-7 pt-5 lg:block lg:pt-0 ${open ? "block" : "hidden"}`}>
-        <div>
-          <label htmlFor={sortId} className="smallcaps text-ink-faint">
-            Sort
-          </label>
-          <select
-            id={sortId}
-            value={state.sort ?? "relevance"}
-            onChange={(e) => update({ sort: e.target.value })}
-            className="mt-1 block w-full border-b border-ink/70 bg-transparent py-1.5 line-field focus:border-accent"
-          >
-            {Object.entries(SORT_LABELS).map(([v, l]) => (
-              <option key={v} value={v}>
-                {l}
-              </option>
-            ))}
-          </select>
-        </div>
-
         <YearFilter state={state} years={facets?.year ?? []} />
 
-        {fieldRows.size > 0 && (
+        {(fieldRows.size > 1 || selected.size > 0) && (
           <fieldset>
             <legend className="smallcaps text-ink-faint">
               Field{" "}
@@ -461,15 +530,30 @@ function YearFilter({
           Apply
         </button>
       </div>
-      {active && (
-        <button
-          type="button"
-          onClick={() => update({ year_min: undefined, year_max: undefined })}
-          className="link mt-2 min-h-6 text-xs text-ink-faint"
-        >
-          Any year
-        </button>
-      )}
+      <div className="mt-2 flex flex-wrap gap-x-4 text-xs text-ink-soft">
+        {[2, 5].map((n) => {
+          const since = new Date().getUTCFullYear() - n;
+          return (
+            <button
+              key={n}
+              type="button"
+              onClick={() => update({ year_min: since, year_max: undefined })}
+              className="link min-h-6 cursor-pointer"
+            >
+              Since {since}
+            </button>
+          );
+        })}
+        {active && (
+          <button
+            type="button"
+            onClick={() => update({ year_min: undefined, year_max: undefined })}
+            className="link min-h-6 cursor-pointer"
+          >
+            Any year
+          </button>
+        )}
+      </div>
     </form>
   );
 }

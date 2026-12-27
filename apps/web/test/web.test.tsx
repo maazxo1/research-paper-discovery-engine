@@ -91,7 +91,7 @@ describe("paper page", () => {
     renderAt(`/p/${paperKey(d)}`);
     const h1 = await screen.findByRole("heading", { level: 1, name: d.title });
     expect(h1).toBeTruthy();
-    expect(await screen.findByText(/index v1 · 600 papers/)).toBeTruthy();
+    expect(await screen.findByText(/^600 papers\. Index 1, built/)).toBeTruthy();
     if (d.abstract) expect(screen.getByText(d.abstract)).toBeTruthy();
     const refs = screen.getByRole("region", { name: "References" });
     for (const link of within(refs).queryAllByRole("link")) {

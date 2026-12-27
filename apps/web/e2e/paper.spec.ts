@@ -43,7 +43,7 @@ test("paper page renders from static files and links neighbours by key", async (
   });
   await page.goto(`/p/${paper42.key}`);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(paper42.title);
-  await expect(page.getByText(/index v1 · 600 papers/)).toBeVisible();
+  await expect(page.getByText(/^600 papers\. Index 1, built/)).toBeVisible();
   await settled(page);
   await expectNoHorizontalOverflow(page);
   if (!process.env.CI)
@@ -198,8 +198,8 @@ test("search filters and paging live in the URL", async ({ page }) => {
     .getByRole("link", { name: "2" })
     .click();
   await expect(page).toHaveURL(/page=2/);
-  // Phones fold the filters behind a "Refine" button; desktops show them.
-  const refine = page.getByRole("button", { name: /Refine/ });
+  // Phones fold the filters behind a "Filters" button; desktops show them.
+  const refine = page.getByRole("button", { name: /^Filters/ });
   if (await refine.isVisible()) {
     await refine.click();
     await expect(refine).toHaveAttribute("aria-expanded", "true");

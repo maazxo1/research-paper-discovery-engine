@@ -48,6 +48,12 @@ const dataSources = createRoute({
   component: DataSources,
 });
 
+const help = createRoute({
+  getParentRoute: () => root,
+  path: "/help",
+  component: lazyRouteComponent(() => import("./routes/Help.js"), "HelpRoute"),
+});
+
 // For the operator only, so it is not in every visitor's download.
 const status = createRoute({
   getParentRoute: () => root,
@@ -89,6 +95,7 @@ const routeTree = root.addChildren([
   read,
   graph,
   dataSources,
+  help,
   status,
 ]);
 
