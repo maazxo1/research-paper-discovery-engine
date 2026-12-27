@@ -68,7 +68,7 @@ test("a run from the results page: early list, grades, reasons, and still there 
   // Nothing runs until asked: a visitor has only a few runs a day.
   await page.getByRole("button", { name: "Start Deep Search" }).click();
   await expect(page.getByText(/^Reading abstracts: 0 of \d+…$/)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Stop" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeFocused();
   const rows = page.locator("[data-flip-key]");
   expect(await rows.count()).toBeGreaterThan(5);
   await expect(page.getByRole("link", { name: "neural network", exact: true })).toBeVisible();
@@ -91,7 +91,7 @@ test("a run can be stopped and keeps its list", async ({ page }) => {
   await page.goto(`/deep?q=${encodeURIComponent(QUESTION)}`);
   await page.getByRole("button", { name: "Start Deep Search" }).click();
   await expect(page.getByText(/^Reading abstracts/)).toBeVisible();
-  await page.getByRole("button", { name: "Stop" }).click();
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
   await expect(page.getByText("Stopped. These are the papers found so far.")).toBeVisible();
   expect(await page.locator("[data-flip-key]").count()).toBeGreaterThan(5);
   await expect(page.getByRole("button", { name: "Search again" })).toBeVisible();

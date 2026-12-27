@@ -5,6 +5,7 @@ import { useIndexClient } from "../context.js";
 import { indexQuery } from "../lib/index-client.js";
 import { savedPapers } from "../lib/library/library.js";
 import { useLibrary } from "../lib/library/use-library.js";
+import { RouteFocus } from "./RouteFocus.js";
 import { SearchBox } from "./SearchBox.js";
 
 export function Shell({ children }: { children: ReactNode }) {
@@ -23,6 +24,7 @@ export function Shell({ children }: { children: ReactNode }) {
       >
         Skip to content
       </a>
+      <RouteFocus />
       <header className="mx-auto flex max-w-6xl flex-wrap items-baseline justify-between gap-x-6 gap-y-3 border-b border-ink px-6 pb-3 pt-8">
         <Link to="/" className="group flex items-baseline gap-3">
           <span className="display text-3xl font-semibold tracking-tight">
@@ -56,7 +58,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </span>
         </div>
       </header>
-      <main id="main" className="mx-auto max-w-6xl px-6 pb-24 pt-10">
+      <main id="main" tabIndex={-1} className="mx-auto max-w-6xl px-6 pb-24 pt-10 outline-none">
         {children}
       </main>
       <footer className="mx-auto max-w-6xl border-t border-rule px-6 py-6 text-xs leading-relaxed text-ink-faint">

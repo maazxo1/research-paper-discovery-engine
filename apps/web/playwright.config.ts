@@ -3,6 +3,7 @@ import { defineConfig, devices } from "@playwright/test";
 /**
  * End-to-end tests against `wrangler dev`: the real Worker and assets server, serving the
  * built SPA plus the 600-paper fixture index (e2e/global-setup.ts prepares the site).
+ * `--local` keeps Workers AI out, so the tests need no Cloudflare login and use no allowance.
  * `pnpm --filter @rpde/web e2e` builds the app first; the server command prepares the site.
  */
 const PORT = 8799;
@@ -27,7 +28,7 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: `npx tsx ../web/e2e/prepare-site.ts && npx wrangler d1 migrations apply rpde-db --local && npx wrangler dev --assets ../web/e2e/.site --port ${PORT} --ip 127.0.0.1 --var ADMIN_TOKEN:${STATUS_TOKEN}`,
+    command: `npx tsx ../web/e2e/prepare-site.ts && npx wrangler d1 migrations apply rpde-db --local && npx wrangler dev --assets ../web/e2e/.site --port ${PORT} --ip 127.0.0.1 --local --var ADMIN_TOKEN:${STATUS_TOKEN}`,
     cwd: "../worker",
     url: `http://localhost:${PORT}/v1/health`,
     reuseExistingServer: false,

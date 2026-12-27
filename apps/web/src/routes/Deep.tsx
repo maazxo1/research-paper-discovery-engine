@@ -61,7 +61,7 @@ export function DeepRoute() {
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder="Which methods reduce hallucination in summarisation, and how are they evaluated?"
-          className="mt-2 block w-full resize-y border-b-2 border-ink bg-transparent py-2 text-lg leading-snug outline-none placeholder:text-ink-faint/70 focus:border-accent"
+          className="mt-2 block w-full resize-y border-b-2 border-ink bg-transparent py-2 text-lg leading-snug line-field placeholder:text-ink-faint/70 focus:border-accent"
         />
         <button
           type="submit"

@@ -307,7 +307,7 @@ function Filters({
             id={sortId}
             value={state.sort ?? "relevance"}
             onChange={(e) => update({ sort: e.target.value })}
-            className="mt-1 block w-full border-b border-ink/70 bg-transparent py-1.5 outline-none focus:border-accent"
+            className="mt-1 block w-full border-b border-ink/70 bg-transparent py-1.5 line-field focus:border-accent"
           >
             {Object.entries(SORT_LABELS).map(([v, l]) => (
               <option key={v} value={v}>
@@ -367,7 +367,7 @@ function Filters({
             id={typeId}
             value={state.type ?? ""}
             onChange={(e) => update({ type: e.target.value || undefined })}
-            className="block w-full border-b border-ink/70 bg-transparent py-1.5 outline-none focus:border-accent"
+            className="block w-full border-b border-ink/70 bg-transparent py-1.5 line-field focus:border-accent"
           >
             <option value="">All publication types</option>
             {Object.entries(TYPE_LABELS).map(([v, l]) => (
@@ -429,7 +429,7 @@ function YearFilter({
           max={YEAR_MAX}
           placeholder="from"
           defaultValue={state.year_min}
-          className="w-0 flex-1 border-b border-ink/70 bg-transparent py-1 font-mono outline-none focus:border-accent"
+          className="w-0 flex-1 border-b border-ink/70 bg-transparent py-1 font-mono line-field focus:border-accent"
         />
         <span aria-hidden="true" className="text-ink-faint">
           –
@@ -447,7 +447,7 @@ function YearFilter({
           max={YEAR_MAX}
           placeholder="to"
           defaultValue={state.year_max}
-          className="w-0 flex-1 border-b border-ink/70 bg-transparent py-1 font-mono outline-none focus:border-accent"
+          className="w-0 flex-1 border-b border-ink/70 bg-transparent py-1 font-mono line-field focus:border-accent"
         />
         <button type="submit" className="smallcaps min-h-6 px-1 hover:text-accent">
           Apply

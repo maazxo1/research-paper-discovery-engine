@@ -60,7 +60,7 @@ export function SearchBox({
             // biome-ignore lint/a11y/noAutofocus: only on the home page, whose sole job is this box
             autoFocus={autoFocus}
             enterKeyHint="search"
-            className={`min-w-0 flex-1 bg-transparent outline-none placeholder:text-ink-faint/70 ${
+            className={`min-w-0 flex-1 line-field bg-transparent placeholder:text-ink-faint/70 ${
               hero ? "py-3 text-lg" : "py-1.5 text-sm"
             } [&::-webkit-search-cancel-button]:hidden`}
           />
