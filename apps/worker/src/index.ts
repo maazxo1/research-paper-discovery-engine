@@ -25,6 +25,8 @@ type AppEnv = { Bindings: Env; Variables: { requestId: string } };
 let served = 0;
 /** True while the start-up searches run; they are not requests. */
 let starting = true;
+/** Start-up searches completed (ADR-053): 0 if they failed, or no index is packed in. */
+let warmed = 0;
 
 /** Production wiring; tests pass their own dependencies (e.g. a deterministic embedder). */
 export const PROD_DEPS: SearchDeps = { embedder: workersAiEmbedder };
@@ -65,6 +67,7 @@ export function createApp(deps: SearchDeps = PROD_DEPS): Hono<AppEnv> {
       environment: c.env.ENVIRONMENT,
       index_version: idx?.handle.v ?? null,
       index_docs: idx?.handle.manifest.corpus.n_docs ?? null,
+      start_up_searches: warmed,
       delta_count: row?.n ?? 0,
       // Every arXiv paper submitted before this has been collected (the daily check watches it).
       delta_collected_to: row?.collected_to ?? null,
@@ -116,7 +119,7 @@ try {
   const idx = await preloadIndex();
   if (idx !== null) {
     const { v, manifest } = idx.handle;
-    await warmUp({ fetch: app.fetch, indexVersion: v, nDocs: manifest.corpus.n_docs });
+    warmed = await warmUp({ fetch: app.fetch, indexVersion: v, nDocs: manifest.corpus.n_docs });
   }
 } catch (e) {
   // Only optimisations: without them the first searches of an isolate cost more CPU.

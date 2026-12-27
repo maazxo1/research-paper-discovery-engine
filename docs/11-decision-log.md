@@ -590,6 +590,7 @@
 
   **Passed.** Both runs count together, because ADR-052's version had passed one run and failed the next: 197 rank samples, none above 8 ms.
 - **With new papers** (424 in D1, 600 searches): embed 1 / **9** / 12 (434), rank 3 / 6 / 10 (186), rerank 1 / 2 / 4 (206), 0 failed. It passes, with nothing to spare on embed, whose work grows with the new papers: each isolate decodes and scores their codes. So the codes are now decoded by the runtime (`Uint8Array.fromBase64`) and the start-up searches run the embed route as well. With 6,144 new papers on the dev PC, the first embed request of a process went from 6.3 to 2.9 ms and the second from 7.4 to 4.3 ms.
+- **Correction (27 December):** global scope also refuses to create a `Response`, which local development without packed files did not show. In the versions measured above, the start-up searches therefore stopped inside the first one, so those numbers are real but come from a partial warm-up. A stand-in now replaces `Response` while the searches run. `/v1/health` reports `start_up_searches`, and a deploy is rolled back if it is 0. In the packed build all 24 complete.
 - **Consequences:** + no ranking code changed, so results are the same. + a change to the route is warmed without touching the warm-up. − the start-up searches must not reach anything global scope forbids; a test checks random values, timers and warnings. − start-up grows by about 45 ms of its 1 second.
 
 ## ADR-054: Common words are looked up only in the new papers near the query

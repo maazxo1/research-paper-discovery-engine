@@ -6,7 +6,8 @@
  *
  * The whole routes run, on the packed index and model, so what gets fast is exactly what
  * searches use. Global scope allows no I/O, timers, clock or random values, and that shapes
- * the inputs: the request is a plain object, because reading a real body counts as I/O; the
+ * the inputs: the request is a plain object, because reading a real body counts as I/O;
+ * `Response` is replaced for the duration, because the runtime refuses to create one; the
  * environment has no reranking key, because a token needs a random nonce (signing is run on
  * its own); and nothing made up stays in a cache that searches read.
  *
@@ -32,6 +33,21 @@ const SEARCHES: readonly { readonly q: string; readonly more?: string }[] = [
   { q: "federated learning privacy", more: "&year_min=2015&oa=true" },
   { q: "speech recognition", more: "&explain=true" },
 ];
+
+/** What the app needs of a `Response`, for as long as real ones cannot be made. */
+class StandInResponse {
+  readonly status: number;
+  readonly headers: Headers;
+  readonly ok: boolean;
+  constructor(
+    readonly body: unknown = null,
+    init: { status?: number; headers?: HeadersInit } = {},
+  ) {
+    this.status = init.status ?? 200;
+    this.headers = new Headers(init.headers);
+    this.ok = this.status < 300;
+  }
+}
 
 export interface WarmUpTarget {
   /** The app that serves requests: a second instance would warm its own closures only. */
@@ -123,8 +139,21 @@ function requestBody(t: WarmUpTarget, q: string, round: number, withNew: boolean
   });
 }
 
-/** Returns how many searches were answered in full, for the test and the start-up log. */
+/** Returns the number of searches run. Throws unless every one was answered in full. */
 export async function warmUp(t: WarmUpTarget, rounds = WARM_UP_ROUNDS): Promise<number> {
+  const real = globalThis.Response;
+  globalThis.Response = StandInResponse as unknown as typeof Response;
+  try {
+    return await sendSearches(t, rounds);
+  } finally {
+    globalThis.Response = real;
+    clearEmbedMemory();
+    resetDeltaDense();
+    resetDeltaCount();
+  }
+}
+
+async function sendSearches(t: WarmUpTarget, rounds: number): Promise<number> {
   const base = {
     RATE_LIMIT: { limit: async () => ({ success: true }) },
     DB: madeUpDb(),
@@ -163,6 +192,6 @@ export async function warmUp(t: WarmUpTarget, rounds = WARM_UP_ROUNDS): Promise<
     clearEmbedMemory();
     resetDeltaDense();
   }
-  resetDeltaCount();
+  if (answered < rounds) throw new Error(`${answered} of ${rounds} start-up searches answered`);
   return answered;
 }

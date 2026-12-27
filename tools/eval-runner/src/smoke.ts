@@ -1,6 +1,6 @@
 /**
  * Checks a deployed site from outside: the expected index is live, search answers from it, and
- * the vector side works. Run after every deploy; the weekly merge only clears its queue of new
+ * the vector side works, and the Worker's start-up searches completed. Run after every deploy; the weekly merge only clears its queue of new
  * papers when this passes.
  *
  *   tsx src/smoke.ts --base https://rpde.<account>.workers.dev --index-version 7
@@ -25,6 +25,9 @@ async function check(base: string, version: number): Promise<void> {
   if (manifest.index_version !== version) {
     throw new Error(`index v${manifest.index_version} is live, not v${version}`);
   }
+  // A failed warm-up is only logged, and is otherwise noticed as CPU over the limit (ADR-053).
+  const health = await json(`${base}/v1/health`);
+  if (!(Number(health.start_up_searches) > 0)) throw new Error("the start-up searches failed");
   for (const q of QUERIES) {
     const r = await json(`${base}/v1/search?q=${encodeURIComponent(q)}`);
     const n = Array.isArray(r.results) ? r.results.length : 0;
