@@ -1,0 +1,121 @@
+{
+ "experiment": "early-stop",
+ "benchmark": "LitSearch, 597 questions",
+ "index": "full",
+ "ranking": "keyword search only",
+ "production": 200000,
+ "rows": [
+  {
+   "budget": 5000,
+   "r20": 0.208,
+   "ndcg10": 0.1185,
+   "ndcg10_diff": -0.075,
+   "ndcg10_diff_95": [
+    -0.0961,
+    -0.0552
+   ],
+   "postings_mean": 5174,
+   "lexical_ms_p50": 0.37,
+   "lexical_ms_p99": 1.98,
+   "stopped_by_budget": 1
+  },
+  {
+   "budget": 10000,
+   "r20": 0.2323,
+   "ndcg10": 0.1306,
+   "ndcg10_diff": -0.063,
+   "ndcg10_diff_95": [
+    -0.0828,
+    -0.0447
+   ],
+   "postings_mean": 10242,
+   "lexical_ms_p50": 0.49,
+   "lexical_ms_p99": 1.81,
+   "stopped_by_budget": 1
+  },
+  {
+   "budget": 25000,
+   "r20": 0.2776,
+   "ndcg10": 0.1576,
+   "ndcg10_diff": -0.0359,
+   "ndcg10_diff_95": [
+    -0.0524,
+    -0.0207
+   ],
+   "postings_mean": 25548,
+   "lexical_ms_p50": 0.92,
+   "lexical_ms_p99": 2.56,
+   "stopped_by_budget": 1
+  },
+  {
+   "budget": 50000,
+   "r20": 0.3027,
+   "ndcg10": 0.1761,
+   "ndcg10_diff": -0.0174,
+   "ndcg10_diff_95": [
+    -0.0301,
+    -0.0056
+   ],
+   "postings_mean": 51021,
+   "lexical_ms_p50": 1.86,
+   "lexical_ms_p99": 3.92,
+   "stopped_by_budget": 0.99
+  },
+  {
+   "budget": 100000,
+   "r20": 0.3211,
+   "ndcg10": 0.1935,
+   "ndcg10_diff": 0,
+   "ndcg10_diff_95": [
+    0,
+    0
+   ],
+   "postings_mean": 75292,
+   "lexical_ms_p50": 2.79,
+   "lexical_ms_p99": 5.52,
+   "stopped_by_budget": 0
+  },
+  {
+   "budget": 200000,
+   "r20": 0.3211,
+   "ndcg10": 0.1935,
+   "ndcg10_diff": 0,
+   "ndcg10_diff_95": [
+    0,
+    0
+   ],
+   "postings_mean": 75292,
+   "lexical_ms_p50": 2.79,
+   "lexical_ms_p99": 5.69,
+   "stopped_by_budget": 0
+  },
+  {
+   "budget": 400000,
+   "r20": 0.3211,
+   "ndcg10": 0.1935,
+   "ndcg10_diff": 0,
+   "ndcg10_diff_95": [
+    0,
+    0
+   ],
+   "postings_mean": 75292,
+   "lexical_ms_p50": 2.8,
+   "lexical_ms_p99": 5.4,
+   "stopped_by_budget": 0
+  },
+  {
+   "budget": null,
+   "r20": 0.3211,
+   "ndcg10": 0.1935,
+   "ndcg10_diff": 0,
+   "ndcg10_diff_95": [
+    0,
+    0
+   ],
+   "postings_mean": 75292,
+   "lexical_ms_p50": 2.78,
+   "lexical_ms_p99": 5.84,
+   "stopped_by_budget": 0
+  }
+ ]
+}

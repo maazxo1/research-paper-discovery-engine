@@ -1,0 +1,40 @@
+{
+ "base": "local",
+ "when": "2026-12-27T07:56:18.773Z",
+ "rate": 2,
+ "seconds": 600,
+ "visit": 3,
+ "searches": 1200,
+ "failed": 0,
+ "degraded": 3,
+ "first_search_ms": {
+  "n": 400,
+  "p50": 586,
+  "p95": 900,
+  "p99": 1535
+ },
+ "later_search_ms": {
+  "n": 800,
+  "p50": 513,
+  "p95": 876,
+  "p99": 1368
+ },
+ "server_ms": {
+  "/v1/search/embed": {
+   "n": 1200,
+   "p50": 368,
+   "p95": 616,
+   "p99": 879
+  },
+  "/v1/search/rank": {
+   "n": 1200,
+   "p50": 17,
+   "p95": 64,
+   "p99": 118
+  }
+ },
+ "broken": [
+  "/v1/search/embed: p95 616 ms"
+ ],
+ "errors": []
+}

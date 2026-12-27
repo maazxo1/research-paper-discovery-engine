@@ -15,7 +15,7 @@ import { LexicalBuilder } from "@rpde/index-builder/lexical-build";
 import { openCorpus, type SampleDoc } from "@rpde/index-builder/load";
 import { MemorySpill } from "@rpde/index-builder/spill";
 import { toCard, toDocRecord } from "@rpde/index-builder/stores";
-import { paths, writeCardBlock, writeDocBlock } from "@rpde/index-format";
+import { BLOCK_DOCS, HEADER_BYTES, paths, writeCardBlock, writeDocBlock } from "@rpde/index-format";
 import type { RankedList } from "@rpde/ranking";
 import { AccumulatorPool, BROWSER_BUDGET, fuse, searchDense, searchLexical } from "@rpde/search";
 import { dirSource, type Matrix, parseNpyF32 } from "./disk.js";
@@ -292,6 +292,14 @@ async function order() {
   };
 }
 
+/** Bytes of one block. The format stops at 512 records; a larger one would save the headers. */
+function stored(docs: readonly SampleDoc[], write: (d: readonly SampleDoc[]) => Uint8Array) {
+  let bytes = HEADER_BYTES;
+  for (let i = 0; i < docs.length; i += BLOCK_DOCS)
+    bytes += write(docs.slice(i, i + BLOCK_DOCS)).length - HEADER_BYTES;
+  return bytes;
+}
+
 /** Block size of the paper stores: bytes for one page against the number of files. */
 async function blocks() {
   const docs = await sampleDocs();
@@ -302,8 +310,8 @@ async function blocks() {
     let n = 0;
     for (let i = 0; i < docs.length; i += size, n++) {
       const part = docs.slice(i, i + size);
-      bytes.card += writeCardBlock(part.map(toCard)).length;
-      bytes.doc += writeDocBlock(part.map(toDocRecord)).length;
+      bytes.card += stored(part, (p) => writeCardBlock(p.map(toCard)));
+      bytes.doc += stored(part, (p) => writeDocBlock(p.map(toDocRecord)));
     }
     const cards = mean(tops.map((t) => new Set(t.map((d) => Math.floor(d / size))).size));
     return {
@@ -325,7 +333,7 @@ async function lexicalVariants(variants: readonly Partial<LexicalParams>[]) {
   let reference: Quality | null = null;
   for (const change of variants) {
     const files = new Map<string, Uint8Array>();
-    const site = await openIndex(dirSource(join(SAMPLE, "site-v4")));
+    const site = await openIndex(dirSource(join(SAMPLE, "site-v5")));
     const builder = new LexicalBuilder({ ...DEFAULT_LEXICAL, ...change }, new MemorySpill());
     for await (const d of (await openCorpus(SAMPLE)).docs()) builder.add(d);
     const stats = builder.finish({
@@ -333,7 +341,7 @@ async function lexicalVariants(variants: readonly Partial<LexicalParams>[]) {
       tail: (i, b) => files.set(paths.tail(site.v, i), b.slice()),
     });
     const overlay = { get: async (p: string) => files.get(p)?.slice() ?? null };
-    const e = await engine(SAMPLE, "site-v4", overlay, stats.nPacks);
+    const e = await engine(SAMPLE, "site-v5", overlay, stats.nPacks);
     const r = await e.run({ dense: false });
     reference ??= r.x; // production comes first
     rows.push({
