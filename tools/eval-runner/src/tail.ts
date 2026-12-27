@@ -5,7 +5,7 @@
  *
  * Shared by `src/probe.ts` (server search) and `apps/web/scripts/probe-split.ts` (ADR-031).
  */
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { splitJsonObjects } from "./json-stream.js";
 
 export interface TailEvent {
@@ -54,7 +54,8 @@ export function startTail(workerDir: string, worker = "rpde"): Tail {
 export function stopTail(proc: ChildProcess): void {
   if (proc.pid === undefined || proc.exitCode !== null) return;
   if (process.platform === "win32") {
-    spawn("taskkill", ["/pid", String(proc.pid), "/T", "/F"], { stdio: "ignore" });
+    // Waits: a probe that exits at once took this command down with it, and left the tail running.
+    spawnSync("taskkill", ["/pid", String(proc.pid), "/T", "/F"], { stdio: "ignore" });
   } else {
     proc.kill();
   }
