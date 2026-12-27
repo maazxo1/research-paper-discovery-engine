@@ -68,7 +68,8 @@
 | 052 | The files every isolate needs are packed into the Worker | Accepted |
 | 053 | The warm-up runs whole searches, on the real index | Accepted |
 | 054 | Common words are looked up only in the new papers near the query | Accepted |
-| 055 | The CPU pass rule follows Cloudflare's own, and versions are compared side by side | Accepted |
+| 055 | The CPU pass rule follows Cloudflare's own, and versions are compared side by side | Accepted (comparison at 0% found unfair) |
+| 056 | Daily new papers stay out of searches; they arrive with the weekly update | Accepted |
 
 ---
 
@@ -632,6 +633,13 @@
 - **Trial at full traffic (27 December, approved by the owner, written before the run):** the candidate (`bd87e00f`, new papers on) serves all visitors for about 20 minutes: 400 paced searches, then 5 minutes at about 100 searches a minute. It stays only under rules 1 and 2; rule 3 is not used, because no fair second version exists. The trial ends at the first failed request, and a broken limit means rollback to `2117bb44`. Rerank cannot reach 300 reported requests today (1,000 a day per address, about 850 used): its median, p90 and failures are judged on about 100, and the rest is measured the next day, with the same consequence. Tool: `probe:split --trial <version> --steady-ms 300000`.
 - **Result of the trial: failed, rolled back** (11:28 to 11:47, 976 searches, [data](results/cpu-trial.json)). No request was stopped and no search failed, also under steady load, but the rank median was 6 ms (limit 5). p50 / p90 in ms: embed 3 / 7 (527 reported), rank 6 / 9 (511), rerank 3 / 5 (49). So a new version can also be slow with all the traffic, and being at 0% is not the whole explanation. Rerank, whose code has not changed, had a median of 1 ms in this morning's fast runs and 3 here: a version seems to be in a fast or a slow state as a whole. What decides that is not known. The Worker must therefore have room for the slow state.
 - **Tried, and dropped:** a compact node layout for tree scoring, scored tree by tree. Same scores, no faster than the plain loop.
+
+## ADR-056: Daily new papers stay out of searches; they arrive with the weekly update
+- **Status:** Accepted · 2026-12-27, by the project owner, after the trial of ADR-055 failed.
+- **Context:** With daily papers in searches, ranking had a median of 6 ms on Cloudflare (limit 5) in a run without a single failure. The daily papers did not cause the slow state, but the version that includes them has not passed.
+- **Decision:** `2117bb44` (1M papers, daily papers off) stays live and closes Phase 3. The switch is `0` in `wrangler.jsonc`. The daily job keeps collecting and embedding papers; the weekly update of Phase 4 merges them into the index (ADR-042).
+- **Not chosen now:** scoring in the browser. On the dev PC it removes about 30% of the ranking time (1.50 → 1.08 ms over a process's first 20 requests), but the rerank ticket is signed over those scores and needs a new design. It is the next step if same-day papers are wanted, or if ranking needs more room.
+- **Consequences:** + the live site stays as measured (rank median 2 to 3 ms). − a new paper is searchable after days instead of hours, and not before the weekly update runs (NFR-8). − the code on `main` is newer than the live version: the next deploy needs the CPU trial of ADR-055 with daily papers off.
 
 ### Superseded records (summary)
 - **ADR-002 / 003** (D1 shards + FTS5 for the base corpus), **007** (Workflows), **010** (Pipelines + Iceberg on R2), **011** (GROBID on Containers): valid for the paid variant, documented in [14](14-appendix-scale-up-variant.md).

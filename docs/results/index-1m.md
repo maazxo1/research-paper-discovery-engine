@@ -1,6 +1,13 @@
 # The 1M index: build and checks
 
-Index v5, 1,044,636 papers, built on 2026-12-26 with the ranker `ltr-475442c76468`, retrained on the 1M index (ADR-047), and up to 24 clusters per search in the browser (ADR-048). **Deployed on 2026-12-26 at 22:10 and rolled back at 22:42: the CPU gate failed (ADR-050).** Three improved versions were tried later that night. The last one passed once and failed when measured again, so it was rolled back too (ADR-052). The daily-check searches find 18 of 20 papers, also on the live site; the target is 19, and the project owner accepted 18 for this deploy.
+Index v5, 1,044,636 papers, built on 2026-12-26 with the ranker `ltr-475442c76468`, retrained on the 1M index (ADR-047), and up to 24 clusters per search in the browser (ADR-048). **Live since 2026-12-27 09:20** (version `2117bb44`), without the daily new papers (ADR-056). Earlier versions failed the CPU gate of the time and were rolled back (ADR-050, ADR-052). The daily-check searches find 18 of 20 papers, also on the live site; the target is 19, and the owner accepted 18.
+
+| Live CPU, 27 December | embed p50 / p90 / p99 | rank p50 / p90 / p99 |
+|---|---|---|
+| 400 searches | 1 / 1 / 4 ms | 3 / 4 / 8 ms |
+| 600 searches | 0 / 1 / 2 ms | 2 / 4 / 5 ms |
+
+No request failed or was stopped in either run. Cloudflare reported 95 and 102 of the rank requests ([all runs](index-1m-live-cpu.json), [experiments](cpu-experiments.json)).
 
 | Check | First build | This build | Needed |
 |---|---|---|---|

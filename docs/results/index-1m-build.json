@@ -1,0 +1,48 @@
+{
+ "lexical": {
+  "nTerms": 2192915,
+  "nTermsDroppedBigrams": 8190670,
+  "nPostings": 164052593,
+  "nPruned": 58112946,
+  "avgdlTitle": 8.242273863814765,
+  "avgdlAbstract": 127.86707905911724,
+  "impactScale": 0.08805316102270987,
+  "nPacks": 5671,
+  "nTailFiles": 451,
+  "packBytes": {
+   "p50": 57941,
+   "p99": 86834,
+   "max": 101894
+  }
+ },
+ "graphEdges": 19305578,
+ "similarPairs": 20892720,
+ "ltr": {
+  "modelVersion": "ltr-475442c76468",
+  "trees": 79,
+  "parityRows": 12752,
+  "parityMaxDelta": 0
+ },
+ "idmap": {
+  "keys": 2212059,
+  "duplicates": 0
+ },
+ "files": 15849,
+ "bytes": 2026699764,
+ "largestFile": {
+  "path": "idx/v5/feat/core.bin",
+  "bytes": 4178576
+ },
+ "bytesByDir": {
+  "card": 347747569,
+  "docs": 878425322,
+  "feat": 6267880,
+  "idmap": 26593900,
+  "suggest": 12713339,
+  "vec": 136159920,
+  "graph": 229779942,
+  "lex": 388946988,
+  "model": 64904
+ },
+ "peakRssBytes": 2054307840
+}

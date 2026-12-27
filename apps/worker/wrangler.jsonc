@@ -38,6 +38,7 @@
   // Daily new papers (ADR-040): one small step per run; idle runs cost one D1 row.
   "triggers": { "crons": ["*/2 * * * *"] },
   // `pnpm dev` overrides this with "development".
-  // DELTA_SEARCH_ENABLED: searches include the daily new papers (ADR-050).
-  "vars": { "ENVIRONMENT": "production", "DELTA_SEARCH_ENABLED": "1" }
+  // DELTA_SEARCH_ENABLED "1": searches include the daily new papers (ADR-050). Off until ranking
+  // has CPU to spare on slow servers; they are still collected, for the weekly update (ADR-056).
+  "vars": { "ENVIRONMENT": "production", "DELTA_SEARCH_ENABLED": "0" }
 }

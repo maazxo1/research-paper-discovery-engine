@@ -1,0 +1,22 @@
+{
+ "lexicalOnly": false,
+ "ranker": "ltr-475442c76468",
+ "kinds": {
+  "title": {
+   "cases": 200,
+   "passed": 199,
+   "rate": 0.995,
+   "maxRank": 1,
+   "minPass": 0.95,
+   "ok": true
+  },
+  "author": {
+   "cases": 200,
+   "passed": 176,
+   "rate": 0.88,
+   "maxRank": 10,
+   "minPass": 0.8,
+   "ok": true
+  }
+ }
+}

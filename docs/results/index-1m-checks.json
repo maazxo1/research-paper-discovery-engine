@@ -1,0 +1,17 @@
+{
+ "source": "docs/results/index-1m.md, docs/results/split-search-live.md and ADR-031, ADR-035, ADR-047, ADR-048 (values recorded by hand from the runs described there)",
+ "index_minutes": 20.5,
+ "index_peak_gb": 12.0,
+ "build_minutes": 12.3,
+ "build_peak_gb": 1.8,
+ "local_4g_first_s": 1.21,
+ "local_4g_repeat_s": 0.24,
+ "daily_check_found": 18,
+ "daily_check_total": 20,
+ "worker_only_search": { "cpu_p50_ms": 20, "cpu_p99_ms": 66, "failed": 156, "searches": 400 },
+ "first_ann_layout_recall_100": 0.55,
+ "judge_kappa": { "qwen_csfcube": 0.525, "experts_csfcube": 0.468, "qwen_mean": 0.497, "llama_mean": 0.272, "min_mean": 0.5 },
+ "judged_pairs_sample": 36414,
+ "fixed_boost": { "known_before": 0.817, "known_after": 0.837, "p": 0.25, "n": 153 },
+ "retrained_with_boost": { "known_after": 0.869, "low_before": 0.824, "low_after": 0.75 }
+}
