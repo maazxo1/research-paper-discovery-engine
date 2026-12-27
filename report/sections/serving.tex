@@ -1,0 +1,23 @@
+\section{Speed and server cost}\label{sec:serving}
+\input{sections/serving-live}
+
+\paragraph{Speed for the visitor.} With a simulated 4G connection and the full index served from a local
+server, a first search showed its results after \FourGFirst~s (limit 1.5~s) and a repeated one after
+\FourGRepeat~s (limit 0.4~s).
+
+\paragraph{When something fails.} Every optional stage can be skipped. Without the embedding the engine
+answers from keywords; without D1, from the main index; when the day's AI allowance is spent, in the ranker's
+order. The response names what was left out. An automatic test takes the AI service, D1, the budget counter
+and the rate limiter down, one at a time and all together, and checks that searches and paper pages still answer.
+
+\paragraph{Security.} Everything on the site is public, so the asset to protect is the free
+allowance. Each visitor has a limit on requests and a daily share of the AI budget. Expensive calls need a
+ticket that the server signed for one search and that expires after two minutes. Tests send hostile
+text, malformed filters and endless request bodies to every endpoint. The page's security policy
+allows no foreign scripts, and a browser test fails if it is violated.
+
+\paragraph{Accessibility.} Browser tests check every page and state against WCAG~2.2~AA, on desktop and phone:
+contrast and names, 400\% zoom, and for every keyboard stop that it is visible, marked, not covered and
+large enough. They found two faults that are now fixed: the keyboard focus was lost after a page
+change, and text fields showed it too weakly. Automatic tests do not find everything, and nobody has used the site
+with a real screen reader.

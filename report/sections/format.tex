@@ -1,0 +1,37 @@
+\section{Index format}\label{sec:format}
+Every file starts with the same 32-byte header: a magic number, the kind of file, the format
+version, the item count, the stored and raw sizes, and an xxHash32 checksum over header and payload.
+Readers reject unknown kinds and newer versions. The builder reads files back before a build is
+accepted, and fixed test files make any accidental change of the format visible.
+
+Three ideas recur:
+\begin{itemize}
+\item \textbf{Papers are numbered by cluster.} Similar papers get neighbouring numbers. A vector
+cluster is then a range of numbers and needs no list of ids, and the cards of one results
+page fall into few files.
+\item \textbf{Blocks of 512 papers.} Cards, records and graph entries are stored in blocks addressed
+by \texttt{id >> 9}. Each record is compressed on its own, so reading one does not unpack
+the others.
+\item \textbf{Hashing instead of dictionaries.} A term or identifier is hashed to the file that holds
+it, so a lookup takes one read instead of two.
+\end{itemize}
+
+\begin{table}[ht]
+\centering
+\caption{Size of the deployed index by structure (\NFiles{} files, \FilesShare{} of the file limit).}
+\label{tab:size}
+\small\input{generated/index-size.tex}
+\end{table}
+
+Table~\ref{tab:size} shows that the text shown to readers takes more space than all search
+structures together. The vectors of a million papers need little, because each one is stored in
+128 bytes (Section~\ref{sec:vector}).
+
+\subsection{Building it in limited memory}
+The first builder kept everything in memory and would have needed about 11~GB for the full corpus. The
+current one reads one block of papers at a time. It cuts the (paper, term) pairs into 64 temporary
+files by the high bits of the term's hash, then sorts each file on its own. This is blocked sort-based
+indexing~\cite{manning}, except that blocks are cut by term and not by document, so no final merge is
+needed. The output is byte-identical to the old builder's on the 98{,}821-paper sample. The full
+build took \BuildMinutes{} minutes and peaked at \BuilderPeakGB~GB; clustering, citation scores and
+similar papers before it took \IndexMinutes{} minutes and \IndexPeakGB~GB.

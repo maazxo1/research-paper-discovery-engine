@@ -1,0 +1,13 @@
+\begin{tabular}{lrrrrr}
+\toprule
+Version & Measured & p50 & p90 & p99 & Max \\
+\midrule
+First version with a million papers & 317 & 7 & 12 & 24 & 39 \\
+Cards read only for the page shown & 225 & 4 & 7 & 12 & 37 \\
+Ranking code warmed at start-up & 169 & 3 & 6 & 11 & 21 \\
+Common files packed into the server code & 82 & 3 & 4 & 6 & 17 \\
+Whole searches run at start-up (\textbf{deployed}) & 102 & 2 & 4 & 5 & 6 \\
+Trial with same-day papers (rolled back) & 511 & 6 & 9 & 14 & 20 \\
+Whole search on the server, 99k papers & 200 & 13 & 30 & 42 & 47 \\
+\bottomrule
+\end{tabular}

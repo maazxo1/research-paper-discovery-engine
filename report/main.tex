@@ -1,0 +1,50 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype,amsmath,booktabs,graphicx,xcolor,enumitem,tabularx,listings}
+\usepackage{tikz,pgfplots}
+\usetikzlibrary{positioning,arrows.meta,fit}
+\pgfplotsset{compat=1.18}
+\usepackage[hidelinks]{hyperref}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf}
+\setlist{itemsep=2pt,topsep=4pt}
+\definecolor{seriesone}{HTML}{257DE0}
+\definecolor{seriestwo}{HTML}{F47230}
+\definecolor{ink}{HTML}{191919}
+\definecolor{muted}{HTML}{666666}
+\lstset{basicstyle=\ttfamily\footnotesize,columns=fullflexible,frame=single,rulecolor=\color{black!25},
+  framesep=5pt,xleftmargin=6pt,xrightmargin=6pt,aboveskip=8pt,belowskip=4pt}
+\input{generated/numbers.tex}
+\newcommand{\wide}[1]{\resizebox{\linewidth}{!}{#1}}
+
+% Fill these in before you submit.
+\newcommand{\AuthorName}{[Your name]}
+\newcommand{\CourseName}{Advanced Databases}
+\newcommand{\University}{[Your university]}
+
+\title{A Search Engine for One Million Research Papers\\at Zero Cost}
+\author{\AuthorName\\\small \CourseName, \University}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+\input{sections/abstract}
+\setcounter{tocdepth}{1}
+\tableofcontents
+\newpage
+\input{sections/introduction}
+\input{sections/architecture}
+\input{sections/format}
+\input{sections/lexical}
+\input{sections/vector}
+\input{sections/stores}
+\input{sections/storage}
+\input{sections/updates}
+\input{sections/ranking}
+\input{sections/evaluation}
+\input{sections/serving}
+\input{sections/discussion}
+\bibliographystyle{plain}
+\bibliography{references}
+\end{document}

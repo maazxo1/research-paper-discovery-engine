@@ -1,0 +1,49 @@
+\section{Storage experiments}\label{sec:storage}
+Every design choice below was varied while the others stayed fixed. Quality is nDCG@10 on
+LitSearch, and brackets give the 95\% interval of the paired difference. Experiments that
+need a new index use the 98{,}821-paper sample. LitSearch is test data, so these results explain the
+design, and no setting was changed because of them.
+
+\begin{table}[ht]
+\centering
+\caption{Precision of the stored impacts, compared with floating point, and static pruning of common words,
+compared with keeping all postings. ``Scored'' is the mean number of postings per search.}
+\label{tab:storagelex}
+\small\input{generated/storage-lexical.tex}
+\end{table}
+
+\textbf{Six bits would be enough.} Fewer impact levels give longer segments and \SixBitSaving{}
+smaller postings, with no measurable loss. Ten bits gain nothing. The deployed eight bits are
+convenient, not necessary.
+
+\textbf{Pruning is nearly free.} Keeping the best 20{,}000 postings of common words saves
+\PruneWork{} of the scoring work and does not change quality measurably. Keeping only 1{,}000 does real damage.
+
+\begin{table}[ht]
+\centering
+\caption{Stopping a keyword search early, on the full index.}
+\label{tab:earlystop}
+\small\input{generated/early-stop.tex}
+\end{table}
+
+\textbf{The work limit never takes effect.} Quality falls when a search may score fewer than 100{,}000
+postings (Table~\ref{tab:earlystop}). Because heads are capped at 8~KB and only two tails are read, no
+search needs that many. The configured limit of 200{,}000 is only a safety net.
+
+\textbf{Order matters for reading, not for size.} Papers are numbered by topic. This shrinks the
+postings only from \OrderRandomBits{} to \OrderTopicBits{} bits each, because impact order has already
+broken up the runs. But the cards of one result page lie in \OrderTopicFiles{} files instead of
+\OrderRandomFiles{}.
+
+\begin{table}[ht]
+\centering
+\caption{Papers per file in the record stores: download per page against the number of files.}
+\label{tab:blocks}
+\small\input{generated/blocks.tex}
+\end{table}
+
+\textbf{The file limit sets the block size.} Smaller blocks make every page lighter
+(Table~\ref{tab:blocks}), but 256 papers per file would exceed the platform's 20{,}000 files. The same
+holds for the word index: with pack files of 32~KB instead of 96~KB a search would read \PackSmallKB{}~KB
+instead of \PackBigKB{}~KB and return identical results, but the full index would need about 30{,}000
+files.

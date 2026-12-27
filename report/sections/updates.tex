@@ -1,0 +1,63 @@
+\section{Updates}\label{sec:updates}
+Immutable files cannot take a new paper, so the design follows the log-structured merge
+tree~\cite{lsm}: new papers collect in a small mutable store and are merged into the large
+immutable one from time to time.
+
+\subsection{The delta: new papers in SQLite}
+Every two minutes a scheduled job does one small step, because it too has 10~ms. It either reads one
+page of 25 papers from arXiv or embeds eight stored papers. The papers, their full-text rows, the
+counters and the job's position are written in one transaction, so a step that fails is simply
+repeated. The core of the schema:
+
+\begin{lstlisting}[language=SQL]
+CREATE TABLE delta_papers (
+  id INTEGER PRIMARY KEY,           -- 2^31 + n: never equal to a base paper
+  doi TEXT, arxiv_id TEXT, title TEXT NOT NULL, abstract TEXT, year INTEGER,
+  flags INTEGER NOT NULL DEFAULT 0, vec TEXT /* NULL until embedded */, ...);
+CREATE UNIQUE INDEX ux_delta_doi   ON delta_papers(doi)      WHERE doi IS NOT NULL;
+CREATE UNIQUE INDEX ux_delta_arxiv ON delta_papers(arxiv_id) WHERE arxiv_id IS NOT NULL;
+CREATE INDEX ix_delta_embed        ON delta_papers(id)       WHERE vec IS NULL;
+CREATE VIRTUAL TABLE delta_fts USING fts5(title, abstract, authors,
+  content='delta_papers', content_rowid='id', ...);
+CREATE TABLE delta_vec_pack (       -- codes of up to 1,024 papers per row
+  chunk INTEGER PRIMARY KEY, n INTEGER NOT NULL,
+  model TEXT NOT NULL, recs TEXT NOT NULL);
+\end{lstlisting}
+
+The free plan counts rows read, and this decided two details. The \emph{partial
+indexes} contain only the rows a query needs; the queue of papers without a vector is an index that
+shrinks as work is done. And the sign codes of up to 1{,}024 papers share \emph{one row}, because
+reading 10{,}000 rows per search would use up the daily limit after about 500 searches.
+
+\begin{table}[ht]
+\centering
+\caption{Plans SQLite chooses for the main queries (\texttt{EXPLAIN QUERY PLAN} on the real
+migrations).}
+\label{tab:plans}
+\wide{\input{generated/query-plans.tex}}
+\end{table}
+
+No query in Table~\ref{tab:plans} scans the paper table. The full-text query has to sort its matches
+by score, so before running it the server estimates their number from the main index's
+statistics, and skips the query above 150.
+
+The server can add new papers to a search in two ways. Both are built and tested, but switched off on the live site (Section~\ref{sec:serving}). Vector candidates are merged into the main list by score, since
+both use the same codes. Keyword candidates count only if they contain every query word or
+are also near in vector space; with a looser rule, unrelated new papers reached the first page.
+
+\subsection{The weekly merge}
+The merge appends new papers to the corpus, updates citations, clusters and similar papers, and builds
+the next version. Comparing a million papers with each other needs a graphics card, so the merge
+compares only the new ones. In a test with 2{,}000 papers held out of the sample, new papers got exactly the
+lists of a full rebuild, and existing papers kept 98.7\% of theirs. The order is what makes it safe:
+\begin{enumerate}
+\item build the new version and test its quality against the last full build;
+\item deploy it and check the live site;
+\item store the new state;
+\item only then delete the merged papers from D1, in one transaction that first records the version.
+\end{enumerate}
+A paper is therefore always in at least one of the two stores, and running the last step twice fails
+without deleting anything. If a version is bad, one command returns to the previous one.
+
+The merge was rehearsed on the sample, where 590 of 600 papers moved and the other ten, still without
+vectors, waited as intended. It has \textbf{not yet run at full size} or on its schedule.

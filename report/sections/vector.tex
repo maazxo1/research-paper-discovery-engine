@@ -1,0 +1,68 @@
+\section{Vector index}\label{sec:vector}
+Keywords miss papers that say the same thing in other words. Each paper's title and abstract are
+therefore turned into a vector of 1{,}024 numbers by Qwen3-Embedding-0.6B~\cite{qwen3}. The papers were embedded once on a
+desktop graphics card; queries are embedded by the same model on Workers AI. A check on 1{,}000
+papers confirmed that both give the same vectors (cosine at least 0.9997).
+
+\begin{table}[ht]
+\centering
+\caption{Choice of the embedding model: exact vector search on the 98{,}821-paper sample with
+LitSearch questions. A neuron is Cloudflare's unit of AI use.}
+\label{tab:embedders}
+\small\input{generated/embedders.tex}
+\end{table}
+
+\subsection{Layout}
+The design is an inverted file~\cite{jegou}. Papers are grouped into \NClusters{} clusters of about 488
+by balanced $k$-means, and each cluster is one file. A paper is stored as the \emph{signs} of its
+1{,}024 values: 128 bytes, a 32nd of the original. The query keeps full precision, and a paper's score is
+the sum of the query's values where the paper's bit is set. A table of partial sums
+turns this into 128 lookups per paper.
+
+A search always opens the eight nearest clusters. After that it opens a cluster only while that
+cluster is almost as near as the nearest one, up to 24 clusters and 1.5~MB, an idea from
+SPANN~\cite{spann}. A focused query stops early and a broad one reads more.
+
+\subsection{Experiment: recall against data read}
+Figure~\ref{fig:ivf} shows how many of the true nearest papers survive clustering and one-bit codes,
+for the \NLitQueries{} LitSearch questions. The truth is an exact search over the full vectors.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}
+\begin{axis}[width=0.86\linewidth,height=66mm,xmode=log,log basis x=2,
+  xlabel={Cluster files read per search (MB, log scale)},ylabel={Kept in the top 100 (\%)},
+  xtick={0.0625,0.125,0.25,0.5,1,2,4,8},xticklabels={0.06,0.13,0.25,0.5,1,2,4,8},
+  ymin=0,ymax=100,xmin=0.055,xmax=14,axis lines=left,axis line style={black!40},
+  tick style={black!40},ymajorgrids,grid style={black!10},label style={font=\small},
+  tick label style={font=\small},clip=false,
+  legend style={draw=none,font=\small,at={(0.98,0.05)},anchor=south east,cells={anchor=west}}]
+\addplot[seriesone,line width=1.4pt,mark=*,mark size=2pt] table[x=mb,y=ten]{generated/ivf.dat};
+\addlegendentry{True top 10}
+\addplot[seriestwo,line width=1.4pt,mark=square*,mark size=2pt] table[x=mb,y=hundred]{generated/ivf.dat};
+\addlegendentry{True top 100}
+\end{axis}
+\end{tikzpicture}
+\caption{Recall of the clustered one-bit index on \NPapers{} papers. The points are 1, 2, 4, 8, 16,
+24, 32, 64 and 128 opened clusters.}
+\label{fig:ivf}
+\end{figure}
+
+\begin{table}[ht]
+\centering
+\caption{The same measurements as numbers.}
+\label{tab:ivf}
+\small\input{generated/ivf.tex}
+\end{table}
+
+\noindent Eight clusters keep \RecallEight{} of the true top ten for \ProbeMBEight~MB, and 24 keep
+\RecallTwentyFour{} for \ProbeMBTwentyFour~MB. The curve for the top 100 flattens near 73\%, however
+much is read. That part of the loss comes from the one-bit codes: papers around rank 100 have
+almost equal scores, and the codes cannot keep their order. The ranker reorders the
+candidates anyway, so keeping the top ten matters more.
+
+\subsection{The layout that failed}
+The first layout searched in a compressed space of 128 dimensions. It kept only \OldAnnRecall{} of
+the true top 100 on the sample. Measuring stage by stage showed that the compression itself lost the
+neighbours: even an exact search in that space found only 0.60 of them. The current layout
+chooses clusters with all 1{,}024 dimensions, at the same file size.
