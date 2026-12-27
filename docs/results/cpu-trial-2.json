@@ -1,0 +1,98 @@
+{
+ "when": "2026-12-27T17:17:54.387Z",
+ "candidate": {
+  "id": "1c92aee4-0c22-4e27-91a4-0838e82b45b9",
+  "searches": 1313,
+  "cpu": {
+   "/v1/search/embed": {
+    "n": 569,
+    "p50": 0,
+    "p90": 1,
+    "p99": 7,
+    "max": 9
+   },
+   "/v1/search/rank": {
+    "n": 584,
+    "p50": 2,
+    "p90": 4,
+    "p99": 6,
+    "max": 10
+   }
+  },
+  "stopped": 0,
+  "failedSearches": 0,
+  "requests": {
+   "/v1/search/embed": 1313,
+   "/v1/search/rank": 1313
+  },
+  "data_centres": {
+   "LHE": 1153
+  },
+  "fresh_isolates": {
+   "n": 0,
+   "p50": null,
+   "p90": null,
+   "p99": null,
+   "max": null
+  },
+  "failures": {},
+  "errors": {},
+  "degraded": {}
+ },
+ "gate": {
+  "checks": [
+   {
+    "name": "requests stopped or failed",
+    "value": 0,
+    "limit": "0",
+    "pass": true
+   },
+   {
+    "name": "failed searches",
+    "value": 0,
+    "limit": "0",
+    "pass": true
+   },
+   {
+    "name": "/v1/search/embed: reported requests",
+    "value": 569,
+    "limit": "≥ 300",
+    "pass": true,
+    "short": false
+   },
+   {
+    "name": "/v1/search/embed: CPU p50",
+    "value": 0,
+    "limit": "≤ 5 ms",
+    "pass": true
+   },
+   {
+    "name": "/v1/search/embed: CPU p90",
+    "value": 1,
+    "limit": "≤ 9 ms",
+    "pass": true
+   },
+   {
+    "name": "/v1/search/rank: reported requests",
+    "value": 584,
+    "limit": "≥ 300",
+    "pass": true,
+    "short": false
+   },
+   {
+    "name": "/v1/search/rank: CPU p50",
+    "value": 2,
+    "limit": "≤ 5 ms",
+    "pass": true
+   },
+   {
+    "name": "/v1/search/rank: CPU p90",
+    "value": 4,
+    "limit": "≤ 9 ms",
+    "pass": true
+   }
+  ],
+  "pass": true,
+  "broken": false
+ }
+}

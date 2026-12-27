@@ -78,7 +78,7 @@
 | 062 | The D1 clean-up can be repeated; the index ships only files the app reads | Accepted |
 | 063 | Excluded phrases in all their spellings, checked again on the page | Accepted |
 | 064 | Page structure: a visible search box, a figure of real citations, labelled footer groups | Accepted |
-| 065 | Second live trial: new page structure, saved papers and search fixes | Accepted, trial pending |
+| 065 | Second live trial: new page structure, saved papers and search fixes | Accepted, live |
 
 ---
 
@@ -799,3 +799,4 @@
   3. If an endpoint has fewer than 300 reported requests but no limit is broken, the version stays and the report says which endpoint is short.
 - **Moved forward, before the run:** the owner asked for the trial on the evening of 27 December instead. This address has used up its 1,000 reranks for the day, so tonight judges embed and rank, the two that failed or came close before, and the demo steps, which also pass on the old version without reranking. Rerank is measured on the live version after the reset at 05:00, with the same limits and the same consequence.
 - **Not included:** migration 0006. Only the weekly clean-up needs it, and that is not switched on.
+- **Result: passed, the version stays live** (27 December, 21:57 to 22:19, 1,313 searches, [data](results/cpu-trial-2.json)). No request was stopped and no search failed. p50 / p90 in ms: embed 0 / 1 (569 reported), rank 2 / 4 (584). All ten demo steps passed. Rerank is still to be measured after the reset. The trial of ADR-055 measured 6 / 9 for rank. New papers were on then and off now, and that trial may also have run in Cloudflare's slow state, so the difference does not show what the new code costs.
