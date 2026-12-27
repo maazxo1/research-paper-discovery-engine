@@ -797,4 +797,5 @@
   1. *It stays* if no request was stopped or failed, no search failed, and embed, rank and rerank each have a median of at most 5 ms and a p90 of at most 9 ms. These are rules 1 and 2 of ADR-055, unchanged.
   2. *It goes back* to `2117bb44` at the first failed request, at any broken limit, if the measurement itself fails, or if the ten demo steps do not pass on it afterwards in two attempts.
   3. If an endpoint has fewer than 300 reported requests but no limit is broken, the version stays and the report says which endpoint is short.
+- **Moved forward, before the run:** the owner asked for the trial on the evening of 27 December instead. This address has used up its 1,000 reranks for the day, so tonight judges embed and rank, the two that failed or came close before, and the demo steps, which also pass on the old version without reranking. Rerank is measured on the live version after the reset at 05:00, with the same limits and the same consequence.
 - **Not included:** migration 0006. Only the weekly clean-up needs it, and that is not switched on.
