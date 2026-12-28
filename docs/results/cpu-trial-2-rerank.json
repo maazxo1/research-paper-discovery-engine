@@ -1,0 +1,125 @@
+{
+ "when": "2026-12-28T04:43:26.960Z",
+ "candidate": {
+  "id": "1c92aee4-0c22-4e27-91a4-0838e82b45b9",
+  "searches": 400,
+  "cpu": {
+   "/v1/search/embed": {
+    "n": 397,
+    "p50": 1,
+    "p90": 2,
+    "p99": 6,
+    "max": 16
+   },
+   "/v1/search/rank": {
+    "n": 288,
+    "p50": 4,
+    "p90": 6,
+    "p99": 9,
+    "max": 14
+   },
+   "/v1/search/rerank": {
+    "n": 264,
+    "p50": 2,
+    "p90": 3,
+    "p99": 5,
+    "max": 6
+   }
+  },
+  "stopped": 0,
+  "failedSearches": 0,
+  "requests": {
+   "/v1/search/embed": 400,
+   "/v1/search/rank": 400,
+   "/v1/search/rerank": 389
+  },
+  "data_centres": {
+   "KHI": 949
+  },
+  "fresh_isolates": {
+   "n": 0,
+   "p50": null,
+   "p90": null,
+   "p99": null,
+   "max": null
+  },
+  "failures": {},
+  "errors": {},
+  "degraded": {}
+ },
+ "gate": {
+  "checks": [
+   {
+    "name": "requests stopped or failed",
+    "value": 0,
+    "limit": "0",
+    "pass": true
+   },
+   {
+    "name": "failed searches",
+    "value": 0,
+    "limit": "0",
+    "pass": true
+   },
+   {
+    "name": "/v1/search/embed: reported requests",
+    "value": 397,
+    "limit": "≥ 300",
+    "pass": true,
+    "short": false
+   },
+   {
+    "name": "/v1/search/embed: CPU p50",
+    "value": 1,
+    "limit": "≤ 5 ms",
+    "pass": true
+   },
+   {
+    "name": "/v1/search/embed: CPU p90",
+    "value": 2,
+    "limit": "≤ 9 ms",
+    "pass": true
+   },
+   {
+    "name": "/v1/search/rank: reported requests",
+    "value": 288,
+    "limit": "≥ 300",
+    "pass": false,
+    "short": true
+   },
+   {
+    "name": "/v1/search/rank: CPU p50",
+    "value": 4,
+    "limit": "≤ 5 ms",
+    "pass": true
+   },
+   {
+    "name": "/v1/search/rank: CPU p90",
+    "value": 6,
+    "limit": "≤ 9 ms",
+    "pass": true
+   },
+   {
+    "name": "/v1/search/rerank: reported requests",
+    "value": 264,
+    "limit": "≥ 300",
+    "pass": false,
+    "short": true
+   },
+   {
+    "name": "/v1/search/rerank: CPU p50",
+    "value": 2,
+    "limit": "≤ 5 ms",
+    "pass": true
+   },
+   {
+    "name": "/v1/search/rerank: CPU p90",
+    "value": 3,
+    "limit": "≤ 9 ms",
+    "pass": true
+   }
+  ],
+  "pass": false,
+  "broken": false
+ }
+}
